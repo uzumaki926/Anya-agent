@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="spork_bg">#0C1219</color>
+    <color name="spork_surface">#141E28</color>
+    <color name="spork_accent">#00D2A0</color>
+    <color name="spork_danger">#FF5252</color>
+    <color name="ic_launcher_bg">#0C1219</color>
+</resources>

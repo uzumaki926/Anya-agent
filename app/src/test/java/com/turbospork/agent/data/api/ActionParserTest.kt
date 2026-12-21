@@ -1,0 +1,64 @@
+package com.turbospork.agent.data.api
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ActionParserTest {
+
+    @Test
+    fun parsesValidTapAndClampsCoordinates() {
+        val raw = """{"thought":"Tap search","action":"TAP","x":9999,"y":-5}"""
+        val res = ActionParser.parse(raw, screenWidth = 1080, screenHeight = 2400)
+        assertTrue(res.isSuccess)
+        val action = res.getOrThrow()
+        assertEquals(AgentActionType.TAP, action.action)
+        assertEquals(1080, action.x)
+        assertEquals(0, action.y)
+    }
+
+    @Test
+    fun stripsThinkTagsAndMarkdownFences() {
+        val raw = """
+            <think>I should open YouTube now.</think>
+            ```json
+            {"thought":"Opening YouTube","action":"OPEN_APP","packageName":"com.google.android.youtube"}
+            ```
+        """.trimIndent()
+        val res = ActionParser.parse(raw, 1080, 2400)
+        assertTrue(res.isSuccess)
+        assertEquals(AgentActionType.OPEN_APP, res.getOrThrow().action)
+        assertEquals("com.google.android.youtube", res.getOrThrow().packageName)
+    }
+
+    @Test
+    fun rejectsUnknownActionAndMissingCoords() {
+        val unknown = ActionParser.parse("""{"action":"SELF_DESTRUCT"}""", 1080, 2400)
+        assertTrue(unknown.isFailure)
+
+        val missingCoords = ActionParser.parse("""{"action":"TAP","x":100}""", 1080, 2400)
+        assertTrue(missingCoords.isFailure)
+
+        val missingSwipe = ActionParser.parse("""{"action":"SWIPE","x":10,"y":20}""", 1080, 2400)
+        assertTrue(missingSwipe.isFailure)
+    }
+
+    @Test
+    fun enforcesHttpsEndpointValidation() {
+        assertTrue(LlmClient.validateHttpsBaseUrl("https://generativelanguage.googleapis.com") == null)
+        assertTrue(LlmClient.validateHttpsBaseUrl("http://insecure.example.com") != null)
+        assertTrue(LlmClient.validateHttpsBaseUrl("") != null)
+    }
+
+    @Test
+    fun normalizesOpenAiCompletionsUrl() {
+        assertEquals(
+            "https://api.groq.com/openai/v1/chat/completions",
+            GroqProvider.normalizeCompletionsUrl("https://api.groq.com/openai/v1/")
+        )
+        assertEquals(
+            "https://openrouter.ai/api/v1/chat/completions",
+            GroqProvider.normalizeCompletionsUrl("https://openrouter.ai/api/v1/chat/completions")
+        )
+    }
+}
