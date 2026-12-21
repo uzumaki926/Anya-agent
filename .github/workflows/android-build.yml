@@ -59,26 +59,64 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/SporkAgent-debug.apk
 
           UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
+          SIGNED_OK=0
+
           if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
             echo "Signing release APK using repository secrets (no signing config committed to Gradle)..."
             KS_FILE="$RUNNER_TEMP/spork_release.jks"
             ALIGNED_APK="$RUNNER_TEMP/spork_aligned.apk"
-            trap 'rm -f "$KS_FILE" "$ALIGNED_APK"' EXIT
+            SIGN_ERR="$RUNNER_TEMP/sign_err.log"
+            trap 'rm -f "$KS_FILE" "$ALIGNED_APK" "$SIGN_ERR"' EXIT
 
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KS_FILE"
-            BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-            "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_REL" "$ALIGNED_APK"
-            "$BUILD_TOOLS/apksigner" sign \
-              --ks "$KS_FILE" \
-              --ks-pass "env:KEYSTORE_PASSWORD" \
-              --ks-key-alias "$KEY_ALIAS" \
-              --key-pass "env:KEY_PASSWORD" \
-              --out dist/SporkAgent-release.apk \
-              "$ALIGNED_APK"
-            "$BUILD_TOOLS/apksigner" verify dist/SporkAgent-release.apk
-            echo "Signed SporkAgent-release.apk verified!"
+            # Sanitize any error text against all secrets before printing to GitHub annotation
+            emit_safe_warning() {
+              local stage="$1"
+              local msg=""
+              if [ -f "$SIGN_ERR" ]; then
+                msg=$(python3 - <<'PY' "$SIGN_ERR"
+          import os, sys
+          txt = open(sys.argv[1], errors="replace").read()
+          for k in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+              v = os.environ.get(k, "")
+              if len(v) >= 2:
+                  txt = txt.replace(v, "[REDACTED]")
+          print(" ".join(txt.split())[:700].replace("%", "%25"))
+          PY
+                )
+              fi
+              echo "::warning title=Release Signing ($stage)::${msg:-Failed with unknown error}"
+            }
+
+            if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]"' | base64 -d > "$KS_FILE" 2>"$SIGN_ERR"; then
+              emit_safe_warning "base64_decode"
+            elif [ ! -s "$KS_FILE" ]; then
+              echo "Decoded keystore file is empty." > "$SIGN_ERR"
+              emit_safe_warning "empty_keystore"
+            else
+              BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+              if ! "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_REL" "$ALIGNED_APK" 2>"$SIGN_ERR"; then
+                emit_safe_warning "zipalign"
+              elif ! "$BUILD_TOOLS/apksigner" sign \
+                --ks "$KS_FILE" \
+                --ks-pass "env:KEYSTORE_PASSWORD" \
+                --ks-key-alias "$KEY_ALIAS" \
+                --key-pass "env:KEY_PASSWORD" \
+                --out dist/SporkAgent-release.apk \
+                "$ALIGNED_APK" 2>"$SIGN_ERR"; then
+                emit_safe_warning "apksigner_sign"
+              elif ! "$BUILD_TOOLS/apksigner" verify dist/SporkAgent-release.apk 2>"$SIGN_ERR"; then
+                rm -f dist/SporkAgent-release.apk
+                emit_safe_warning "apksigner_verify"
+              else
+                SIGNED_OK=1
+                echo "Signed SporkAgent-release.apk verified!"
+              fi
+            fi
           else
-            echo "Signing secrets not fully configured; skipping release signing."
+            echo "::warning title=Release Signing::One or more signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are empty."
+          fi
+
+          if [ "$SIGNED_OK" -ne 1 ]; then
             cp "$UNSIGNED_REL" dist/SporkAgent-release-unsigned.apk
           fi
 
