@@ -120,7 +120,7 @@ class ModelRouterTest {
             LlmProviderType.GEMINI,
             listOf(
                 DiscoveredModel("gemini-dead-model", "Dead", true, true, 200, LlmProviderType.GEMINI, true),
-                DiscoveredModel("gemini-3.1-flash-lite", "Active", true, true, 150, LlmProviderType.GEMINI, true)
+                DiscoveredModel("gemini-3.1-flash-lite", "Active", true, true, 195, LlmProviderType.GEMINI, true)
             )
         )
 

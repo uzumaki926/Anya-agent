@@ -466,17 +466,19 @@ class ModelRouter(
             if (isFreeHint || lower.endsWith(":free")) score += 35
             if (inferFastTier(lower)) score += 25
 
-            // Prefer newest active flash-lite / flash / multimodal IDs
-            if (lower.contains("gemini-3.1-flash-lite")) score += 30
-            if (lower.contains("gemini-2.5-flash")) score += 26
-            if (lower.contains("gemini-2.5-flash-lite")) score += 28
-            if (lower.contains("gemini-3-flash")) score += 24
-            if (lower.contains("qwen3.8")) score += 28
-            if (lower.contains("pixtral")) score += 22
-            if (lower.contains("gemma-3-27b")) score += 24
-            if (lower.contains("gpt-oss-120b")) score += 18
-            if (lower.contains("scout")) score += 20
-            if (lower.contains("openrouter/free")) score += 20
+            // Prefer newest active flash-lite / flash / multimodal IDs (mutually exclusive)
+            when {
+                lower.contains("gemini-3.1-flash-lite") -> score += 32
+                lower.contains("gemini-2.5-flash-lite") -> score += 30
+                lower.contains("gemini-2.5-flash") -> score += 26
+                lower.contains("gemini-3-flash") -> score += 24
+                lower.contains("qwen3.8") -> score += 28
+                lower.contains("pixtral") -> score += 22
+                lower.contains("gemma-3-27b") -> score += 24
+                lower.contains("gpt-oss-120b") -> score += 18
+                lower.contains("scout") -> score += 20
+                lower.contains("openrouter/free") -> score += 20
+            }
 
             // Mildly penalize heavy/expensive/preview models unless nothing better exists
             if (lower.contains("ultra") || lower.contains("opus") || lower.contains("405b")) score -= 25

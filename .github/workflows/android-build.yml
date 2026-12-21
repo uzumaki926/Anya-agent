@@ -39,7 +39,13 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Run unit tests, build Debug APK & unsigned Release APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
+        run: |
+          set -o pipefail
+          if ! gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+            ERR_SUMMARY=$(grep -E "FAILED|Error:|AssertionError|Exception|e: file://|> Task .* FAILED" "$RUNNER_TEMP/gradle.log" | tail -n 20 | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1200)
+            echo "::error title=Gradle Failure Summary::${ERR_SUMMARY:-Build failed; check logs}"
+            exit 1
+          fi
 
       - name: Prepare APKs (and sign Release APK if GitHub Secrets are configured)
         env:

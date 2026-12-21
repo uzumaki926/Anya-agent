@@ -8,7 +8,7 @@ object SecretRedactor {
 
     private val QUERY_KEY_REGEX = Regex("""(?i)([?&](?:api_?key|key|token|access_token)=)[^&\s"'<>]+""")
     private val BEARER_REGEX = Regex("""(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*""")
-    private val HEADER_SECRET_REGEX = Regex("""(?i)((?:x-goog-api-key|authorization)\s*[:=]\s*)[^\s,;'"<>]+""")
+    private val HEADER_SECRET_REGEX = Regex("""(?i)((?:x-goog-api-key|authorization)\s*[:=]\s*)(?!Bearer\s)[^\s,;'"<>]+""")
     private val KNOWN_PREFIX_KEY_REGEX = Regex(
         """\b(AIza[0-9A-Za-z\-_]{16,}|gsk_[0-9A-Za-z]{12,}|sk-or-[0-9A-Za-z\-_]{12,}|sk-[0-9A-Za-z\-_]{16,}|csk-[0-9A-Za-z\-_]{12,}|ms-[0-9A-Za-z\-_]{12,})\b"""
     )
