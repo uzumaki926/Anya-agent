@@ -5,8 +5,11 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.turbospork.agent.data.api.DiscoveredModel
 import com.turbospork.agent.data.api.LlmProviderType
 import com.turbospork.agent.data.api.ProviderConfig
+import org.json.JSONArray
+import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -15,8 +18,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Hardware-backed Android Keystore AES-256-GCM manager for API keys and local-only settings.
- * Zero hardcoded keys, zero logging of plaintext secrets, zero third-party cloud backup.
+ * Hardware-backed Android Keystore AES-256-GCM manager for API keys, provider priority chain,
+ * cached discovered models (with TTL), Bluetooth audio preferences, and privacy settings.
+ *
+ * Zero hardcoded keys, zero plaintext secret prefs, zero BuildConfig secrets, zero cloud backup.
  */
 class KeystoreManager(context: Context) {
 
@@ -24,6 +29,26 @@ class KeystoreManager(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val lock = Any()
+
+    init {
+        migrateLegacyV1KeysIfNeeded()
+    }
+
+    private fun migrateLegacyV1KeysIfNeeded() {
+        // v1 stored OpenRouter/Custom under "OPENAI_COMPAT"; migrate transparently to OPENROUTER once.
+        val legacyKey = prefs.getString("enc_api_key_OPENAI_COMPAT", null)
+        if (!legacyKey.isNullOrBlank() && prefs.getString("enc_api_key_OPENROUTER", null).isNullOrBlank()) {
+            val editor = prefs.edit()
+            editor.putString("enc_api_key_OPENROUTER", legacyKey)
+            prefs.getString("model_OPENAI_COMPAT", null)?.let { editor.putString("model_OPENROUTER", it) }
+            prefs.getString("base_url_OPENAI_COMPAT", null)?.let { editor.putString("base_url_OPENROUTER", it) }
+            editor.remove("enc_api_key_OPENAI_COMPAT")
+            editor.apply()
+        }
+        if (prefs.getString(KEY_PROVIDER, null) == "OPENAI_COMPAT") {
+            prefs.edit().putString(KEY_PROVIDER, LlmProviderType.OPENROUTER.name).apply()
+        }
+    }
 
     private fun getOrCreateMasterKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -74,7 +99,6 @@ class KeystoreManager(context: Context) {
             )
             String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
         } catch (_: Exception) {
-            // Gracefully return empty if device lockscreen/keystore invalidated
             ""
         }
     }
@@ -91,7 +115,7 @@ class KeystoreManager(context: Context) {
         return decrypt(prefs.getString(key, null))
     }
 
-    // --- API Provider Configuration ---
+    // --- API Provider Selection & Strict Per-Provider Key Isolation ---
 
     fun getSelectedProvider(): LlmProviderType {
         val raw = prefs.getString(KEY_PROVIDER, LlmProviderType.GEMINI.name)
@@ -114,13 +138,28 @@ class KeystoreManager(context: Context) {
 
     fun hasApiKey(provider: LlmProviderType): Boolean = getApiKey(provider).isNotBlank()
 
+    fun getAllConfiguredKeysForRedaction(): List<String> {
+        return LlmProviderType.entries
+            .map { getApiKey(it) }
+            .filter { it.isNotBlank() }
+    }
+
     fun getModel(provider: LlmProviderType): String {
         val stored = prefs.getString("model_${provider.name}", null)
         return if (stored.isNullOrBlank()) provider.defaultModel else stored
     }
 
     fun setModel(provider: LlmProviderType, model: String) {
-        prefs.edit().putString("model_${provider.name}", model.trim().ifBlank { provider.defaultModel }).apply()
+        val clean = model.trim().ifBlank { provider.defaultModel }
+        prefs.edit().putString("model_${provider.name}", clean).apply()
+    }
+
+    fun isAutoSelectModel(provider: LlmProviderType): Boolean {
+        return prefs.getBoolean("auto_model_${provider.name}", true)
+    }
+
+    fun setAutoSelectModel(provider: LlmProviderType, enabled: Boolean) {
+        prefs.edit().putBoolean("auto_model_${provider.name}", enabled).apply()
     }
 
     fun getBaseUrl(provider: LlmProviderType): String {
@@ -129,7 +168,8 @@ class KeystoreManager(context: Context) {
     }
 
     fun setBaseUrl(provider: LlmProviderType, url: String) {
-        prefs.edit().putString("base_url_${provider.name}", url.trim().ifBlank { provider.defaultBaseUrl }).apply()
+        val clean = url.trim().ifBlank { provider.defaultBaseUrl }
+        prefs.edit().putString("base_url_${provider.name}", clean).apply()
     }
 
     fun getProviderConfig(provider: LlmProviderType = getSelectedProvider()): ProviderConfig {
@@ -142,7 +182,97 @@ class KeystoreManager(context: Context) {
         )
     }
 
-    // --- Privacy Settings (Strict defaults!) ---
+    // --- User-Ordered Provider Priority Chain ---
+
+    fun getProviderPriority(): List<LlmProviderType> {
+        val raw = prefs.getString(KEY_PROVIDER_PRIORITY, null)
+        val parsed = raw?.split(',')
+            ?.mapNotNull { name -> LlmProviderType.entries.firstOrNull { it.name == name.trim() } }
+            ?.distinct()
+            .orEmpty()
+        val missing = LlmProviderType.entries.filterNot { it in parsed }
+        return parsed + missing
+    }
+
+    fun setProviderPriority(order: List<LlmProviderType>) {
+        val dedup = (order + LlmProviderType.entries).distinct()
+        prefs.edit().putString(KEY_PROVIDER_PRIORITY, dedup.joinToString(",") { it.name }).apply()
+    }
+
+    /**
+     * Returns only providers that have a saved key, strictly in the user's priority order.
+     */
+    fun getConfiguredProvidersInPriorityOrder(): List<LlmProviderType> {
+        return getProviderPriority().filter { hasApiKey(it) }
+    }
+
+    // --- Discovered Models Cache with TTL (6-24 hours) ---
+
+    fun getModelCacheTtlHours(): Int = prefs.getInt(KEY_MODEL_CACHE_TTL_HOURS, 12).coerceIn(6, 24)
+
+    fun setModelCacheTtlHours(hours: Int) {
+        prefs.edit().putInt(KEY_MODEL_CACHE_TTL_HOURS, hours.coerceIn(6, 24)).apply()
+    }
+
+    fun getCachedModelsTimestamp(provider: LlmProviderType): Long {
+        return prefs.getLong("models_ts_${provider.name}", 0L)
+    }
+
+    fun isModelCacheFresh(provider: LlmProviderType): Boolean {
+        val ts = getCachedModelsTimestamp(provider)
+        if (ts <= 0L) return false
+        val ttlMs = getModelCacheTtlHours() * 3_600_000L
+        return (System.currentTimeMillis() - ts) < ttlMs && getCachedModels(provider).isNotEmpty()
+    }
+
+    fun saveCachedModels(provider: LlmProviderType, models: List<DiscoveredModel>) {
+        val arr = JSONArray()
+        models.take(60).forEach { m ->
+            arr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("name", m.displayName)
+                    .put("vision", m.supportsVision)
+                    .put("fast", m.isFastTier)
+                    .put("score", m.score)
+                    .put("free", m.isFreeHint)
+            )
+        }
+        prefs.edit()
+            .putString("models_cache_${provider.name}", arr.toString())
+            .putLong("models_ts_${provider.name}", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun getCachedModels(provider: LlmProviderType): List<DiscoveredModel> {
+        val raw = prefs.getString("models_cache_${provider.name}", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id", "").trim()
+                    if (id.isNotEmpty()) {
+                        add(
+                            DiscoveredModel(
+                                id = id,
+                                displayName = obj.optString("name", id),
+                                supportsVision = obj.optBoolean("vision", false),
+                                isFastTier = obj.optBoolean("fast", false),
+                                score = obj.optInt("score", 0),
+                                provider = provider,
+                                isFreeHint = obj.optBoolean("free", false)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    // --- Privacy & Safety Settings (Strict Defaults!) ---
 
     fun isStrictPrivacyMode(): Boolean = prefs.getBoolean(KEY_STRICT_PRIVACY, true)
 
@@ -160,6 +290,18 @@ class KeystoreManager(context: Context) {
 
     fun setVisualFallbackEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VISUAL_FALLBACK, enabled).apply()
+    }
+
+    fun isDryRunPreviewEnabled(): Boolean = prefs.getBoolean(KEY_DRY_RUN_PREVIEW, true)
+
+    fun setDryRunPreviewEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DRY_RUN_PREVIEW, enabled).apply()
+    }
+
+    fun isClearClipboardAfterPaste(): Boolean = prefs.getBoolean(KEY_CLEAR_CLIPBOARD, true)
+
+    fun setClearClipboardAfterPaste(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CLEAR_CLIPBOARD, enabled).apply()
     }
 
     fun getCustomBlockedPackages(): Set<String> =
@@ -187,7 +329,7 @@ class KeystoreManager(context: Context) {
         prefs.edit().putStringSet(KEY_OVERRIDDEN_PACKAGES, updated).apply()
     }
 
-    // --- Rate Limit, Safety & Voice Preferences ---
+    // --- Rate Limit, Voice, Bluetooth & Onboarding Preferences ---
 
     fun getMaxSteps(): Int = prefs.getInt(KEY_MAX_STEPS, 12).coerceIn(1, 15)
 
@@ -205,6 +347,18 @@ class KeystoreManager(context: Context) {
 
     fun setSpeechLanguage(langTag: String) {
         prefs.edit().putString(KEY_SPEECH_LANG, langTag).apply()
+    }
+
+    fun isPreferBluetoothAudio(): Boolean = prefs.getBoolean(KEY_PREFER_BT_AUDIO, true)
+
+    fun setPreferBluetoothAudio(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PREFER_BT_AUDIO, enabled).apply()
+    }
+
+    fun isContinuousListenMode(): Boolean = prefs.getBoolean(KEY_CONTINUOUS_LISTEN, true)
+
+    fun setContinuousListenMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CONTINUOUS_LISTEN, enabled).apply()
     }
 
     fun isOnboardingDone(): Boolean = prefs.getBoolean(KEY_ONBOARDING_DONE, false)
@@ -236,14 +390,20 @@ class KeystoreManager(context: Context) {
         private const val GCM_TAG_LENGTH_BITS = 128
 
         private const val KEY_PROVIDER = "selected_provider"
+        private const val KEY_PROVIDER_PRIORITY = "provider_priority_order"
+        private const val KEY_MODEL_CACHE_TTL_HOURS = "model_cache_ttl_hours"
         private const val KEY_STRICT_PRIVACY = "strict_privacy_mode"
         private const val KEY_ALLOW_MESSAGES = "allow_read_messages"
         private const val KEY_VISUAL_FALLBACK = "visual_fallback_enabled"
+        private const val KEY_DRY_RUN_PREVIEW = "dry_run_preview_enabled"
+        private const val KEY_CLEAR_CLIPBOARD = "clear_clipboard_after_paste"
         private const val KEY_CUSTOM_BLOCKED = "custom_blocked_packages"
         private const val KEY_OVERRIDDEN_PACKAGES = "overridden_packages"
         private const val KEY_MAX_STEPS = "max_steps"
         private const val KEY_MAX_RPM = "max_rpm"
         private const val KEY_SPEECH_LANG = "speech_language"
+        private const val KEY_PREFER_BT_AUDIO = "prefer_bluetooth_audio"
+        private const val KEY_CONTINUOUS_LISTEN = "continuous_listen_mode"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_SPEAK_STATUS = "speak_status"
 

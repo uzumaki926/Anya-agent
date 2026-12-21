@@ -17,6 +17,7 @@ import com.turbospork.agent.service.notification.SmartNotificationListener
 data class PermissionStatusSnapshot(
     val hasInternet: Boolean = true,
     val hasMic: Boolean = false,
+    val hasBluetoothConnect: Boolean = true,
     val hasPostNotifications: Boolean = false,
     val hasOverlay: Boolean = false,
     val hasAccessibility: Boolean = false,
@@ -33,6 +34,15 @@ object PermissionUtils {
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
+        val btConnect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
         val postNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
@@ -45,8 +55,9 @@ object PermissionUtils {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
         return PermissionStatusSnapshot(
-            hasInternet = true, // Normal install-time permission
+            hasInternet = true,
             hasMic = mic,
+            hasBluetoothConnect = btConnect,
             hasPostNotifications = postNotif,
             hasOverlay = Settings.canDrawOverlays(context),
             hasAccessibility = ScreenControlAccessibilityService.isAccessibilityEnabledInSettings(context),

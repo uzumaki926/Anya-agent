@@ -33,11 +33,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Resilient foreground service fully compliant with Android 14/15/16 foregroundServiceType rules.
- *
- * Dynamically computes the active ServiceInfo FGS bitmask based on what permissions/consent
- * are actually granted RIGHT NOW (never throws SecurityException if mic or MediaProjection
- * consent wasn't granted yet). Always exposes persistent PAUSE/RESUME and EMERGENCY STOP actions.
+ * Resilient foreground service compliant with Android 14/15/16 foregroundServiceType rules.
+ * Syncs Bluetooth SCO/A2DP audio diagnostics and honors Continuous vs Push-to-Talk mode.
  */
 class AgentForegroundService : Service() {
 
@@ -68,6 +65,11 @@ class AgentForegroundService : Service() {
                 if (partial.isNotBlank()) {
                     app.agentController.setListeningState(voiceManager.isListening.value, partial)
                 }
+            }
+        }
+        serviceScope.launch {
+            voiceManager.btDiagnostics.collectLatest { diag ->
+                app.agentController.updateBtDiagnostics(diag)
             }
         }
         serviceScope.launch {
@@ -112,7 +114,6 @@ class AgentForegroundService : Service() {
             }
         }
 
-        // Standard start / restart
         val started = promoteToForeground(includeMediaProjection = projectionConsentActive)
         if (!started) {
             stopSelf()
@@ -122,8 +123,13 @@ class AgentForegroundService : Service() {
         _isRunning.value = true
         app.agentController.setServiceRunning(true)
 
-        if (hasRecordAudioPermission() && !app.agentController.uiState.value.isPaused) {
-            voiceManager.setLanguage(app.keystoreManager.getSpeechLanguage())
+        voiceManager.setLanguage(app.keystoreManager.getSpeechLanguage())
+        voiceManager.setPreferBluetoothAudio(app.keystoreManager.isPreferBluetoothAudio())
+
+        if (hasRecordAudioPermission() &&
+            !app.agentController.uiState.value.isPaused &&
+            app.keystoreManager.isContinuousListenMode()
+        ) {
             voiceManager.startContinuousListening()
         }
 
@@ -159,7 +165,6 @@ class AgentForegroundService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
             true
         } catch (_: SecurityException) {
-            // Android 14+ background microphone/projection restriction fallback to specialUse
             try {
                 val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -180,7 +185,6 @@ class AgentForegroundService : Service() {
         try {
             startService(Intent(this, FloatingOverlayService::class.java))
         } catch (_: Exception) {
-            // Never crash on OEM restrictions
         }
     }
 
@@ -216,8 +220,9 @@ class AgentForegroundService : Service() {
         val statusText = when {
             state.isPaused -> "Paused · Tap Resume or Stop"
             state.currentThought.isNotBlank() -> state.currentThought.take(80)
-            state.isListening -> "Listening on-device (Privacy Shield ON)"
-            else -> "Ready · Privacy Shield ON"
+            state.btDiagnostics.btMicRouteActive -> "BT Mic active · ${state.activeRouteLabel}"
+            state.isListening -> "Listening · ${state.activeRouteLabel}"
+            else -> "Ready · ${state.activeRouteLabel}"
         }
 
         val pauseLabel = if (state.isPaused) "Resume" else "Pause"

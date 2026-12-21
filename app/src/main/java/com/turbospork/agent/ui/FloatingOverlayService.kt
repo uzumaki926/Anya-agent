@@ -33,10 +33,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Lightweight native WindowManager floating overlay (low RAM footprint for budget Android phones):
+ * Lightweight native WindowManager floating overlay:
  * - Draggable status bubble with color-coded live agent state
- * - Expandable control pill with Pause/Resume, Open App, and 1-tap Instant Emergency STOP
- * - Non-touchable glowing tap-indicator dot shown right before AI taps/swipes
+ * - Expandable control pill with Push-to-Talk Mic, Pause/Resume, Open App & 1-tap Emergency STOP
+ * - Non-touchable glowing tap-indicator dot shown ~260ms before dispatchGesture
  * - Compact floating Safety Confirmation card for destructive actions
  */
 class FloatingOverlayService : Service() {
@@ -117,8 +117,13 @@ class FloatingOverlayService : Service() {
             text = "Idle"
             setTextColor(Color.parseColor("#EBF2F7"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(0, 0, dp(10), 0)
+            setPadding(0, 0, dp(8), 0)
             maxLines = 1
+        }
+
+        // Push-to-talk mic button (routes via BT SCO/BLE headset when connected!)
+        val pttBtn = createOverlayIconButton(R.drawable.ic_mic, "#0A3A33", "#00D2A0", "Push to Talk") {
+            app.agentController.triggerPushToTalk()
         }
 
         val pauseBtn = createOverlayIconButton(R.drawable.ic_pause, "#1C2937", "#EBF2F7", "Pause") {
@@ -129,7 +134,7 @@ class FloatingOverlayService : Service() {
             app.agentController.emergencyStop()
         }
 
-        val openBtn = createOverlayIconButton(R.drawable.ic_shield, "#0A3A33", "#00D2A0", "Open App") {
+        val openBtn = createOverlayIconButton(R.drawable.ic_shield, "#1C2937", "#4DA3FF", "Open App") {
             val open = Intent(this@FloatingOverlayService, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             try {
@@ -140,15 +145,19 @@ class FloatingOverlayService : Service() {
         }
 
         pill.addView(statusLabel)
-        pill.addView(pauseBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) })
-        pill.addView(stopBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) })
+        pill.addView(pttBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(5) })
+        pill.addView(pauseBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(5) })
+        pill.addView(stopBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(5) })
         pill.addView(openBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
 
         container.addView(bubble, LinearLayout.LayoutParams(bubbleSize, bubbleSize))
-        container.addView(pill, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { marginStart = dp(6) })
+        container.addView(
+            pill,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+        )
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -277,10 +286,11 @@ class FloatingOverlayService : Service() {
                 "429 (${state.rateLimitCountdownSec}s)"
             state.status == AgentStatus.THINKING && state.currentStep > 0 ->
                 "Step ${state.currentStep}/${state.maxSteps}"
+            state.btDiagnostics.btMicRouteActive && state.status == AgentStatus.LISTENING ->
+                "BT Mic"
             else -> state.status.label
         }
 
-        // Auto-expand when urgent attention is needed so emergency Stop is immediately visible
         if (state.status == AgentStatus.ACTING ||
             state.status == AgentStatus.ERROR ||
             state.status == AgentStatus.RATE_LIMITED
@@ -387,10 +397,13 @@ class FloatingOverlayService : Service() {
                 setOnClickListener { app.agentController.resolveConfirmation(true) }
             }
 
-            row.addView(cancelBtn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(10) })
+            row.addView(
+                cancelBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(10) }
+            )
             row.addView(confirmBtn)
 
             card.addView(title)

@@ -71,9 +71,9 @@ class MainActivity : ComponentActivity() {
 
                 val refreshPermissions = {
                     permissions = PermissionUtils.checkAll(context)
+                    app.agentController.refreshBtDiagnostics()
                 }
 
-                // Refresh live permission checks whenever returning from Android Settings
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
@@ -85,6 +85,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val micLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { refreshPermissions() }
+
+                val btConnectLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { refreshPermissions() }
 
@@ -110,6 +114,14 @@ class MainActivity : ComponentActivity() {
                     projectionLauncher.launch(mgr.createScreenCaptureIntent())
                 }
 
+                val requestBluetoothConnect = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        btConnectLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    } else {
+                        refreshPermissions()
+                    }
+                }
+
                 val requestPostNotifications = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -123,13 +135,12 @@ class MainActivity : ComponentActivity() {
                         NavTab("Home", Icons.Rounded.Home),
                         NavTab("Setup", Icons.Rounded.CheckCircle),
                         NavTab("Privacy", Icons.Rounded.Lock),
-                        NavTab("API", Icons.Rounded.Settings)
+                        NavTab("API & BT", Icons.Rounded.Settings)
                     )
                 }
 
-                val selectedProvider = remember(configRevision) { app.keystoreManager.getSelectedProvider() }
-                val hasApiKey = remember(configRevision, selectedProvider) {
-                    app.keystoreManager.hasApiKey(selectedProvider)
+                val configuredCount = remember(configRevision) {
+                    app.keystoreManager.getConfiguredProvidersInPriorityOrder().size
                 }
                 val strictPrivacy = remember(configRevision) { app.keystoreManager.isStrictPrivacyMode() }
 
@@ -161,8 +172,7 @@ class MainActivity : ComponentActivity() {
                             0 -> HomeScreen(
                                 uiState = uiState,
                                 permissions = permissions,
-                                selectedProvider = selectedProvider,
-                                hasApiKey = hasApiKey,
+                                configuredProviderCount = configuredCount,
                                 strictPrivacyOn = strictPrivacy,
                                 onStartService = {
                                     AgentForegroundService.start(context)
@@ -170,7 +180,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onStopService = { AgentForegroundService.stop(context) },
                                 onTogglePause = { app.agentController.togglePause() },
+                                onPushToTalk = { app.agentController.triggerPushToTalk() },
                                 onEmergencyStop = { app.agentController.emergencyStop() },
+                                onToggleDryRun = { app.agentController.toggleDryRunPreview() },
                                 onSubmitCommand = { cmd -> app.agentController.handleUserCommand(cmd) },
                                 onResolveConfirmation = { ok -> app.agentController.resolveConfirmation(ok) },
                                 onRequestVisualProjection = requestMediaProjection,
@@ -181,6 +193,7 @@ class MainActivity : ComponentActivity() {
                             1 -> OnboardingScreen(
                                 permissions = permissions,
                                 onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                onRequestBluetoothConnect = requestBluetoothConnect,
                                 onRequestPostNotifications = requestPostNotifications,
                                 onRequestMediaProjection = requestMediaProjection,
                                 onRefresh = refreshPermissions,
@@ -191,11 +204,22 @@ class MainActivity : ComponentActivity() {
                             )
                             2 -> PrivacySettingsScreen(
                                 keystoreManager = app.keystoreManager,
-                                onSettingsChanged = { configRevision++ }
+                                onSettingsChanged = {
+                                    configRevision++
+                                    app.agentController.refreshPreferencesSnapshot()
+                                }
                             )
                             3 -> ApiKeySettingsScreen(
                                 keystoreManager = app.keystoreManager,
-                                onConfigChanged = { configRevision++ }
+                                modelRouter = app.modelRouter,
+                                providerHealthList = uiState.providerHealthList,
+                                btDiagnostics = uiState.btDiagnostics,
+                                onTestBluetoothAudio = { app.agentController.runBluetoothTest() },
+                                onRefreshBluetoothDiagnostics = { app.agentController.refreshBtDiagnostics() },
+                                onConfigChanged = {
+                                    configRevision++
+                                    app.agentController.refreshPreferencesSnapshot()
+                                }
                             )
                         }
                     }

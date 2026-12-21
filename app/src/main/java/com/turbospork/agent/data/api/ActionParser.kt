@@ -1,12 +1,13 @@
 package com.turbospork.agent.data.api
 
 import com.turbospork.agent.data.security.PrivacySanitizer
+import com.turbospork.agent.data.security.SecretRedactor
 import org.json.JSONObject
 
 /**
  * Strictly extracts and validates the JSON Action Schema from any LLM response.
  * Handles reasoning blocks (<think>...</think>), markdown code fences, coordinate clamping,
- * and rejects unknown or malformed actions cleanly.
+ * optional submit flag for smart keyboard typing, and rejects malformed/unknown actions.
  */
 object ActionParser {
 
@@ -40,14 +41,23 @@ object ActionParser {
             val endX = obj.optIntOrNull("endX")?.coerceIn(0, maxW)
             val endY = obj.optIntOrNull("endY")?.coerceIn(0, maxH)
 
-            val thought = obj.optString("thought", "").trim().take(240)
+            val thought = SecretRedactor.redact(obj.optString("thought", "").trim()).take(240)
             val text = obj.optStringOrNull("text")?.take(500)
             val packageName = obj.optStringOrNull("packageName")?.take(160)
             val speakMessage = obj.optStringOrNull("speakMessage")
                 ?.let { PrivacySanitizer.sanitizeText(it, maskCurrencyAmounts = false) }
+                ?.let { SecretRedactor.redact(it) }
                 ?.take(400)
+            val submit = if (obj.has("submit") && !obj.isNull("submit")) {
+                when (val rawSubmit = obj.opt("submit")) {
+                    is Boolean -> rawSubmit
+                    is String -> rawSubmit.equals("true", ignoreCase = true)
+                    else -> null
+                }
+            } else {
+                null
+            }
 
-            // Validate required fields per action type
             when (actionType) {
                 AgentActionType.TAP, AgentActionType.LONG_PRESS -> {
                     if (x == null || y == null) {
@@ -95,26 +105,22 @@ object ActionParser {
                     endY = endY,
                     text = text,
                     packageName = packageName,
-                    speakMessage = speakMessage ?: if (actionType == AgentActionType.SPEAK) text else null
+                    speakMessage = speakMessage ?: if (actionType == AgentActionType.SPEAK) text else null,
+                    submit = submit
                 )
             )
         } catch (e: Exception) {
-            Result.failure(IllegalArgumentException("Invalid JSON action: ${e.message}", e))
+            Result.failure(IllegalArgumentException("Invalid JSON action: ${SecretRedactor.redact(e.message.orEmpty())}", e))
         }
     }
 
-    /**
-     * Strips <think>...</think> blocks and markdown code fences, then extracts the first
-     * balanced top-level JSON object.
-     */
     internal fun extractJsonObject(raw: String): String? {
-        var cleaned = raw
+        val cleaned = raw
             .replace(Regex("(?is)<think>.*?</think>"), "")
             .replace(Regex("(?is)```json\\s*"), "")
             .replace(Regex("```"), "")
             .trim()
 
-        // Find balanced { ... } accounting for strings & escapes
         val start = cleaned.indexOf('{')
         if (start < 0) return null
 

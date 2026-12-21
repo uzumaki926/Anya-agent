@@ -4,17 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
-import android.os.Bundle
-import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.Display
 import android.view.WindowManager
@@ -30,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import kotlin.coroutines.resume
 
 data class UiSnapshot(
@@ -53,9 +49,10 @@ sealed class CaptureBitmapResult {
  * AccessibilityService providing:
  * - Privacy-sanitized compact UI tree extraction (low-token primary mode)
  * - Gesture execution (tap, long press, swipe) via dispatchGesture
- * - Text input via ACTION_SET_TEXT with sensitive-flagged clipboard fallback
+ * - Multi-strategy smart typing pipeline via TypingEngine (Hindi query distillation,
+ *   ACTION_SET_TEXT, sensitive-flagged clipboard ACTION_PASTE + auto-clear, ACTION_IME_ENTER)
  * - Android 11+ (API 30+) native takeScreenshot fallback
- * - Destructive-action node text inspection before tapping
+ * - Destructive-action node label inspection before tapping
  */
 class ScreenControlAccessibilityService : AccessibilityService() {
 
@@ -86,9 +83,7 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() {
-        // No ongoing speech/feedback owned here; agent loop handles cancellations safely.
-    }
+    override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
         val wasRunning = instance === this
@@ -114,9 +109,6 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         return bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
     }
 
-    /**
-     * Extracts a privacy-sanitized UI tree snapshot and sensitive bounding boxes.
-     */
     fun extractUiSnapshot(
         strictPrivacyMode: Boolean,
         allowMessages: Boolean,
@@ -193,10 +185,6 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         )
     }
 
-    /**
-     * Collects text/contentDescription from nodes overlapping (x, y) to verify whether a tap
-     * could trigger a destructive or financial action (Pay, Delete, Uninstall, Transfer, etc.).
-     */
     fun inspectLabelAt(x: Int, y: Int): String {
         val root = findBestActiveRoot() ?: return ""
         val labels = mutableListOf<String>()
@@ -240,7 +228,6 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         if (direct != null && direct.packageName?.toString() != packageName) {
             return direct
         }
-        // If our own overlay bubble held focus, pick the top-most application window
         val winList = windows ?: return direct
         val candidate = winList
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -291,7 +278,6 @@ class ScreenControlAccessibilityService : AccessibilityService() {
             )
 
         if (isMeaningful) {
-            // Skip pure container duplicates with zero text/desc/hint unless clickable/editable/password
             val shouldKeep = text != null || desc != null || hint != null || isEditable || isPassword ||
                 (isClickable && node.childCount <= 2)
             if (shouldKeep) {
@@ -391,50 +377,38 @@ class ScreenControlAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Types text into the focused editable field (or first editable node) using ACTION_SET_TEXT,
-     * falling back to clipboard paste flagged EXTRA_IS_SENSITIVE on Android 13+.
+     * Upgraded multi-strategy typing entry point delegating to TypingEngine.
      */
-    fun performTypeText(text: String): Boolean {
-        val root = findBestActiveRoot() ?: return false
-        try {
-            val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?.takeIf { it.isEditable }
-                ?: findFirstEditable(root)
-                ?: return false
-
-            try {
-                // Focus first for WebViews / custom editors
-                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-                }
-                if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                    return true
-                }
-
-                // Clipboard fallback
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText("spork_input", text).apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        description.extras = PersistableBundle().apply {
-                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                        }
-                    }
-                }
-                clipboard.setPrimaryClip(clip)
-                val pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                if (pasted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    // Best-effort clear temporary clipboard after short delay isn't immediate;
-                    // keeping EXTRA_IS_SENSITIVE avoids preview popups on Android 13+.
-                }
-                return pasted
-            } finally {
-                if (target !== root) safeRecycle(target)
-            }
+    fun performSmartType(
+        text: String,
+        submit: Boolean = false,
+        strictPrivacyMode: Boolean = true,
+        clearClipboardAfterPaste: Boolean = true
+    ): TypingResult {
+        val root = findBestActiveRoot()
+            ?: return TypingResult(false, "no_window", text, blockedReason = "No active window found.")
+        return try {
+            val activePkg = root.packageName?.toString() ?: lastPackageName
+            TypingEngine.typeIntoScreen(
+                context = this,
+                root = root,
+                currentPackage = activePkg,
+                rawText = text,
+                submit = submit,
+                strictPrivacyMode = strictPrivacyMode,
+                clearClipboardAfterPaste = clearClipboardAfterPaste,
+                allowOverrideSensitive = false,
+                findEditableFallback = { findFirstEditable(it) },
+                findSubmitButton = { findSubmitButton(it) },
+                safeRecycle = { safeRecycle(it) }
+            )
         } finally {
             safeRecycle(root)
         }
     }
+
+    /** Backward-compatible v1 wrapper. */
+    fun performTypeText(text: String): Boolean = performSmartType(text, submit = false).success
 
     private fun findFirstEditable(node: AccessibilityNodeInfo, depth: Int = 0): AccessibilityNodeInfo? {
         if (depth > 20) return null
@@ -453,14 +427,38 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun findSubmitButton(node: AccessibilityNodeInfo, depth: Int = 0): AccessibilityNodeInfo? {
+        if (depth > 20) return null
+        if (node.isVisibleToUser && node.isClickable && !node.isEditable) {
+            val combined = buildString {
+                node.text?.let { append(it).append(' ') }
+                node.contentDescription?.let { append(it).append(' ') }
+                node.viewIdResourceName?.let { append(it) }
+            }.lowercase(Locale.ROOT)
+            val isSubmit = combined.contains("search") ||
+                combined.contains("submit") ||
+                combined.contains("send") ||
+                combined.contains("खोज") ||
+                combined.contains("सर्च") ||
+                combined == "go"
+            if (isSubmit) return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findSubmitButton(child, depth + 1)
+            if (found != null) {
+                if (found !== child) safeRecycle(child)
+                return found
+            }
+            safeRecycle(child)
+        }
+        return null
+    }
+
     fun performBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
     fun performHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
 
-    /**
-     * Native Android 11+ (API 30+) screenshot capture via AccessibilityService.
-     * Throttled to respect Android's screenshot interval limit and detects FLAG_SECURE windows.
-     */
     suspend fun takeScreenshotBitmap(): CaptureBitmapResult {
         val now = System.currentTimeMillis()
         if (now - lastScreenshotAtMs < 1100L) {
@@ -538,7 +536,6 @@ class ScreenControlAccessibilityService : AccessibilityService() {
                 .build()
             nm.notify(ALERT_NOTIFICATION_ID, n)
         } catch (_: Exception) {
-            // Avoid crash if POST_NOTIFICATIONS was revoked
         }
     }
 

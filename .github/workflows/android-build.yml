@@ -38,20 +38,51 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Run unit tests & build Debug APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Run unit tests, build Debug APK & unsigned Release APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
-      - name: Copy APK with readable name
+      - name: Prepare APKs (and sign Release APK if GitHub Secrets are configured)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/SporkAgent-debug.apk
-          ls -lh dist/SporkAgent-debug.apk
 
-      - name: Upload APK artifact
+          UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "Signing release APK using repository secrets (no signing config committed to Gradle)..."
+            KS_FILE="$RUNNER_TEMP/spork_release.jks"
+            ALIGNED_APK="$RUNNER_TEMP/spork_aligned.apk"
+            trap 'rm -f "$KS_FILE" "$ALIGNED_APK"' EXIT
+
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KS_FILE"
+            BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_REL" "$ALIGNED_APK"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks "$KS_FILE" \
+              --ks-pass "env:KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "env:KEY_PASSWORD" \
+              --out dist/SporkAgent-release.apk \
+              "$ALIGNED_APK"
+            "$BUILD_TOOLS/apksigner" verify dist/SporkAgent-release.apk
+            echo "Signed SporkAgent-release.apk verified!"
+          else
+            echo "Signing secrets not fully configured; skipping release signing."
+            cp "$UNSIGNED_REL" dist/SporkAgent-release-unsigned.apk
+          fi
+
+          ls -lh dist/
+
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SporkAgent-debug-apk
-          path: dist/SporkAgent-debug.apk
+          name: SporkAgent-apks
+          path: dist/*.apk
           retention-days: 90
 
       - name: Upload Unit Test report
@@ -62,12 +93,19 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
-      - name: Publish APK to GitHub Release (latest-apk)
+      - name: Publish APKs to GitHub Release (latest-apk)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="latest-apk"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "SporkAgent Latest APK" --notes "Automated build of privacy-first Android Autonomous Screen & Voice Agent (Android 11-16, minSdk 30, targetSdk 35). Built from commit ${{ github.sha }} on branch ${{ github.ref_name }}." --prerelease
-          gh release upload "$TAG" dist/SporkAgent-debug.apk --clobber
-          gh release edit "$TAG" --notes "Automated build of privacy-first Android Autonomous Screen & Voice Agent (Android 11-16, minSdk 30, targetSdk 35). Built from commit ${{ github.sha }} on branch ${{ github.ref_name }}. Download **SporkAgent-debug.apk** below and install on any Android 11+ phone (Vivo, Redmi, Realme, Oppo, Tecno, Samsung, Pixel, etc.)."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
+            --title "Turbo Spork (SporkAgent) v2 Latest APKs" \
+            --notes "Automated v2 build (dynamic ModelRouter + cross-provider failover, FLAG_SECURE API screen, Bluetooth SCO/A2DP audio, smart Hindi TypingEngine)." \
+            --prerelease
+          for apk in dist/*.apk; do
+            gh release upload "$TAG" "$apk" --clobber
+          done
+          gh release edit "$TAG" \
+            --title "Turbo Spork (SporkAgent) v2 Latest APKs" \
+            --notes "Automated v2 build from commit \`${{ github.sha }}\` on branch \`${{ github.ref_name }}\`. Includes dynamic ModelRouter & cross-provider failover (Gemini, Groq, OpenRouter, Mistral, Cerebras, Custom HTTPS), FLAG_SECURE API screen, Bluetooth mic/speaker routing (HFP/SCO + LE Audio + A2DP), smart Hindi/Hinglish TypingEngine, and offline shortcuts. Install **SporkAgent-release.apk** (signed via CI secrets) or **SporkAgent-debug.apk** on Android 11–16."

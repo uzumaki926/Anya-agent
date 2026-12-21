@@ -56,6 +56,8 @@ fun PrivacySettingsScreen(
     var strictPrivacy by remember { mutableStateOf(keystoreManager.isStrictPrivacyMode()) }
     var allowMessages by remember { mutableStateOf(keystoreManager.isAllowReadMessages()) }
     var visualFallback by remember { mutableStateOf(keystoreManager.isVisualFallbackEnabled()) }
+    var dryRunPreview by remember { mutableStateOf(keystoreManager.isDryRunPreviewEnabled()) }
+    var clearClipboard by remember { mutableStateOf(keystoreManager.isClearClipboardAfterPaste()) }
     var customBlocked by remember { mutableStateOf(keystoreManager.getCustomBlockedPackages().sorted()) }
     var overridden by remember { mutableStateOf(keystoreManager.getOverriddenPackages()) }
     var newBlockPkg by remember { mutableStateOf("") }
@@ -74,7 +76,7 @@ fun PrivacySettingsScreen(
             title = { Text("Override Protection?", color = SporkWarning) },
             text = {
                 Text(
-                    "Allowing AI access to ${pendingOverridePkg} increases privacy risk. Password fields and FLAG_SECURE windows stay redacted regardless. Continue?"
+                    "Allowing AI access to $pendingOverridePkg increases privacy risk. Password fields and FLAG_SECURE windows stay redacted regardless. Continue?"
                 )
             },
             confirmButton = {
@@ -121,9 +123,7 @@ fun PrivacySettingsScreen(
                 onCheckedChange = {
                     strictPrivacy = it
                     keystoreManager.setStrictPrivacyMode(it)
-                    if (it && !allowMessages) {
-                        SmartNotificationListener.clearCache()
-                    }
+                    if (it && !allowMessages) SmartNotificationListener.clearCache()
                     onSettingsChanged()
                 }
             )
@@ -132,7 +132,7 @@ fun PrivacySettingsScreen(
         item {
             PrivacyToggleCard(
                 title = "Allow Reading Messages / Notifications",
-                subtitle = "OFF by default. When ON, caches non-banking notifications in RAM only and reads them ONLY on your voice command. Phone numbers, OTPs & balances are stripped locally.",
+                subtitle = "OFF by default. When ON, caches non-banking notifications in RAM only and reads them ONLY on your voice command via BT TTS.",
                 checked = allowMessages,
                 onCheckedChange = {
                     allowMessages = it
@@ -145,8 +145,34 @@ fun PrivacySettingsScreen(
 
         item {
             PrivacyToggleCard(
+                title = "Dry-Run / Action Preview Gate",
+                subtitle = "Shows confirmation before tapping destructive keywords (Pay, Send, Delete, Uninstall, Transfer).",
+                checked = dryRunPreview,
+                onCheckedChange = {
+                    dryRunPreview = it
+                    keystoreManager.setDryRunPreviewEnabled(it)
+                    onSettingsChanged()
+                }
+            )
+        }
+
+        item {
+            PrivacyToggleCard(
+                title = "Clear Clipboard After Paste",
+                subtitle = "When TypingEngine uses clipboard paste fallback, auto-clears the clipboard ~0.9s later.",
+                checked = clearClipboard,
+                onCheckedChange = {
+                    clearClipboard = it
+                    keystoreManager.setClearClipboardAfterPaste(it)
+                    onSettingsChanged()
+                }
+            )
+        }
+
+        item {
+            PrivacyToggleCard(
                 title = "Hybrid Visual Screenshot Mode",
-                subtitle = "Captures ONE redacted, JPEG-compressed screenshot (black boxes over sensitive fields) ONLY when the UI tree is empty (games/PDFs/WebViews) or you ask what's on screen.",
+                subtitle = "Captures ONE redacted JPEG (black boxes over sensitive fields) ONLY when the UI tree is empty or you ask what's on screen.",
                 checked = visualFallback,
                 onCheckedChange = {
                     visualFallback = it
@@ -156,7 +182,6 @@ fun PrivacySettingsScreen(
             )
         }
 
-        // Live On-Device Redaction Tester
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SporkSurface),
@@ -200,7 +225,6 @@ fun PrivacySettingsScreen(
             }
         }
 
-        // Clear local RAM notification cache button
         item {
             OutlinedButton(
                 onClick = { SmartNotificationListener.clearCache() },
@@ -211,7 +235,6 @@ fun PrivacySettingsScreen(
             }
         }
 
-        // Add custom blocked package
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SporkSurface),
@@ -268,7 +291,6 @@ fun PrivacySettingsScreen(
             }
         }
 
-        // Default Protected Financial/UPI/Auth Apps
         item {
             Text(
                 text = "Default Protected Apps (Banking, UPI & Password Managers)",

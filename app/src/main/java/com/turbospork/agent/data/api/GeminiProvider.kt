@@ -11,8 +11,8 @@ import org.json.JSONObject
 import java.io.IOException
 
 /**
- * Google Gemini REST API client (v1beta generateContent).
- * Uses the `x-goog-api-key` header (never places keys in query URLs).
+ * Google Gemini REST API client (v1beta generateContent + dynamic models.list).
+ * Uses `x-goog-api-key` header exclusively (never puts API keys in query URLs).
  */
 class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
 
@@ -71,52 +71,131 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        executeGeminiCall(httpRequest, request.screenWidth, request.screenHeight)
+        executeGeminiCall(httpRequest, model, config.apiKey, request.screenWidth, request.screenHeight)
     }
 
-    override suspend fun testConnection(config: ProviderConfig): Result<String> = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
-        val model = config.model.trim().removePrefix("models/")
-        val endpoint = "$base/v1beta/models/$model:generateContent"
+    override suspend fun listModels(config: ProviderConfig): Result<List<DiscoveredModel>> =
+        withContext(Dispatchers.IO) {
+            val base = config.baseUrl.trimEnd('/')
+            val endpoint = "$base/v1beta/models?pageSize=100"
 
-        val payload = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", "Reply with only: OK"))
+            val httpRequest = Request.Builder()
+                .url(endpoint)
+                .addHeader("x-goog-api-key", config.apiKey)
+                .get()
+                .build()
+
+            try {
+                client.newCall(httpRequest).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            Exception(formatErrorMessage(response.code, body, "", config.apiKey))
+                        )
+                    }
+                    val modelsArray = JSONObject(body).optJSONArray("models") ?: JSONArray()
+                    val discovered = mutableListOf<DiscoveredModel>()
+                    for (i in 0 until modelsArray.length()) {
+                        val obj = modelsArray.getJSONObject(i)
+                        val methods = obj.optJSONArray("supportedGenerationMethods")
+                        var supportsGenerate = false
+                        if (methods != null) {
+                            for (m in 0 until methods.length()) {
+                                if (methods.optString(m) == "generateContent") {
+                                    supportsGenerate = true
+                                    break
+                                }
+                            }
+                        }
+                        if (!supportsGenerate) continue
+
+                        val id = obj.optString("name", "").removePrefix("models/").trim()
+                        if (id.isBlank()) continue
+                        val lower = id.lowercase()
+                        if (lower.contains("embedding") || lower.contains("imagen") ||
+                            lower.contains("veo") || lower.contains("tts") ||
+                            lower.contains("aqa") || lower.contains("whisper") ||
+                            lower.contains("robotics")
+                        ) continue
+
+                        val displayName = obj.optString("displayName", id).ifBlank { id }
+                        val supportsVision = ModelRouter.inferVisionSupport(LlmProviderType.GEMINI, id)
+                        val isFast = ModelRouter.inferFastTier(id)
+                        val score = ModelRouter.scoreModel(
+                            provider = LlmProviderType.GEMINI,
+                            modelId = id,
+                            supportsVision = supportsVision,
+                            isFreeHint = lower.contains("flash") || lower.contains("lite")
+                        )
+                        if (score > -50) {
+                            discovered.add(
+                                DiscoveredModel(
+                                    id = id,
+                                    displayName = displayName,
+                                    supportsVision = supportsVision,
+                                    isFastTier = isFast,
+                                    score = score,
+                                    provider = LlmProviderType.GEMINI,
+                                    isFreeHint = lower.contains("flash") || lower.contains("lite")
+                                )
+                            )
+                        }
+                    }
+                    Result.success(discovered.sortedByDescending { it.score })
+                }
+            } catch (e: IOException) {
+                Result.failure(Exception(LlmClient.sanitizeError("Network error: ${e.message}", config.apiKey)))
+            } catch (e: Exception) {
+                Result.failure(Exception(LlmClient.sanitizeError("Gemini models error: ${e.message}", config.apiKey)))
+            }
+        }
+
+    override suspend fun testConnection(config: ProviderConfig): Result<String> =
+        withContext(Dispatchers.IO) {
+            val base = config.baseUrl.trimEnd('/')
+            val model = config.model.trim().removePrefix("models/")
+            val endpoint = "$base/v1beta/models/$model:generateContent"
+
+            val payload = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", "Reply with only: OK"))
+                        )
                     )
                 )
-            )
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 16))
+                .put("generationConfig", JSONObject().put("maxOutputTokens", 16))
 
-        val httpRequest = Request.Builder()
-            .url(endpoint)
-            .addHeader("x-goog-api-key", config.apiKey)
-            .addHeader("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .build()
+            val httpRequest = Request.Builder()
+                .url(endpoint)
+                .addHeader("x-goog-api-key", config.apiKey)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
 
-        try {
-            client.newCall(httpRequest).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (response.isSuccessful) {
-                    val reply = extractText(body).ifBlank { "OK" }.take(60)
-                    Result.success("Connected to $model ($reply)")
-                } else {
-                    Result.failure(Exception(formatErrorMessage(response.code, body, model)))
+            try {
+                client.newCall(httpRequest).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val reply = extractText(body).ifBlank { "OK" }.take(40)
+                        Result.success("Connected to $model ($reply)")
+                    } else {
+                        Result.failure(Exception(formatErrorMessage(response.code, body, model, config.apiKey)))
+                    }
                 }
+            } catch (e: IOException) {
+                Result.failure(Exception(LlmClient.sanitizeError("Network error: ${e.message}", config.apiKey)))
+            } catch (e: Exception) {
+                Result.failure(Exception(LlmClient.sanitizeError(e.message.orEmpty(), config.apiKey)))
             }
-        } catch (e: IOException) {
-            Result.failure(Exception("Network error: ${e.message ?: "check internet connection"}"))
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
 
     private fun executeGeminiCall(
         httpRequest: Request,
+        model: String,
+        apiKey: String,
         screenWidth: Int,
         screenHeight: Int
     ): LlmResult {
@@ -128,25 +207,48 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                         val retry = LlmClient.parseRetryAfterSeconds(response, body)
                         LlmResult.RateLimited(
                             retryAfterSeconds = retry,
-                            message = "Gemini free-tier rate limit hit (HTTP 429). Retry after ${retry}s."
+                            message = "Gemini free-tier quota/rate limit (429). Cooldown ${retry}s."
+                        )
+                    }
+                    response.code == 401 || response.code == 403 -> {
+                        LlmResult.AuthError(
+                            code = response.code,
+                            message = formatErrorMessage(response.code, body, model, apiKey)
+                        )
+                    }
+                    response.code == 404 -> {
+                        LlmResult.ModelUnavailable(
+                            code = 404,
+                            message = formatErrorMessage(404, body, model, apiKey)
+                        )
+                    }
+                    response.code == 400 && isApiKeyBadBody(body) -> {
+                        LlmResult.AuthError(
+                            code = 400,
+                            message = "Invalid Gemini API key. Check your key in API Settings."
+                        )
+                    }
+                    response.code >= 500 -> {
+                        LlmResult.ServerSpike(
+                            code = response.code,
+                            message = formatErrorMessage(response.code, body, model, apiKey)
                         )
                     }
                     !response.isSuccessful -> {
                         LlmResult.Error(
                             code = response.code,
-                            message = formatErrorMessage(response.code, body, ""),
-                            recoverable = response.code >= 500
+                            message = formatErrorMessage(response.code, body, model, apiKey),
+                            recoverable = false
                         )
                     }
                     else -> {
                         val text = extractText(body)
-                        val parsed = ActionParser.parse(text, screenWidth, screenHeight)
-                        parsed.fold(
-                            onSuccess = { LlmResult.Success(text, it) },
+                        ActionParser.parse(text, screenWidth, screenHeight).fold(
+                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GEMINI, model) },
                             onFailure = {
                                 LlmResult.Error(
                                     code = 422,
-                                    message = "Invalid AI action JSON: ${it.message}",
+                                    message = LlmClient.sanitizeError("Invalid AI JSON: ${it.message}", apiKey),
                                     recoverable = true
                                 )
                             }
@@ -155,10 +257,15 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                 }
             }
         } catch (e: IOException) {
-            LlmResult.Error(0, "Network error: ${e.message ?: "connection dropped"}", recoverable = true)
+            LlmResult.ServerSpike(0, LlmClient.sanitizeError("Network timeout/drop: ${e.message}", apiKey))
         } catch (e: Exception) {
-            LlmResult.Error(-1, "Gemini request error: ${e.message}", recoverable = false)
+            LlmResult.Error(-1, LlmClient.sanitizeError("Gemini error: ${e.message}", apiKey), recoverable = false)
         }
+    }
+
+    private fun isApiKeyBadBody(body: String): Boolean {
+        return body.contains("API key", ignoreCase = true) ||
+            body.contains("API_KEY_INVALID", ignoreCase = true)
     }
 
     private fun extractText(body: String): String {
@@ -171,8 +278,7 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
             val sb = StringBuilder()
             for (i in 0 until parts.length()) {
                 val part = parts.getJSONObject(i)
-                val isThought = part.optBoolean("thought", false)
-                if (!isThought) {
+                if (!part.optBoolean("thought", false)) {
                     val t = part.optString("text", "")
                     if (t.isNotEmpty()) sb.append(t)
                 }
@@ -183,22 +289,23 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
         }
     }
 
-    private fun formatErrorMessage(code: Int, body: String, model: String): String {
-        val apiMsg = try {
+    private fun formatErrorMessage(code: Int, body: String, model: String, apiKey: String): String {
+        val rawMsg = try {
             JSONObject(body).optJSONObject("error")?.optString("message", "").orEmpty()
         } catch (_: Exception) {
             ""
         }
+        val safeMsg = LlmClient.sanitizeError(rawMsg, apiKey)
         return when (code) {
-            400 -> if (apiMsg.contains("API key", ignoreCase = true)) {
+            400 -> if (isApiKeyBadBody(body)) {
                 "Invalid Gemini API key. Check your key in API Settings."
             } else {
-                "Gemini request rejected (400): ${apiMsg.take(120)}"
+                "Gemini rejected request (400): ${safeMsg.take(120)}"
             }
-            401, 403 -> "Gemini API key unauthorized ($code). Verify your key and quota."
-            404 -> "Model ${model.ifBlank { "selected" }} not found (404). Try gemini-3.1-flash-lite or gemini-2.5-flash-lite in API Settings."
-            429 -> "Gemini free-tier rate limit exceeded (429). Wait a moment or switch provider."
-            else -> "Gemini HTTP $code: ${apiMsg.take(120)}"
+            401, 403 -> "Gemini API key unauthorized ($code). Skipping to next provider."
+            404 -> "Gemini model '$model' unavailable (404)."
+            429 -> "Gemini rate limit / quota hit (429)."
+            else -> "Gemini HTTP $code: ${safeMsg.take(120)}"
         }
     }
 }

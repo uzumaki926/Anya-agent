@@ -1,6 +1,8 @@
 package com.turbospork.agent.service.agent
 
 import com.turbospork.agent.data.api.AgentAction
+import com.turbospork.agent.data.api.ProviderHealthSnapshot
+import com.turbospork.agent.service.voice.BtAudioDiagnostics
 
 enum class AgentStatus(val label: String) {
     IDLE("Idle"),
@@ -34,12 +36,17 @@ data class AgentUiState(
     val isServiceRunning: Boolean = false,
     val isPaused: Boolean = false,
     val isListening: Boolean = false,
+    val continuousListenMode: Boolean = true,
+    val dryRunPreviewEnabled: Boolean = true,
     val lastTranscript: String = "",
     val partialTranscript: String = "",
     val currentThought: String = "",
     val currentStep: Int = 0,
     val maxSteps: Int = 12,
     val lastError: String? = null,
+    val activeRouteLabel: String = "No API key configured",
+    val providerHealthList: List<ProviderHealthSnapshot> = emptyList(),
+    val btDiagnostics: BtAudioDiagnostics = BtAudioDiagnostics(),
     val rateLimitCountdownSec: Long = 0L,
     val pendingConfirmation: PendingConfirmation? = null,
     val logs: List<CommandLogEntry> = emptyList()

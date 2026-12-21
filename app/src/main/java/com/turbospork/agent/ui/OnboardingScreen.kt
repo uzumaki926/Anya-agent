@@ -44,6 +44,7 @@ import com.turbospork.agent.ui.theme.SporkWarning
 fun OnboardingScreen(
     permissions: PermissionStatusSnapshot,
     onRequestMic: () -> Unit,
+    onRequestBluetoothConnect: () -> Unit,
     onRequestPostNotifications: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRefresh: () -> Unit,
@@ -67,13 +68,12 @@ fun OnboardingScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "No root, no ads, no cloud backend. Everything runs locally using official Android APIs.",
+                text = "Turbo Spork v2 · No root, no ads, no cloud backend. Bluetooth mic/speaker supported natively.",
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        // Android 13+ sideload Restricted Settings helper card
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasAccessibility) {
             item {
                 Card(
@@ -117,7 +117,7 @@ fun OnboardingScreen(
             PermissionRowCard(
                 step = "1",
                 title = "Internet (HTTPS Only)",
-                description = "Required to call your own Gemini / Groq / OpenRouter HTTPS API key directly.",
+                description = "Required to call your configured AI provider HTTPS API keys directly.",
                 granted = permissions.hasInternet,
                 required = true,
                 actionLabel = "Granted",
@@ -129,7 +129,7 @@ fun OnboardingScreen(
             PermissionRowCard(
                 step = "2",
                 title = "Microphone (Voice Commands)",
-                description = "Used by Android's built-in SpeechRecognizer for free Hindi, English & Hinglish voice commands.",
+                description = "Used by SpeechRecognizer for free Hindi, English & Hinglish commands (via BT mic or internal mic).",
                 granted = permissions.hasMic,
                 required = true,
                 actionLabel = if (permissions.hasMic) "Allowed" else "Allow Mic",
@@ -140,6 +140,18 @@ fun OnboardingScreen(
         item {
             PermissionRowCard(
                 step = "3",
+                title = "Bluetooth Headset Routing (Android 12+)",
+                description = "Lets SporkAgent capture voice from your Bluetooth HFP/SCO or LE Audio headset mic and speak replies through BT earphones/speaker.",
+                granted = permissions.hasBluetoothConnect,
+                required = false,
+                actionLabel = if (permissions.hasBluetoothConnect) "Allowed" else "Allow BT",
+                onAction = onRequestBluetoothConnect
+            )
+        }
+
+        item {
+            PermissionRowCard(
+                step = "4",
                 title = "Notifications (Android 13+)",
                 description = "Displays the persistent control bar with Pause and instant Emergency STOP buttons.",
                 granted = permissions.hasPostNotifications,
@@ -151,9 +163,9 @@ fun OnboardingScreen(
 
         item {
             PermissionRowCard(
-                step = "4",
+                step = "5",
                 title = "Display Over Other Apps",
-                description = "Shows the minimal draggable mic bubble, tap-preview dot, and 1-tap Emergency Stop button.",
+                description = "Shows the draggable bubble, Push-to-Talk mic, tap-preview dot, and 1-tap Emergency Stop.",
                 granted = permissions.hasOverlay,
                 required = true,
                 actionLabel = if (permissions.hasOverlay) "Enabled" else "Open Settings",
@@ -163,9 +175,9 @@ fun OnboardingScreen(
 
         item {
             PermissionRowCard(
-                step = "5",
+                step = "6",
                 title = "Accessibility Service (Screen Control)",
-                description = "Lets SporkAgent read sanitized UI trees and perform taps, swipes, or typing ONLY on your command. Banking, UPI, passwords & private chats stay blocked locally.",
+                description = "Reads sanitized UI trees and runs smart typing, taps, and swipes ONLY on your command.",
                 granted = permissions.hasAccessibility,
                 required = true,
                 actionLabel = if (permissions.hasAccessibility) "Enabled" else "Enable Service",
@@ -175,9 +187,9 @@ fun OnboardingScreen(
 
         item {
             PermissionRowCard(
-                step = "6",
+                step = "7",
                 title = "Notification Access (Optional)",
-                description = "Enables on-demand 'Kiska message aya hai?' / 'Last SMS' reading. Stored only in RAM; never auto-sent anywhere.",
+                description = "Enables on-demand 'Kiska message aya hai?' reading from RAM-only cache via BT TTS.",
                 granted = permissions.hasNotificationListener,
                 required = false,
                 actionLabel = if (permissions.hasNotificationListener) "Enabled" else "Configure",
@@ -187,7 +199,7 @@ fun OnboardingScreen(
 
         item {
             PermissionRowCard(
-                step = "7",
+                step = "8",
                 title = "Visual Screen Capture (Optional)",
                 description = "Grants per-session MediaProjection consent for PDFs/WebViews/games. Android 11+ Accessibility screenshot fallback also works automatically.",
                 granted = permissions.hasMediaProjectionSession,
@@ -199,9 +211,9 @@ fun OnboardingScreen(
 
         item {
             PermissionRowCard(
-                step = "8",
+                step = "9",
                 title = "Ignore Battery Optimizations (Optional)",
-                description = "Keeps the voice listener and Accessibility alive on Vivo, Redmi, Realme, Oppo, Tecno & Samsung phones.",
+                description = "Keeps voice & Accessibility alive on Vivo, Redmi, Realme, Oppo, Tecno & Samsung phones.",
                 granted = permissions.ignoresBatteryOptimizations,
                 required = false,
                 actionLabel = if (permissions.ignoresBatteryOptimizations) "Unrestricted" else "Allow",
@@ -209,7 +221,6 @@ fun OnboardingScreen(
             )
         }
 
-        // OEM-specific guide tailored to user's actual device brand
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SporkSurface),

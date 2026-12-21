@@ -46,7 +46,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.turbospork.agent.R
-import com.turbospork.agent.data.api.LlmProviderType
+import com.turbospork.agent.data.api.ProviderHealthState
 import com.turbospork.agent.service.agent.AgentStatus
 import com.turbospork.agent.service.agent.AgentUiState
 import com.turbospork.agent.ui.theme.SporkAccent
@@ -67,13 +67,14 @@ import java.util.Locale
 fun HomeScreen(
     uiState: AgentUiState,
     permissions: PermissionStatusSnapshot,
-    selectedProvider: LlmProviderType,
-    hasApiKey: Boolean,
+    configuredProviderCount: Int,
     strictPrivacyOn: Boolean,
     onStartService: () -> Unit,
     onStopService: () -> Unit,
     onTogglePause: () -> Unit,
+    onPushToTalk: () -> Unit,
     onEmergencyStop: () -> Unit,
+    onToggleDryRun: () -> Unit,
     onSubmitCommand: (String) -> Unit,
     onResolveConfirmation: (Boolean) -> Unit,
     onRequestVisualProjection: () -> Unit,
@@ -110,9 +111,9 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text(text = "SporkAgent", style = MaterialTheme.typography.headlineSmall)
+                    Text(text = "Turbo Spork v2", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = if (strictPrivacyOn) "Privacy Shield ON · On-Device Redaction" else "Privacy Shield Custom",
+                        text = if (strictPrivacyOn) "Privacy Shield ON · BT Audio Ready" else "Privacy Shield Custom",
                         style = MaterialTheme.typography.bodySmall,
                         color = SporkAccent
                     )
@@ -120,20 +121,85 @@ fun HomeScreen(
                 Card(
                     colors = CardDefaults.cardColors(containerColor = SporkSurfaceHigh),
                     shape = RoundedCornerShape(20.dp),
-                    onClick = onOpenApiSettings
+                    onClick = onToggleDryRun
                 ) {
                     Text(
-                        text = if (hasApiKey) selectedProvider.displayName else "Add API Key",
+                        text = if (uiState.dryRunPreviewEnabled) "Preview: ON" else "Preview: Core",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (hasApiKey) SporkAccent else SporkWarning,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        color = if (uiState.dryRunPreviewEnabled) SporkAccent else SporkWarning,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
             }
         }
 
-        // Setup reminder chips if missing key or core permissions
-        if (!hasApiKey || !permissions.hasMic || !permissions.hasAccessibility) {
+        // Live Provider Health & Cooldown Strip
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SporkSurface),
+                border = BorderStroke(1.dp, SporkOutline),
+                shape = RoundedCornerShape(14.dp),
+                onClick = onOpenApiSettings
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Provider Health & Auto-Failover",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SporkTextMuted
+                        )
+                        Text(
+                            text = "$configuredProviderCount key(s) ready",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (configuredProviderCount > 0) SporkAccent else SporkWarning
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val configured = uiState.providerHealthList.filter { it.state != ProviderHealthState.NO_KEY }
+                    if (configured.isEmpty()) {
+                        Text(
+                            text = "No API keys added yet. Tap here to add Gemini, Groq, OpenRouter, Mistral or Cerebras.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SporkWarning
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            configured.forEach { snap ->
+                                val chipColor = when (snap.state) {
+                                    ProviderHealthState.OK -> SporkAccent
+                                    ProviderHealthState.READY -> SporkBlue
+                                    ProviderHealthState.COOLDOWN_429 -> SporkWarning
+                                    ProviderHealthState.BAD_KEY, ProviderHealthState.COOLDOWN_ERROR -> SporkDanger
+                                    ProviderHealthState.NO_KEY -> SporkTextMuted
+                                }
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = SporkSurfaceHigh),
+                                    border = BorderStroke(1.dp, chipColor.copy(alpha = 0.65f)),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = snap.formatCompact(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = chipColor,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Setup reminder if missing key or core permissions
+        if (configuredProviderCount == 0 || !permissions.hasMic || !permissions.hasAccessibility) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = SporkSurfaceHigh),
@@ -148,24 +214,21 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         val missing = buildList {
-                            if (!hasApiKey) add("Free-tier API Key")
+                            if (configuredProviderCount == 0) add("API Key")
                             if (!permissions.hasMic) add("Microphone")
                             if (!permissions.hasAccessibility) add("Accessibility Service")
                         }
-                        Text(
-                            text = "Enable: ${missing.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Text(text = "Enable: ${missing.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!permissions.hasMic || !permissions.hasAccessibility) {
                                 OutlinedButton(onClick = onOpenPermissions, shape = RoundedCornerShape(10.dp)) {
-                                    Text("Fix Permissions")
+                                    Text("Setup Permissions")
                                 }
                             }
-                            if (!hasApiKey) {
+                            if (configuredProviderCount == 0) {
                                 OutlinedButton(onClick = onOpenApiSettings, shape = RoundedCornerShape(10.dp)) {
-                                    Text("Set API Key")
+                                    Text("Add Keys")
                                 }
                             }
                         }
@@ -222,27 +285,41 @@ fun HomeScreen(
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(statusColor)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = uiState.status.label + if (uiState.currentStep > 0) " (${uiState.currentStep}/${uiState.maxSteps})" else "",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = statusColor
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColor)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = uiState.status.label + if (uiState.currentStep > 0) " (${uiState.currentStep}/${uiState.maxSteps})" else "",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = statusColor
+                            )
+                        }
+                        if (uiState.btDiagnostics.btMicRouteActive || uiState.btDiagnostics.connectedBtDeviceName != null) {
+                            Text(
+                                text = "BT: ${uiState.btDiagnostics.connectedBtDeviceName ?: "Connected"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SporkAccent
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = when {
                             uiState.partialTranscript.isNotBlank() -> "Hearing: \"${uiState.partialTranscript}\""
                             uiState.currentThought.isNotBlank() -> uiState.currentThought
-                            uiState.isServiceRunning -> "Voice listener active. Speak in Hindi, English, or Hinglish."
-                            else -> "Tap Start Agent to enable continuous on-device listening & floating Stop bubble."
+                            uiState.isServiceRunning && uiState.continuousListenMode -> "Continuous listening active. Speak Hindi, English, or Hinglish."
+                            uiState.isServiceRunning -> "Push-to-Talk mode active. Tap Speak or overlay mic bubble."
+                            else -> "Tap Start Agent to enable voice routing, BT audio & floating Emergency Stop."
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -289,6 +366,13 @@ fun HomeScreen(
 
                         if (uiState.isServiceRunning) {
                             OutlinedButton(
+                                onClick = onPushToTalk,
+                                modifier = Modifier.height(46.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Speak")
+                            }
+                            OutlinedButton(
                                 onClick = onTogglePause,
                                 modifier = Modifier.height(46.dp),
                                 shape = RoundedCornerShape(12.dp)
@@ -326,7 +410,7 @@ fun HomeScreen(
             }
         }
 
-        // Manual Text Command Input + Quick Hinglish/English Chips
+        // Command Input + Offline Zero-API Shortcuts
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = SporkSurface),
@@ -334,7 +418,7 @@ fun HomeScreen(
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(text = "Type a Command", style = MaterialTheme.typography.titleSmall)
+                    Text(text = "Type a Command / Offline Shortcuts", style = MaterialTheme.typography.titleSmall)
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -343,7 +427,7 @@ fun HomeScreen(
                         OutlinedTextField(
                             value = commandInput,
                             onValueChange = { commandInput = it },
-                            placeholder = { Text("e.g. YouTube kholo / Time kya hua?") },
+                            placeholder = { Text("e.g. YouTube par Arijit ke gaane search karo") },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp)
@@ -372,9 +456,12 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     val samples = listOf(
                         "Time kya hua?",
-                        "Kiska message aya hai?",
+                        "Test BT",
+                        "Kiska message aya?",
+                        "Wi-Fi settings",
+                        "Bluetooth settings",
+                        "Volume up",
                         "Screen par kya dikh raha hai?",
-                        "Google par weather search karo",
                         "Go home"
                     )
                     Row(
@@ -392,14 +479,14 @@ fun HomeScreen(
             }
         }
 
-        // Local Sanitized Activity Log
+        // Compact Local Run Log (last 20 redacted entries)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Activity Log (Local Only)", style = MaterialTheme.typography.titleSmall)
+                Text(text = "Run Log (Local · Last 20 Redacted)", style = MaterialTheme.typography.titleSmall)
                 if (uiState.logs.isNotEmpty()) {
                     IconButton(onClick = onClearLogs) {
                         Icon(
@@ -416,7 +503,7 @@ fun HomeScreen(
         if (uiState.logs.isEmpty()) {
             item {
                 Text(
-                    text = "No commands yet. Sensitive data is always masked before anything hits your AI key or this log.",
+                    text = "No commands yet. Keys, tokens, phone numbers, OTPs & balances are redacted locally before hitting logs or AI.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 24.dp)
                 )

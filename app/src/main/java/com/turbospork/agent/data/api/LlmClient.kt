@@ -1,24 +1,24 @@
 package com.turbospork.agent.data.api
 
-import kotlinx.coroutines.delay
+import com.turbospork.agent.data.security.SecretRedactor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.net.URI
 import java.util.concurrent.TimeUnit
-import kotlin.math.min
-import kotlin.math.pow
 
 /**
  * Provider interface implemented by Gemini, Groq, and OpenAI-compatible clients.
+ * Each provider MUST only ever send its own ProviderConfig.apiKey to its own HTTPS baseUrl.
  */
 interface LlmProvider {
     suspend fun nextAction(config: ProviderConfig, request: AgentRequest): LlmResult
+    suspend fun listModels(config: ProviderConfig): Result<List<DiscoveredModel>>
     suspend fun testConnection(config: ProviderConfig): Result<String>
 }
 
 /**
- * Shared HTTPS-only HTTP client, prompt builder, rate-limiter, and provider dispatcher.
- * Zero logging of request/response bodies or API keys.
+ * Shared HTTPS-only HTTP client, smart Hindi/English system prompt, URL validator,
+ * and leak-proof error sanitizer.
  */
 object LlmClient {
 
@@ -31,65 +31,19 @@ object LlmClient {
             .build()
     }
 
-    private val providers: Map<LlmProviderType, LlmProvider> = mapOf(
-        LlmProviderType.GEMINI to GeminiProvider(httpClient),
-        LlmProviderType.GROQ to GroqProvider(httpClient),
-        LlmProviderType.OPENAI_COMPAT to OpenAICompatProvider(httpClient)
-    )
+    private val geminiProvider by lazy { GeminiProvider(httpClient) }
+    private val groqProvider by lazy { GroqProvider(httpClient) }
+    private val openAiCompatProvider by lazy { OpenAICompatProvider(httpClient) }
 
     fun providerFor(type: LlmProviderType): LlmProvider {
-        return providers[type] ?: GeminiProvider(httpClient)
-    }
-
-    /**
-     * Executes an LLM step with free-tier rate-limit exponential backoff on HTTP 429.
-     */
-    suspend fun requestActionWithBackoff(
-        config: ProviderConfig,
-        request: AgentRequest,
-        maxRetries: Int = 2,
-        onRateLimitWait: (seconds: Long, message: String) -> Unit = { _, _ -> }
-    ): LlmResult {
-        if (config.apiKey.isBlank()) {
-            return LlmResult.Error(
-                code = 401,
-                message = "No API key configured for ${config.provider.displayName}. Open API Settings to add your free-tier key.",
-                recoverable = false
-            )
+        return when (type) {
+            LlmProviderType.GEMINI -> geminiProvider
+            LlmProviderType.GROQ -> groqProvider
+            LlmProviderType.OPENROUTER,
+            LlmProviderType.MISTRAL,
+            LlmProviderType.CEREBRAS,
+            LlmProviderType.CUSTOM -> openAiCompatProvider
         }
-        val urlError = validateHttpsBaseUrl(config.baseUrl)
-        if (urlError != null) {
-            return LlmResult.Error(code = 400, message = urlError, recoverable = false)
-        }
-
-        val provider = providerFor(config.provider)
-        var attempt = 0
-        while (true) {
-            val result = provider.nextAction(config, request)
-            if (result is LlmResult.RateLimited && attempt < maxRetries) {
-                attempt++
-                val backoff = min(
-                    30L,
-                    if (result.retryAfterSeconds > 0) result.retryAfterSeconds
-                    else (2.0.pow(attempt.toDouble()) * 2).toLong()
-                )
-                onRateLimitWait(backoff, "Rate limit (429). Retrying in ${backoff}s...")
-                delay(backoff * 1000L)
-            } else {
-                return result
-            }
-        }
-    }
-
-    suspend fun testConnection(config: ProviderConfig): Result<String> {
-        if (config.apiKey.isBlank()) {
-            return Result.failure(IllegalArgumentException("Please enter an API key first."))
-        }
-        val urlError = validateHttpsBaseUrl(config.baseUrl)
-        if (urlError != null) {
-            return Result.failure(IllegalArgumentException(urlError))
-        }
-        return providerFor(config.provider).testConnection(config)
     }
 
     /**
@@ -109,25 +63,44 @@ object LlmClient {
                 null
             }
         } catch (e: Exception) {
-            "Invalid endpoint URL: ${e.message}"
+            "Invalid endpoint URL: ${SecretRedactor.redact(e.message.orEmpty())}"
         }
     }
 
     fun parseRetryAfterSeconds(response: Response, bodyText: String): Long {
         response.header("Retry-After")?.trim()?.toLongOrNull()?.let {
-            return it.coerceIn(1L, 60L)
+            return it.coerceIn(1L, 300L)
         }
-        // Google Gemini sometimes returns `"retryDelay": "12s"` in JSON error body
         Regex(""""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"""").find(bodyText)?.let {
             val secs = it.groupValues[1].toDoubleOrNull()?.toLong()
-            if (secs != null && secs > 0) return secs.coerceIn(1L, 60L)
+            if (secs != null && secs > 0) return secs.coerceIn(1L, 300L)
         }
-        return 4L
+        return 35L
+    }
+
+    fun sanitizeError(raw: String, apiKey: String = ""): String {
+        val known = if (apiKey.isNotBlank()) listOf(apiKey) else emptyList()
+        return SecretRedactor.redact(raw, known).take(220)
+    }
+
+    fun normalizeCompletionsUrl(baseUrl: String): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        return if (trimmed.endsWith("/chat/completions")) {
+            trimmed
+        } else {
+            "$trimmed/chat/completions"
+        }
+    }
+
+    fun normalizeModelsUrl(baseUrl: String): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        val root = trimmed.removeSuffix("/chat/completions").trimEnd('/')
+        return if (root.endsWith("/models")) root else "$root/models"
     }
 
     val SYSTEM_PROMPT: String = """
-You are SporkAgent, a privacy-first autonomous Android phone assistant.
-Understand commands in English, Hindi, and Hinglish seamlessly.
+You are SporkAgent (Turbo Spork), a privacy-first autonomous Android phone assistant.
+Understand commands naturally in English, Hindi (Devanagari), and Hinglish.
 Reply ONLY with ONE valid JSON object matching this exact schema (no markdown, no explanation):
 {
   "thought": "Short reasoning under 20 words",
@@ -138,20 +111,31 @@ Reply ONLY with ONE valid JSON object matching this exact schema (no markdown, n
   "endY": null,
   "text": null,
   "packageName": null,
-  "speakMessage": null
+  "speakMessage": null,
+  "submit": null
 }
 
-Rules:
-1. Coordinates are pixels inside the provided screenWidth x screenHeight. For UI element bounds b=[left,top,width,height], tap center: x=left+width/2, y=top+height/2.
-2. NEVER attempt to guess or type values replacing [REDACTED_*] tokens (passwords, OTPs, phones, UPI, Aadhaar, PAN, cards, balances).
-3. If isLocked is true and the task requires interacting with an app or tapping buttons, return DONE with speakMessage politely asking the user to unlock the phone first. Safe spoken queries (like answering questions or READ_NOTIFICATIONS) are allowed while locked.
-4. If privacyBlockedReason is present, DO NOT guess screen contents; return DONE with speakMessage explaining the Privacy Shield blocked that screen.
-5. For web lookups or general info questions, use SEARCH_GOOGLE with text set to the clean query; once search results appear on screen, summarize concisely and return DONE with speakMessage.
-6. For "who messaged me" / "kiska message aya" / "last SMS", use READ_NOTIFICATIONS (or summarize notificationsSummary if already provided, then return DONE with speakMessage).
-7. For OPEN_APP, provide known packageName (e.g. com.google.android.youtube, com.android.chrome) or human app name in text.
-8. When the user's goal is accomplished, return DONE with a brief helpful speakMessage matching the user's language (English/Hinglish/Hindi).
-9. Keep speakMessage concise, natural for TextToSpeech (no emojis, no markdown, no raw URLs).
-10. Do NOT repeat identical failing taps; adapt or explain clearly via DONE.
+CRITICAL SMART TYPING & SEARCH RULES (Hindi / Hinglish / English):
+- NEVER copy the user's entire spoken sentence into "text" when typing or searching!
+- Understand the user's INTENT and extract ONLY the clean keywords/content to type:
+  - User: "YouTube par jaake Arijit Singh ke naye gaane search karo" -> action TYPE (if search box open) or OPEN_APP com.google.android.youtube, then TYPE text="Arijit Singh new songs", submit=true.
+  - User: "Google par mere liye aaj Lucknow ka mausam dhoondh kar batao" -> action SEARCH_GOOGLE, text="Lucknow weather today", submit=true.
+  - User: "Search box mein Virat Kohli ki biography likh do" -> action TYPE, text="Virat Kohli biography", submit=true.
+  - User: "Amazon par saste black running shoes dikhao" -> action TYPE, text="black running shoes", submit=true.
+  - User: "यूट्यूब पर नए हिंदी गाने सर्च करो" -> text="new Hindi songs" (or "नए हिंदी गाने"), submit=true.
+- Strip filler command words like: "par jaake", "pe jaake", "search karo", "dhoondho", "mere liye", "likh do", "type karo", "batao", "dikhao", "please", "zara", "सर्च करो", "खोजो", "लिख दो".
+- Set "submit": true when typing into a search bar or submitting a query; set "submit": false when filling a form field or drafting a message that shouldn't auto-send.
+
+General Rules:
+1. Coordinates are pixels inside screenWidth x screenHeight. For UI bounds b=[left,top,width,height], tap center: x=left+width/2, y=top+height/2.
+2. NEVER guess or type values replacing [REDACTED_*] tokens (passwords, OTPs, phones, UPI, Aadhaar, PAN, cards, balances).
+3. If isLocked is true and the task needs app interaction/tapping, return DONE with speakMessage politely asking the user to unlock the phone first. Safe voice answers (time, weather lookup, READ_NOTIFICATIONS) are allowed while locked.
+4. If privacyBlockedReason is present, DO NOT guess screen contents; return DONE with speakMessage explaining Privacy Shield protected that screen.
+5. For web lookups, use SEARCH_GOOGLE with the clean distilled query in text; once search results appear, summarize concisely and return DONE with speakMessage.
+6. For "who messaged me" / "kiska message aya" / "last SMS", use READ_NOTIFICATIONS (or summarize notificationsSummary if provided, then return DONE).
+7. For OPEN_APP, provide known packageName (e.g. com.google.android.youtube, com.android.chrome, com.android.settings) or app name in text.
+8. When the user's goal is complete, return DONE with a brief natural speakMessage matching the user's language (no emojis, no markdown, no raw URLs).
+9. Do NOT repeat identical failing taps; adapt or explain via DONE.
     """.trimIndent()
 
     fun buildUserPrompt(request: AgentRequest): String {
@@ -179,7 +163,7 @@ Rules:
         sb.append("UI_NODES_JSON (i=idx,c=class,t=text,d=desc,b=[x,y,w,h],cl=clickable,ed=editable,f=focused):\n")
         sb.append(request.sanitizedUiJson)
         if (!request.screenshotJpegBase64.isNullOrBlank()) {
-            sb.append("\n(A privacy-redacted screenshot is attached; black boxes mark redacted sensitive regions.)")
+            sb.append("\n(Privacy-redacted screenshot attached; black boxes mark redacted sensitive regions.)")
         }
         return sb.toString()
     }

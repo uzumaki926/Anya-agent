@@ -18,6 +18,17 @@ class ActionParserTest {
     }
 
     @Test
+    fun parsesSubmitFlagForSmartTyping() {
+        val raw = """{"thought":"Search songs","action":"TYPE","text":"Arijit Singh new songs","submit":true}"""
+        val res = ActionParser.parse(raw, 1080, 2400)
+        assertTrue(res.isSuccess)
+        val action = res.getOrThrow()
+        assertEquals(AgentActionType.TYPE, action.action)
+        assertEquals("Arijit Singh new songs", action.text)
+        assertEquals(true, action.submit)
+    }
+
+    @Test
     fun stripsThinkTagsAndMarkdownFences() {
         val raw = """
             <think>I should open YouTube now.</think>
@@ -33,14 +44,9 @@ class ActionParserTest {
 
     @Test
     fun rejectsUnknownActionAndMissingCoords() {
-        val unknown = ActionParser.parse("""{"action":"SELF_DESTRUCT"}""", 1080, 2400)
-        assertTrue(unknown.isFailure)
-
-        val missingCoords = ActionParser.parse("""{"action":"TAP","x":100}""", 1080, 2400)
-        assertTrue(missingCoords.isFailure)
-
-        val missingSwipe = ActionParser.parse("""{"action":"SWIPE","x":10,"y":20}""", 1080, 2400)
-        assertTrue(missingSwipe.isFailure)
+        assertTrue(ActionParser.parse("""{"action":"SELF_DESTRUCT"}""", 1080, 2400).isFailure)
+        assertTrue(ActionParser.parse("""{"action":"TAP","x":100}""", 1080, 2400).isFailure)
+        assertTrue(ActionParser.parse("""{"action":"SWIPE","x":10,"y":20}""", 1080, 2400).isFailure)
     }
 
     @Test
@@ -51,14 +57,18 @@ class ActionParserTest {
     }
 
     @Test
-    fun normalizesOpenAiCompletionsUrl() {
+    fun normalizesOpenAiUrls() {
         assertEquals(
             "https://api.groq.com/openai/v1/chat/completions",
-            GroqProvider.normalizeCompletionsUrl("https://api.groq.com/openai/v1/")
+            LlmClient.normalizeCompletionsUrl("https://api.groq.com/openai/v1/")
         )
         assertEquals(
-            "https://openrouter.ai/api/v1/chat/completions",
-            GroqProvider.normalizeCompletionsUrl("https://openrouter.ai/api/v1/chat/completions")
+            "https://openrouter.ai/api/v1/models",
+            LlmClient.normalizeModelsUrl("https://openrouter.ai/api/v1/chat/completions")
+        )
+        assertEquals(
+            "https://api.mistral.ai/v1/models",
+            LlmClient.normalizeModelsUrl("https://api.mistral.ai/v1")
         )
     }
 }

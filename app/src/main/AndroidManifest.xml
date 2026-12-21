@@ -9,6 +9,13 @@
     <!-- Voice listening (on-device SpeechRecognizer) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Bluetooth mic (HFP/SCO / LE Audio) & speaker routing -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- Android 13+ foreground service & emergency stop notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -93,7 +100,7 @@
             android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated privacy-first voice and accessibility screen assistant with persistent emergency stop control." />
+                android:value="User-initiated privacy-first voice and accessibility screen assistant with Bluetooth headset routing and persistent emergency stop control." />
         </service>
 
         <!-- Accessibility Service for UI tree extraction, taps, swipes, typing & API 30+ screenshots -->
@@ -121,7 +128,7 @@
             </intent-filter>
         </service>
 
-        <!-- Minimal draggable floating control bubble + emergency stop + tap indicator -->
+        <!-- Minimal draggable floating control bubble + push-to-talk + emergency stop + tap indicator -->
         <service
             android:name=".ui.FloatingOverlayService"
             android:enabled="true"

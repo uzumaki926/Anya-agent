@@ -1,10 +1,12 @@
 package com.turbospork.agent.data.api
 
 /**
- * Supported Bring-Your-Own-Key (BYOK) AI providers optimized for free-tier usage.
+ * Supported Bring-Your-Own-Key (BYOK) AI providers with dynamic model discovery & failover.
+ * Default priority order: GEMINI -> GROQ -> OPENROUTER -> MISTRAL -> CEREBRAS -> CUSTOM.
  */
 enum class LlmProviderType(
     val displayName: String,
+    val shortName: String,
     val defaultModel: String,
     val defaultBaseUrl: String,
     val presetModels: List<String>,
@@ -12,18 +14,20 @@ enum class LlmProviderType(
 ) {
     GEMINI(
         displayName = "Google Gemini",
+        shortName = "Gemini",
         defaultModel = "gemini-2.5-flash",
         defaultBaseUrl = "https://generativelanguage.googleapis.com",
         presetModels = listOf(
             "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
             "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite",
             "gemini-3-flash-preview"
         ),
         keyHint = "AIza..."
     ),
     GROQ(
         displayName = "Groq",
+        shortName = "Groq",
         defaultModel = "qwen/qwen3.8-27b",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         presetModels = listOf(
@@ -33,8 +37,9 @@ enum class LlmProviderType(
         ),
         keyHint = "gsk_..."
     ),
-    OPENAI_COMPAT(
-        displayName = "OpenRouter / Custom HTTPS",
+    OPENROUTER(
+        displayName = "OpenRouter",
+        shortName = "OpenRouter",
         defaultModel = "google/gemma-3-27b-it:free",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
         presetModels = listOf(
@@ -43,6 +48,41 @@ enum class LlmProviderType(
             "qwen/qwen2.5-vl-32b-instruct:free"
         ),
         keyHint = "sk-or-..."
+    ),
+    MISTRAL(
+        displayName = "Mistral AI",
+        shortName = "Mistral",
+        defaultModel = "pixtral-12b-2409",
+        defaultBaseUrl = "https://api.mistral.ai/v1",
+        presetModels = listOf(
+            "pixtral-12b-2409",
+            "mistral-small-latest",
+            "pixtral-large-latest"
+        ),
+        keyHint = "Mistral API key"
+    ),
+    CEREBRAS(
+        displayName = "Cerebras",
+        shortName = "Cerebras",
+        defaultModel = "llama-4-scout-17b-16e-instruct",
+        defaultBaseUrl = "https://api.cerebras.ai/v1",
+        presetModels = listOf(
+            "llama-4-scout-17b-16e-instruct",
+            "qwen-3-32b",
+            "llama3.1-8b"
+        ),
+        keyHint = "csk-..."
+    ),
+    CUSTOM(
+        displayName = "Custom OpenAI-Compatible HTTPS",
+        shortName = "Custom",
+        defaultModel = "gpt-4o-mini",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        presetModels = listOf(
+            "gpt-4o-mini",
+            "google/gemma-3-27b-it:free"
+        ),
+        keyHint = "sk-..."
     )
 }
 
@@ -53,6 +93,49 @@ data class ProviderConfig(
     val baseUrl: String,
     val maxRequestsPerMinute: Int = 8
 )
+
+data class DiscoveredModel(
+    val id: String,
+    val displayName: String,
+    val supportsVision: Boolean,
+    val isFastTier: Boolean,
+    val score: Int,
+    val provider: LlmProviderType,
+    val isFreeHint: Boolean = false
+)
+
+enum class ProviderHealthState(val shortLabel: String) {
+    OK("OK"),
+    READY("Ready"),
+    NO_KEY("No key"),
+    COOLDOWN_429("429 cooldown"),
+    BAD_KEY("Auth error"),
+    COOLDOWN_ERROR("Cooldown")
+}
+
+data class ProviderHealthSnapshot(
+    val provider: LlmProviderType,
+    val activeModel: String,
+    val autoMode: Boolean,
+    val state: ProviderHealthState,
+    val cooldownUntilMs: Long = 0L,
+    val lastError: String? = null
+) {
+    fun remainingCooldownSec(nowMs: Long = System.currentTimeMillis()): Long {
+        if (cooldownUntilMs <= nowMs) return 0L
+        return ((cooldownUntilMs - nowMs) + 999L) / 1000L
+    }
+
+    fun formatCompact(nowMs: Long = System.currentTimeMillis()): String {
+        val rem = remainingCooldownSec(nowMs)
+        val autoTag = if (autoMode) " [auto]" else ""
+        return when {
+            state == ProviderHealthState.NO_KEY -> "${provider.shortName}: No key"
+            rem > 0L -> "${provider.shortName} -> ${state.shortLabel} ${rem}s"
+            else -> "${provider.shortName}$autoTag -> ${state.shortLabel}"
+        }
+    }
+}
 
 enum class AgentActionType {
     TAP,
@@ -77,7 +160,8 @@ data class AgentAction(
     val endY: Int? = null,
     val text: String? = null,
     val packageName: String? = null,
-    val speakMessage: String? = null
+    val speakMessage: String? = null,
+    val submit: Boolean? = null
 )
 
 data class StepMemory(
@@ -103,7 +187,16 @@ data class AgentRequest(
 )
 
 sealed class LlmResult {
-    data class Success(val rawResponse: String, val action: AgentAction) : LlmResult()
+    data class Success(
+        val rawResponse: String,
+        val action: AgentAction,
+        val usedProvider: LlmProviderType? = null,
+        val usedModel: String? = null
+    ) : LlmResult()
+
     data class RateLimited(val retryAfterSeconds: Long, val message: String) : LlmResult()
+    data class AuthError(val code: Int, val message: String) : LlmResult()
+    data class ModelUnavailable(val code: Int, val message: String) : LlmResult()
+    data class ServerSpike(val code: Int, val message: String) : LlmResult()
     data class Error(val code: Int, val message: String, val recoverable: Boolean = true) : LlmResult()
 }

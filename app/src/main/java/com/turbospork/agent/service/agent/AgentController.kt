@@ -3,19 +3,24 @@ package com.turbospork.agent.service.agent
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
+import android.provider.Settings
 import com.turbospork.agent.data.api.AgentAction
 import com.turbospork.agent.data.api.AgentActionType
 import com.turbospork.agent.data.api.AgentRequest
-import com.turbospork.agent.data.api.LlmClient
 import com.turbospork.agent.data.api.LlmResult
+import com.turbospork.agent.data.api.ModelRouter
 import com.turbospork.agent.data.api.StepMemory
 import com.turbospork.agent.data.security.AppBlocklist
 import com.turbospork.agent.data.security.KeystoreManager
 import com.turbospork.agent.data.security.PrivacySanitizer
+import com.turbospork.agent.data.security.SecretRedactor
 import com.turbospork.agent.service.accessibility.ScreenControlAccessibilityService
+import com.turbospork.agent.service.accessibility.TypingEngine
 import com.turbospork.agent.service.media.ScreenCaptureManager
 import com.turbospork.agent.service.notification.SmartNotificationListener
+import com.turbospork.agent.service.voice.BtAudioDiagnostics
 import com.turbospork.agent.service.voice.VoiceManager
 import com.turbospork.agent.ui.FloatingOverlayService
 import kotlinx.coroutines.CancellationException
@@ -28,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -38,18 +44,19 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Central autonomous agent orchestrator:
- * - Free local fast-path commands (stop, home, back, time, on-demand sanitized notifications)
- * - Free-tier rate limiting (RPM pacing + HTTP 429 exponential backoff)
- * - Hybrid screen understanding (compact UI tree first; redacted JPEG screenshot fallback only when needed)
- * - Hard step loop cap (default 12, max 15)
- * - Destructive-action confirmation gate (Pay, Transfer, Delete, Uninstall, Factory Reset, etc.)
- * - KeyguardManager lock-screen awareness
- * - Instant 1-tap emergency stop canceling every ongoing job immediately
+ * Central v2 autonomous agent orchestrator:
+ * - Dynamic ModelRouter & cross-provider failover (Gemini -> Groq -> OpenRouter -> Mistral -> Cerebras -> Custom)
+ * - Smart Hindi/Hinglish/English intent-to-query distillation before typing/searching
+ * - Zero-API offline shortcuts (Stop, Pause, Volume up/down, Wi-Fi/Bluetooth settings, Time, Messages, Test BT)
+ * - Screen-region tap guard dot (~260ms) before dispatchGesture
+ * - Dry-run / action preview confirmation gate for destructive actions
+ * - Bluetooth-first voice & TTS diagnostics integration
+ * - Compact local run log capped at 20 redacted entries (zero API keys/numbers/passwords)
  */
 class AgentController(
     private val context: Context,
     private val keystoreManager: KeystoreManager,
+    val modelRouter: ModelRouter,
     val screenCaptureManager: ScreenCaptureManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -68,24 +75,110 @@ class AgentController(
     private var voiceManager: VoiceManager? = null
 
     private val _uiState = MutableStateFlow(
-        AgentUiState(maxSteps = keystoreManager.getMaxSteps())
+        AgentUiState(
+            maxSteps = keystoreManager.getMaxSteps(),
+            continuousListenMode = keystoreManager.isContinuousListenMode(),
+            dryRunPreviewEnabled = keystoreManager.isDryRunPreviewEnabled(),
+            providerHealthList = modelRouter.healthSnapshots.value,
+            activeRouteLabel = modelRouter.activeRouteLabel.value
+        )
     )
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
+
+    init {
+        scope.launch {
+            modelRouter.healthSnapshots.collectLatest { list ->
+                _uiState.update { it.copy(providerHealthList = list) }
+            }
+        }
+        scope.launch {
+            modelRouter.activeRouteLabel.collectLatest { label ->
+                _uiState.update { it.copy(activeRouteLabel = redactSafe(label)) }
+            }
+        }
+        // Lightweight 1-second tick ONLY refreshes cooldown countdowns when a provider is cooling
+        scope.launch {
+            while (true) {
+                delay(1000L)
+                val now = System.currentTimeMillis()
+                val anyCooling = modelRouter.healthSnapshots.value.any { it.cooldownUntilMs > now }
+                if (anyCooling) {
+                    modelRouter.refreshHealthSnapshots()
+                }
+            }
+        }
+    }
 
     fun attachVoiceManager(manager: VoiceManager) {
         voiceManager = manager
         manager.setLanguage(keystoreManager.getSpeechLanguage())
+        manager.setPreferBluetoothAudio(keystoreManager.isPreferBluetoothAudio())
+        _uiState.update { it.copy(btDiagnostics = manager.refreshDiagnostics()) }
     }
 
     fun detachVoiceManager() {
         voiceManager = null
     }
 
+    fun updateBtDiagnostics(diagnostics: BtAudioDiagnostics) {
+        _uiState.update { it.copy(btDiagnostics = diagnostics) }
+    }
+
+    fun refreshPreferencesSnapshot() {
+        modelRouter.refreshHealthSnapshots()
+        voiceManager?.setLanguage(keystoreManager.getSpeechLanguage())
+        voiceManager?.setPreferBluetoothAudio(keystoreManager.isPreferBluetoothAudio())
+        _uiState.update {
+            it.copy(
+                maxSteps = keystoreManager.getMaxSteps(),
+                continuousListenMode = keystoreManager.isContinuousListenMode(),
+                dryRunPreviewEnabled = keystoreManager.isDryRunPreviewEnabled(),
+                btDiagnostics = voiceManager?.refreshDiagnostics() ?: it.btDiagnostics
+            )
+        }
+    }
+
+    fun toggleDryRunPreview() {
+        val next = !keystoreManager.isDryRunPreviewEnabled()
+        keystoreManager.setDryRunPreviewEnabled(next)
+        _uiState.update { it.copy(dryRunPreviewEnabled = next) }
+        addLog("Action Preview", if (next) "Safety preview enabled" else "Safety preview relaxed", AgentStatus.IDLE)
+    }
+
+    fun triggerPushToTalk() {
+        val vm = voiceManager
+        if (vm != null) {
+            _uiState.update { it.copy(isPaused = false, status = AgentStatus.LISTENING) }
+            vm.triggerSinglePushToTalk()
+        } else {
+            addLog("Mic", "Start Agent Service first to activate mic & Bluetooth routing.", AgentStatus.ERROR)
+        }
+    }
+
+    fun runBluetoothTest() {
+        val vm = voiceManager
+        if (vm != null) {
+            vm.runBluetoothAudioTest()
+        } else {
+            val tempMsg = "Start Agent Service first so Bluetooth SCO/A2DP audio routing is active."
+            _uiState.update {
+                it.copy(btDiagnostics = it.btDiagnostics.copy(lastTestResult = tempMsg))
+            }
+        }
+    }
+
+    fun refreshBtDiagnostics() {
+        voiceManager?.let { vm ->
+            _uiState.update { it.copy(btDiagnostics = vm.refreshDiagnostics()) }
+        }
+    }
+
     fun setServiceRunning(running: Boolean) {
         _uiState.update {
             it.copy(
                 isServiceRunning = running,
-                status = if (running) (if (it.isPaused) AgentStatus.PAUSED else AgentStatus.LISTENING) else AgentStatus.IDLE,
+                continuousListenMode = keystoreManager.isContinuousListenMode(),
+                status = if (running) (if (it.isPaused) AgentStatus.PAUSED else AgentStatus.IDLE) else AgentStatus.IDLE,
                 maxSteps = keystoreManager.getMaxSteps()
             )
         }
@@ -104,7 +197,6 @@ class AgentController(
                     state.status == AgentStatus.SPEAKING -> state.status
                 state.isPaused -> AgentStatus.PAUSED
                 listening -> AgentStatus.LISTENING
-                state.isServiceRunning -> AgentStatus.IDLE
                 else -> AgentStatus.IDLE
             }
             state.copy(
@@ -132,18 +224,21 @@ class AgentController(
             _uiState.update {
                 it.copy(
                     isPaused = false,
-                    status = if (it.isServiceRunning) AgentStatus.LISTENING else AgentStatus.IDLE,
+                    status = if (it.isServiceRunning && keystoreManager.isContinuousListenMode()) {
+                        AgentStatus.LISTENING
+                    } else {
+                        AgentStatus.IDLE
+                    },
                     currentThought = ""
                 )
             }
-            voiceManager?.resumeListeningIfEnabled()
-            addLog("Resumed", "Ready for commands", AgentStatus.LISTENING)
+            if (keystoreManager.isContinuousListenMode()) {
+                voiceManager?.resumeListeningIfEnabled()
+            }
+            addLog("Resumed", "Ready for commands", AgentStatus.IDLE)
         }
     }
 
-    /**
-     * 1-tap instant emergency kill switch for any running loop, confirmation, gesture, or TTS.
-     */
     fun emergencyStop() {
         cancelActiveLoop()
         voiceManager?.stopSpeaking()
@@ -158,7 +253,7 @@ class AgentController(
                 pendingConfirmation = null
             )
         }
-        if (_uiState.value.isServiceRunning && !_uiState.value.isPaused) {
+        if (_uiState.value.isServiceRunning && !_uiState.value.isPaused && keystoreManager.isContinuousListenMode()) {
             voiceManager?.resumeListeningIfEnabled()
         }
         addLog("Emergency Stop", "Active task halted immediately", AgentStatus.IDLE)
@@ -179,24 +274,21 @@ class AgentController(
     }
 
     fun handleVoiceError(message: String) {
-        _uiState.update { it.copy(lastError = message, status = AgentStatus.ERROR) }
-        addLog("Voice Error", message, AgentStatus.ERROR)
+        val safe = redactSafe(message)
+        _uiState.update { it.copy(lastError = safe, status = AgentStatus.ERROR) }
+        addLog("Voice Error", safe, AgentStatus.ERROR)
     }
 
     fun clearLogs() {
         _uiState.update { it.copy(logs = emptyList(), lastError = null) }
     }
 
-    /**
-     * Entry point for both SpeechRecognizer transcripts and manual typed commands.
-     */
     fun handleUserCommand(rawCommand: String) {
         val command = rawCommand.trim()
         if (command.isEmpty()) return
 
         val lower = command.lowercase(Locale.ROOT)
 
-        // If awaiting destructive confirmation, accept verbal yes/no immediately
         if (_uiState.value.pendingConfirmation != null) {
             if (isAffirmative(lower)) {
                 resolveConfirmation(true)
@@ -207,41 +299,39 @@ class AgentController(
             }
         }
 
-        // Instant emergency stop words (zero API cost)
         if (lower in setOf("stop", "ruko", "band karo", "cancel", "stop agent", "emergency stop")) {
             emergencyStop()
             speakQuietly("Stopped.")
             return
         }
 
-        if (_uiState.value.isPaused) {
-            addLog("Ignored (Paused)", command, AgentStatus.PAUSED)
+        if (lower in setOf("pause", "pause agent", "hold", "thamo")) {
+            if (!_uiState.value.isPaused) togglePause()
+            speakQuietly("Paused.")
             return
         }
 
-        _uiState.update {
-            it.copy(
-                lastTranscript = PrivacySanitizer.sanitizeText(command, maskCurrencyAmounts = true),
-                lastError = null
-            )
+        if (_uiState.value.isPaused) {
+            addLog("Ignored (Paused)", redactSafe(command), AgentStatus.PAUSED)
+            return
         }
-        addLog("Command", PrivacySanitizer.sanitizeText(command, maskCurrencyAmounts = true), AgentStatus.THINKING)
 
-        // Cancel any previous task before starting a fresh one
+        val cleanDisplay = redactSafe(PrivacySanitizer.sanitizeText(command, maskCurrencyAmounts = true))
+        _uiState.update { it.copy(lastTranscript = cleanDisplay, lastError = null) }
+        addLog("Command", cleanDisplay, AgentStatus.THINKING)
+
         cancelActiveLoop()
         voiceManager?.pauseListeningTemporarily()
 
         activeTaskJob = scope.launch {
             try {
-                // Local zero-API-cost fast paths first!
-                if (tryHandleLocalFastPath(command, lower)) {
+                if (tryHandleOfflineShortcut(command, lower)) {
                     return@launch
                 }
                 runAutonomousLoop(command)
             } catch (_: CancellationException) {
-                // Instant stop requested; exit cleanly
             } catch (e: Exception) {
-                val msg = e.message ?: "Unexpected agent error"
+                val msg = redactSafe(e.message ?: "Unexpected agent error")
                 _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = msg, currentThought = msg) }
                 addLog("Error", msg, AgentStatus.ERROR)
                 speakAndResume("Error: ${msg.take(100)}")
@@ -249,20 +339,63 @@ class AgentController(
         }
     }
 
-    private suspend fun tryHandleLocalFastPath(command: String, lower: String): Boolean {
+    /**
+     * Zero-API offline shortcuts: instant local execution with zero token spend.
+     */
+    private suspend fun tryHandleOfflineShortcut(command: String, lower: String): Boolean {
         val a11y = ScreenControlAccessibilityService.instance
 
-        // Local time/date query (works even on lock screen, zero API cost)
+        // 1. Test Bluetooth mic & speaker
+        if (lower == "test bt" || lower.contains("bluetooth test") || lower.contains("test bluetooth") ||
+            lower.contains("bt test")
+        ) {
+            if (voiceManager == null) {
+                finishWithSpeech("Start Agent Service first to run Bluetooth audio test.")
+            } else {
+                addLog("BT Test", "Running Bluetooth mic & speaker test", AgentStatus.SPEAKING)
+                voiceManager?.runBluetoothAudioTest()
+            }
+            return true
+        }
+
+        // 2. Volume up / down
+        if (lower.contains("volume up") || lower.contains("awaaz badhao") || lower.contains("awaj badhao") ||
+            lower.contains("sound badhao")
+        ) {
+            adjustVolume(AudioManager.ADJUST_RAISE)
+            finishWithSpeech("Volume badha diya.")
+            return true
+        }
+        if (lower.contains("volume down") || lower.contains("awaaz kam") || lower.contains("awaj kam") ||
+            lower.contains("sound kam")
+        ) {
+            adjustVolume(AudioManager.ADJUST_LOWER)
+            finishWithSpeech("Volume kam kar diya.")
+            return true
+        }
+
+        // 3. Wi-Fi / Bluetooth settings shortcuts
+        if (lower.contains("wifi setting") || lower.contains("wi-fi setting") || lower == "wifi" || lower == "wi-fi") {
+            openSettingsSafe(Settings.ACTION_WIFI_SETTINGS)
+            finishWithSpeech("Wi-Fi settings khol di.")
+            return true
+        }
+        if (lower.contains("bluetooth setting") || lower == "bluetooth") {
+            openSettingsSafe(Settings.ACTION_BLUETOOTH_SETTINGS)
+            finishWithSpeech("Bluetooth settings khol di.")
+            return true
+        }
+
+        // 4. Time query (works on lock screen!)
         if (lower.contains("time kya") || lower.contains("what time") || lower == "time" ||
             lower.contains("kitne baje") || lower.contains("samay kya")
         ) {
             val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
-            val reply = "Abhi $timeStr hua hai."
-            finishWithSpeech(reply)
+            finishWithSpeech("Abhi $timeStr hua hai.")
             return true
         }
 
-        // Direct navigation commands (zero API cost)
+        // 5. Home / Back shortcuts
         if (lower in setOf("go home", "home jao", "home screen", "home")) {
             if (isDeviceLocked()) {
                 finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
@@ -286,23 +419,18 @@ class AgentController(
             }
         }
 
-        // Local on-demand Notification / SMS Reader (works even on lock screen when user allowed it!)
+        // 6. On-demand Notification / SMS Reader (RAM-only local cache -> BT TTS)
         if (isNotificationQuery(lower)) {
             if (!keystoreManager.isAllowReadMessages()) {
-                finishWithSpeech(
-                    "Privacy Shield on hai. Messages padhne ke liye Privacy Settings mein Allow Reading Messages on kijiye."
-                )
+                finishWithSpeech("Privacy Shield on hai. Messages padhne ke liye Privacy Settings mein Allow Reading Messages on kijiye.")
                 return true
             }
             if (!SmartNotificationListener.isNotificationAccessEnabled(context)) {
-                finishWithSpeech(
-                    "Notification Access enable nahi hai. Permissions tab se ise on kijiye."
-                )
+                finishWithSpeech("Notification Access enable nahi hai. Setup tab se ise on kijiye.")
                 return true
             }
             val filterSms = lower.contains("sms") || lower.contains("otp")
-            val summary = SmartNotificationListener.formatSpokenSummary(limit = 4, filterSmsOnly = filterSms)
-            finishWithSpeech(summary)
+            finishWithSpeech(SmartNotificationListener.formatSpokenSummary(limit = 4, filterSmsOnly = filterSms))
             return true
         }
 
@@ -310,9 +438,8 @@ class AgentController(
     }
 
     private suspend fun runAutonomousLoop(userCommand: String) {
-        val config = keystoreManager.getProviderConfig()
-        if (config.apiKey.isBlank()) {
-            val msg = "API key set nahi hai. API Settings mein ${config.provider.displayName} ki free key daaliye."
+        if (keystoreManager.getConfiguredProvidersInPriorityOrder().isEmpty()) {
+            val msg = "Koi API key configured nahi hai. API tab mein Gemini, Groq, ya OpenRouter ki key add kijiye."
             _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = msg, currentThought = msg) }
             addLog("Missing Key", msg, AgentStatus.ERROR)
             speakAndResume(msg)
@@ -321,9 +448,9 @@ class AgentController(
 
         val maxSteps = keystoreManager.getMaxSteps().coerceIn(1, 15)
         val history = mutableListOf<StepMemory>()
-        val isVisualQuestion = isVisualQuery(userCommand.lowercase(Locale.ROOT))
-        val includeNotifContext = isNotificationQuery(userCommand.lowercase(Locale.ROOT)) &&
-            keystoreManager.isAllowReadMessages()
+        val lowerCmd = userCommand.lowercase(Locale.ROOT)
+        val isVisualQuestion = isVisualQuery(lowerCmd)
+        val includeNotifContext = isNotificationQuery(lowerCmd) && keystoreManager.isAllowReadMessages()
 
         var step = 1
         while (step <= maxSteps) {
@@ -333,12 +460,11 @@ class AgentController(
                     currentStep = step,
                     maxSteps = maxSteps,
                     rateLimitCountdownSec = 0L,
-                    currentThought = "Analyzing screen (step $step/$maxSteps)..."
+                    currentThought = "Thinking (step $step/$maxSteps)..."
                 )
             }
 
-            // Pace free-tier RPM limit gently between steps
-            enforceMinRequestSpacing(config.maxRequestsPerMinute)
+            enforceMinRequestSpacing(keystoreManager.getMaxRequestsPerMinute())
 
             val locked = isDeviceLocked()
             val a11y = ScreenControlAccessibilityService.instance
@@ -352,7 +478,7 @@ class AgentController(
             val screenW = snapshot?.screenWidth ?: context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
             val screenH = snapshot?.screenHeight ?: context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
-            // Capture redacted screenshot ONLY when visual fallback is warranted & screen is NOT privacy-blocked
+            // Token saver: compact Accessibility UI JSON first; compressed screenshot ONLY when needed
             val needScreenshot = keystoreManager.isVisualFallbackEnabled() &&
                 snapshot?.privacyBlockedReason == null &&
                 !locked &&
@@ -391,25 +517,17 @@ class AgentController(
             )
 
             lastApiCallAtMs = System.currentTimeMillis()
-            val result = LlmClient.requestActionWithBackoff(
-                config = config,
+            val result = modelRouter.executeWithFailover(
                 request = request,
-                maxRetries = 2,
-                onRateLimitWait = { waitSecs, waitMsg ->
-                    _uiState.update {
-                        it.copy(
-                            status = AgentStatus.RATE_LIMITED,
-                            rateLimitCountdownSec = waitSecs,
-                            currentThought = waitMsg
-                        )
-                    }
-                    addLog("Rate Limit", waitMsg, AgentStatus.RATE_LIMITED)
+                requireVision = screenshotBase64 != null,
+                onRouteAttempt = { routeLabel ->
+                    _uiState.update { it.copy(currentThought = "Step $step via $routeLabel...") }
                 }
             )
 
             when (result) {
                 is LlmResult.RateLimited -> {
-                    val msg = "Free-tier rate limit hit. Please wait ${result.retryAfterSeconds} seconds and try again."
+                    val msg = redactSafe(result.message)
                     _uiState.update {
                         it.copy(
                             status = AgentStatus.RATE_LIMITED,
@@ -418,25 +536,27 @@ class AgentController(
                             currentThought = msg
                         )
                     }
-                    addLog("429 Rate Limit", msg, AgentStatus.RATE_LIMITED)
-                    speakAndResume("API rate limit lag gaya hai. Thodi der baad try kijiye.")
+                    addLog("Cooldown", msg, AgentStatus.RATE_LIMITED)
+                    speakAndResume("Saare providers par rate limit hai. ${result.retryAfterSeconds} second baad try kijiye.")
                     return
                 }
-                is LlmResult.Error -> {
-                    val msg = result.message
-                    _uiState.update {
-                        it.copy(
-                            status = AgentStatus.ERROR,
-                            lastError = msg,
-                            currentThought = msg
-                        )
+                is LlmResult.AuthError, is LlmResult.ModelUnavailable, is LlmResult.ServerSpike, is LlmResult.Error -> {
+                    val rawMsg = when (result) {
+                        is LlmResult.AuthError -> result.message
+                        is LlmResult.ModelUnavailable -> result.message
+                        is LlmResult.ServerSpike -> result.message
+                        is LlmResult.Error -> result.message
+                        else -> "Unknown provider error"
                     }
-                    addLog("AI Error (${result.code})", msg, AgentStatus.ERROR)
-                    speakAndResume(msg.take(120))
+                    val safeMsg = redactSafe(rawMsg)
+                    _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = safeMsg, currentThought = safeMsg) }
+                    addLog("AI Error", safeMsg, AgentStatus.ERROR)
+                    speakAndResume(safeMsg.take(120))
                     return
                 }
                 is LlmResult.Success -> {
                     val action = result.action
+                    val viaTag = if (result.usedProvider != null) " (${result.usedProvider.shortName})" else ""
                     _uiState.update {
                         it.copy(
                             status = AgentStatus.ACTING,
@@ -445,17 +565,14 @@ class AgentController(
                         )
                     }
                     addLog(
-                        "Step $step: ${action.action.name}",
-                        action.thought.ifBlank { action.speakMessage ?: action.text ?: "" },
+                        "Step $step: ${action.action.name}$viaTag",
+                        redactSafe(action.thought.ifBlank { action.speakMessage ?: action.text ?: "" }),
                         AgentStatus.ACTING
                     )
 
                     val continueLoop = executeAction(action, locked, step, history)
-                    if (!continueLoop) {
-                        return
-                    }
-                    // Allow UI transition to settle before reading the next frame
-                    delay(950L)
+                    if (!continueLoop) return
+                    delay(900L)
                 }
             }
             step++
@@ -464,7 +581,7 @@ class AgentController(
         val limitMsg = "Max step limit ($maxSteps) reached. Task paused for safety."
         _uiState.update { it.copy(status = AgentStatus.IDLE, currentThought = limitMsg, currentStep = 0) }
         addLog("Step Limit", limitMsg, AgentStatus.IDLE)
-        speakAndResume("Safety step limit poora ho gaya. Kripya agla command dijiye.")
+        speakAndResume("Safety step limit poora ho gaya.")
     }
 
     private suspend fun executeAction(
@@ -475,7 +592,6 @@ class AgentController(
     ): Boolean {
         val a11y = ScreenControlAccessibilityService.instance
 
-        // Lock-screen enforcement for app/touch actions
         val requiresUnlock = action.action in setOf(
             AgentActionType.TAP,
             AgentActionType.LONG_PRESS,
@@ -492,14 +608,11 @@ class AgentController(
 
         return when (action.action) {
             AgentActionType.DONE -> {
-                val msg = action.speakMessage?.takeIf { it.isNotBlank() }
-                    ?: action.thought.ifBlank { "Done." }
-                finishWithSpeech(msg)
+                finishWithSpeech(action.speakMessage?.takeIf { it.isNotBlank() } ?: action.thought.ifBlank { "Done." })
                 false
             }
             AgentActionType.SPEAK -> {
-                val msg = action.speakMessage ?: action.text ?: "Okay."
-                finishWithSpeech(msg)
+                finishWithSpeech(action.speakMessage ?: action.text ?: "Okay.")
                 false
             }
             AgentActionType.READ_NOTIFICATIONS -> {
@@ -508,20 +621,18 @@ class AgentController(
                 } else if (!SmartNotificationListener.isNotificationAccessEnabled(context)) {
                     finishWithSpeech("Notification Access enable nahi hai.")
                 } else {
-                    val summary = SmartNotificationListener.formatSpokenSummary(limit = 5)
-                    finishWithSpeech(summary)
+                    finishWithSpeech(SmartNotificationListener.formatSpokenSummary(limit = 5))
                 }
                 false
             }
             AgentActionType.SEARCH_GOOGLE -> {
-                val query = action.text?.trim().orEmpty()
+                val query = TypingEngine.extractSmartQuery(action.text?.trim().orEmpty())
                 if (query.isEmpty()) {
                     finishWithSpeech("Search query empty thi.")
                     return false
                 }
                 launchGoogleSearch(query)
-                history.add(StepMemory(step, "SEARCH_GOOGLE($query)", "Opened Google search results"))
-                // Wait a bit longer for browser search results to load before summarizing
+                history.add(StepMemory(step, "SEARCH_GOOGLE($query)", "Opened search results"))
                 delay(1800L)
                 true
             }
@@ -529,7 +640,7 @@ class AgentController(
                 val launched = launchApp(action.packageName, action.text)
                 if (!launched) {
                     val target = action.packageName ?: action.text ?: "app"
-                    history.add(StepMemory(step, "OPEN_APP($target)", "Failed - app not found"))
+                    history.add(StepMemory(step, "OPEN_APP($target)", "Failed - not found"))
                     finishWithSpeech("$target app nahi mila.")
                     false
                 } else {
@@ -540,7 +651,7 @@ class AgentController(
             }
             AgentActionType.PRESS_BACK -> {
                 if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai. Kripya enable kijiye.")
+                    finishWithSpeech("Accessibility Service band hai.")
                     return false
                 }
                 val ok = a11y.performBack()
@@ -549,7 +660,7 @@ class AgentController(
             }
             AgentActionType.PRESS_HOME -> {
                 if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai. Kripya enable kijiye.")
+                    finishWithSpeech("Accessibility Service band hai.")
                     return false
                 }
                 val ok = a11y.performHome()
@@ -558,17 +669,24 @@ class AgentController(
             }
             AgentActionType.TAP, AgentActionType.LONG_PRESS -> {
                 if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai. Permissions tab se enable kijiye.")
+                    finishWithSpeech("Accessibility Service band hai. Setup tab se enable kijiye.")
                     return false
                 }
                 val x = action.x ?: return false
                 val y = action.y ?: return false
 
-                // Inspect node label at tap coordinates for destructive action confirmation
+                // Destructive-action / dry-run preview gate
                 val targetLabel = a11y.inspectLabelAt(x, y)
                 val keyword = AppBlocklist.findDestructiveKeyword(targetLabel)
                     ?: AppBlocklist.findDestructiveKeyword(action.thought)
-                if (keyword != null) {
+                if (keyword != null && keystoreManager.isDryRunPreviewEnabled()) {
+                    val approved = requestUserConfirmation(action, targetLabel.ifBlank { action.thought }, keyword)
+                    if (!approved) {
+                        finishWithSpeech("Action cancel kar diya gaya.")
+                        return false
+                    }
+                } else if (keyword != null) {
+                    // Always enforce safety gate for critical payment/delete actions
                     val approved = requestUserConfirmation(action, targetLabel.ifBlank { action.thought }, keyword)
                     if (!approved) {
                         finishWithSpeech("Action cancel kar diya gaya.")
@@ -576,9 +694,9 @@ class AgentController(
                     }
                 }
 
-                // Show tap indicator dot briefly BEFORE dispatching gesture
+                // Screen-Region Tap Guard: indicator dot ~260ms before dispatchGesture
                 FloatingOverlayService.showTapIndicator(x, y)
-                delay(380L)
+                delay(260L)
                 val ok = if (action.action == AgentActionType.LONG_PRESS) {
                     a11y.performLongPress(x, y)
                 } else {
@@ -609,11 +727,20 @@ class AgentController(
                     finishWithSpeech("Accessibility Service band hai.")
                     return false
                 }
-                val text = action.text.orEmpty()
-                val ok = a11y.performTypeText(text)
-                history.add(StepMemory(step, "TYPE(${text.take(20)})", if (ok) "ok" else "no focused field"))
-                if (!ok) {
-                    finishWithSpeech("Text box focused nahi mila. Pehle input field par tap karne ko kahiye.")
+                val res = a11y.performSmartType(
+                    text = action.text.orEmpty(),
+                    submit = action.submit ?: true,
+                    strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                    clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
+                )
+                val logDetail = if (res.success) {
+                    "\"${res.finalText.take(30)}\" via ${res.strategyUsed}${if (res.submitted) " + submit" else ""}"
+                } else {
+                    res.blockedReason ?: "failed"
+                }
+                history.add(StepMemory(step, "TYPE(${res.finalText.take(20)})", logDetail))
+                if (!res.success) {
+                    finishWithSpeech(res.blockedReason ?: "Text box focused nahi mila.")
                     return false
                 }
                 true
@@ -626,35 +753,41 @@ class AgentController(
         targetLabel: String,
         matchedKeyword: String
     ): Boolean {
-        val cleanLabel = PrivacySanitizer.sanitizeText(targetLabel.take(60), maskCurrencyAmounts = false)
+        val cleanLabel = redactSafe(PrivacySanitizer.sanitizeText(targetLabel.take(60), maskCurrencyAmounts = false))
         val summary = "Safety Check: Allow tapping \"$cleanLabel\"? (Detected: $matchedKeyword)"
         val deferred = CompletableDeferred<Boolean>()
         confirmationDeferred = deferred
 
-        val pending = PendingConfirmation(
-            action = action,
-            targetLabel = cleanLabel,
-            matchedKeyword = matchedKeyword,
-            summary = summary
-        )
         _uiState.update {
             it.copy(
                 status = AgentStatus.AWAITING_CONFIRMATION,
-                pendingConfirmation = pending,
+                pendingConfirmation = PendingConfirmation(action, cleanLabel, matchedKeyword, summary),
                 currentThought = summary
             )
         }
         addLog("Safety Gate", summary, AgentStatus.AWAITING_CONFIRMATION)
         FloatingOverlayService.showConfirmDialog(summary)
-        speakQuietly("Savdhan! Kya main $cleanLabel par tap karoon? Haan ya Nahi boliye ya button dabaiye.")
+        speakQuietly("Savdhan! Kya main $cleanLabel par tap karoon? Haan ya Nahi boliye.")
 
-        val result = withTimeoutOrNull(30_000L) {
-            deferred.await()
-        } ?: false
-
+        val result = withTimeoutOrNull(30_000L) { deferred.await() } ?: false
         FloatingOverlayService.hideConfirmDialog()
         _uiState.update { it.copy(pendingConfirmation = null) }
         return result
+    }
+
+    private fun adjustVolume(direction: Int) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openSettingsSafe(action: String) {
+        try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+        }
     }
 
     private fun launchGoogleSearch(query: String) {
@@ -686,7 +819,6 @@ class AgentController(
     private fun launchApp(packageName: String?, appNameHint: String?): Boolean {
         val pm = context.packageManager
 
-        // 1. Direct package launch
         if (!packageName.isNullOrBlank()) {
             val intent = pm.getLaunchIntentForPackage(packageName.trim())
             if (intent != null) {
@@ -700,7 +832,6 @@ class AgentController(
             }
         }
 
-        // 2. Human-readable label lookup across launcher apps (works via <queries> on Android 11+)
         val query = (appNameHint ?: packageName).orEmpty().trim().lowercase(Locale.ROOT)
         if (query.isBlank()) return false
 
@@ -724,7 +855,7 @@ class AgentController(
     }
 
     private suspend fun enforceMinRequestSpacing(maxRpm: Int) {
-        val minIntervalMs = (60_000L / maxRpm.coerceIn(2, 30))
+        val minIntervalMs = 60_000L / maxRpm.coerceIn(2, 30)
         val elapsed = System.currentTimeMillis() - lastApiCallAtMs
         if (lastApiCallAtMs > 0 && elapsed < minIntervalMs) {
             delay(minIntervalMs - elapsed)
@@ -732,48 +863,33 @@ class AgentController(
     }
 
     private fun finishWithSpeech(message: String) {
-        val clean = PrivacySanitizer.sanitizeText(message, maskCurrencyAmounts = false)
-        _uiState.update {
-            it.copy(
-                status = AgentStatus.SPEAKING,
-                currentThought = clean,
-                currentStep = 0
-            )
-        }
+        val clean = redactSafe(PrivacySanitizer.sanitizeText(message, maskCurrencyAmounts = false))
+        _uiState.update { it.copy(status = AgentStatus.SPEAKING, currentThought = clean, currentStep = 0) }
         addLog("Assistant", clean, AgentStatus.SPEAKING)
         speakAndResume(clean)
     }
 
     private fun speakAndResume(message: String) {
         val vm = voiceManager
+        val idleStatus = when {
+            _uiState.value.isPaused -> AgentStatus.PAUSED
+            _uiState.value.isServiceRunning && keystoreManager.isContinuousListenMode() -> AgentStatus.LISTENING
+            else -> AgentStatus.IDLE
+        }
         if (vm != null && keystoreManager.isSpeakThoughtEnabled()) {
-            vm.speak(message) {
-                _uiState.update { state ->
-                    state.copy(
-                        status = when {
-                            state.isPaused -> AgentStatus.PAUSED
-                            state.isServiceRunning -> AgentStatus.LISTENING
-                            else -> AgentStatus.IDLE
-                        }
-                    )
-                }
+            vm.speak(redactSafe(message)) {
+                _uiState.update { it.copy(status = idleStatus) }
             }
         } else {
-            _uiState.update { state ->
-                state.copy(
-                    status = when {
-                        state.isPaused -> AgentStatus.PAUSED
-                        state.isServiceRunning -> AgentStatus.LISTENING
-                        else -> AgentStatus.IDLE
-                    }
-                )
+            _uiState.update { it.copy(status = idleStatus) }
+            if (keystoreManager.isContinuousListenMode()) {
+                vm?.resumeListeningIfEnabled()
             }
-            vm?.resumeListeningIfEnabled()
         }
     }
 
     private fun speakQuietly(message: String) {
-        voiceManager?.speak(message)
+        voiceManager?.speak(redactSafe(message))
     }
 
     private fun isDeviceLocked(): Boolean {
@@ -806,23 +922,28 @@ class AgentController(
     }
 
     private fun isAffirmative(lower: String): Boolean {
-        return lower in setOf("yes", "haan", "ha", "han", "ok", "okay", "confirm", "kar do", "proceed", "yes proceed")
+        return lower in setOf("yes", "haan", "ha", "han", "ok", "okay", "confirm", "kar do", "proceed")
     }
 
     private fun isNegative(lower: String): Boolean {
         return lower in setOf("no", "nahi", "na", "cancel", "stop", "mat karo", "ruko")
     }
 
+    private fun redactSafe(raw: String): String {
+        return SecretRedactor.redact(raw, keystoreManager.getAllConfiguredKeysForRedaction())
+    }
+
     private fun addLog(title: String, detail: String, status: AgentStatus) {
         val entry = CommandLogEntry(
             id = logIdCounter.getAndIncrement(),
             timestampMs = System.currentTimeMillis(),
-            title = title,
-            detail = detail,
+            title = redactSafe(title),
+            detail = redactSafe(PrivacySanitizer.sanitizeText(detail, maskCurrencyAmounts = true)),
             status = status
         )
+        // Compact local run log strictly capped at last 20 redacted entries
         _uiState.update { state ->
-            state.copy(logs = (listOf(entry) + state.logs).take(40))
+            state.copy(logs = (listOf(entry) + state.logs).take(20))
         }
     }
 }

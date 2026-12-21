@@ -2,6 +2,9 @@
 -keepattributes *Annotation*, Signature
 -keepclassmembers enum com.turbospork.agent.data.api.* { *; }
 -keepclassmembers class com.turbospork.agent.data.api.AgentAction { *; }
+-keepclassmembers class com.turbospork.agent.data.api.DiscoveredModel { *; }
+-keepclassmembers class com.turbospork.agent.data.api.ProviderHealthSnapshot { *; }
+-keep class com.turbospork.agent.data.security.SecretRedactor { *; }
 -keep class com.turbospork.agent.service.accessibility.ScreenControlAccessibilityService { *; }
 -keep class com.turbospork.agent.service.notification.SmartNotificationListener { *; }
 -keep class com.turbospork.agent.service.agent.AgentForegroundService { *; }

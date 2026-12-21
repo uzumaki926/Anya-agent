@@ -11,9 +11,9 @@ import org.json.JSONObject
 import java.io.IOException
 
 /**
- * Groq API client (OpenAI-compatible chat/completions endpoint).
- * Supports multimodal vision models (e.g. qwen/qwen3.8-27b) and fast text models
- * (e.g. openai/gpt-oss-120b, openai/gpt-oss-20b) on Groq's free tier.
+ * Groq API client (OpenAI-compatible /chat/completions + /models discovery).
+ * Supports multimodal vision models (e.g. qwen/qwen3.8-27b) and fast text fallbacks
+ * (e.g. openai/gpt-oss-120b, openai/gpt-oss-20b).
  */
 class GroqProvider(private val client: OkHttpClient) : LlmProvider {
 
@@ -23,10 +23,9 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         config: ProviderConfig,
         request: AgentRequest
     ): LlmResult = withContext(Dispatchers.IO) {
-        val endpoint = normalizeCompletionsUrl(config.baseUrl)
-        val allowVision = isLikelyVisionModel(config.model)
+        val endpoint = LlmClient.normalizeCompletionsUrl(config.baseUrl)
+        val allowVision = ModelRouter.inferVisionSupport(LlmProviderType.GROQ, config.model)
 
-        // First attempt with json_object response_format
         val first = sendRequest(
             endpoint = endpoint,
             apiKey = config.apiKey,
@@ -36,7 +35,6 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
             useJsonMode = true
         )
 
-        // If the model rejects json_object mode or image_url, retry gracefully without it
         if (first is LlmResult.Error && first.code == 400) {
             if (allowVision && !request.screenshotJpegBase64.isNullOrBlank() &&
                 first.message.contains("image", ignoreCase = true)
@@ -59,41 +57,45 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         first
     }
 
-    override suspend fun testConnection(config: ProviderConfig): Result<String> = withContext(Dispatchers.IO) {
-        val endpoint = normalizeCompletionsUrl(config.baseUrl)
-        val payload = JSONObject()
-            .put("model", config.model.trim())
-            .put("max_completion_tokens", 16)
-            .put(
-                "messages",
-                JSONArray().put(
-                    JSONObject().put("role", "user").put("content", "Reply with only: OK")
+    override suspend fun listModels(config: ProviderConfig): Result<List<DiscoveredModel>> =
+        OpenAICompatProvider.fetchOpenAiModels(client, config)
+
+    override suspend fun testConnection(config: ProviderConfig): Result<String> =
+        withContext(Dispatchers.IO) {
+            val endpoint = LlmClient.normalizeCompletionsUrl(config.baseUrl)
+            val payload = JSONObject()
+                .put("model", config.model.trim())
+                .put("max_completion_tokens", 16)
+                .put(
+                    "messages",
+                    JSONArray().put(
+                        JSONObject().put("role", "user").put("content", "Reply with only: OK")
+                    )
                 )
-            )
 
-        val httpRequest = Request.Builder()
-            .url(endpoint)
-            .addHeader("Authorization", "Bearer ${config.apiKey}")
-            .addHeader("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .build()
+            val httpRequest = Request.Builder()
+                .url(endpoint)
+                .addHeader("Authorization", "Bearer ${config.apiKey}")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
 
-        try {
-            client.newCall(httpRequest).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (response.isSuccessful) {
-                    val reply = extractContent(body).ifBlank { "OK" }.take(60)
-                    Result.success("Connected to Groq ${config.model} ($reply)")
-                } else {
-                    Result.failure(Exception(formatError(response.code, body, config.model)))
+            try {
+                client.newCall(httpRequest).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val reply = extractContent(body).ifBlank { "OK" }.take(40)
+                        Result.success("Connected to Groq ${config.model} ($reply)")
+                    } else {
+                        Result.failure(Exception(formatError(response.code, body, config.model, config.apiKey)))
+                    }
                 }
+            } catch (e: IOException) {
+                Result.failure(Exception(LlmClient.sanitizeError("Network error: ${e.message}", config.apiKey)))
+            } catch (e: Exception) {
+                Result.failure(Exception(LlmClient.sanitizeError(e.message.orEmpty(), config.apiKey)))
             }
-        } catch (e: IOException) {
-            Result.failure(Exception("Network error: ${e.message ?: "check internet connection"}"))
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
 
     private fun sendRequest(
         endpoint: String,
@@ -146,33 +148,39 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
                 when {
                     response.code == 429 -> {
                         val retry = LlmClient.parseRetryAfterSeconds(response, body)
-                        LlmResult.RateLimited(
-                            retryAfterSeconds = retry,
-                            message = "Groq rate limit hit (HTTP 429). Retry after ${retry}s."
-                        )
+                        LlmResult.RateLimited(retry, "Groq rate limit hit (429). Cooldown ${retry}s.")
+                    }
+                    response.code == 401 || response.code == 403 -> {
+                        LlmResult.AuthError(response.code, formatError(response.code, body, model, apiKey))
+                    }
+                    response.code == 404 -> {
+                        LlmResult.ModelUnavailable(404, formatError(404, body, model, apiKey))
+                    }
+                    response.code >= 500 -> {
+                        LlmResult.ServerSpike(response.code, formatError(response.code, body, model, apiKey))
                     }
                     !response.isSuccessful -> {
-                        LlmResult.Error(
-                            code = response.code,
-                            message = formatError(response.code, body, model),
-                            recoverable = response.code >= 500
-                        )
+                        LlmResult.Error(response.code, formatError(response.code, body, model, apiKey), recoverable = false)
                     }
                     else -> {
                         val text = extractContent(body)
                         ActionParser.parse(text, request.screenWidth, request.screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it) },
+                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GROQ, model) },
                             onFailure = {
-                                LlmResult.Error(422, "Invalid AI action JSON: ${it.message}", recoverable = true)
+                                LlmResult.Error(
+                                    422,
+                                    LlmClient.sanitizeError("Invalid AI JSON: ${it.message}", apiKey),
+                                    recoverable = true
+                                )
                             }
                         )
                     }
                 }
             }
         } catch (e: IOException) {
-            LlmResult.Error(0, "Network error: ${e.message ?: "connection dropped"}", recoverable = true)
+            LlmResult.ServerSpike(0, LlmClient.sanitizeError("Network timeout/drop: ${e.message}", apiKey))
         } catch (e: Exception) {
-            LlmResult.Error(-1, "Groq request error: ${e.message}", recoverable = false)
+            LlmResult.Error(-1, LlmClient.sanitizeError("Groq error: ${e.message}", apiKey), recoverable = false)
         }
     }
 
@@ -190,38 +198,18 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         }
     }
 
-    private fun formatError(code: Int, body: String, model: String): String {
-        val msg = try {
+    private fun formatError(code: Int, body: String, model: String, apiKey: String): String {
+        val raw = try {
             JSONObject(body).optJSONObject("error")?.optString("message", "").orEmpty()
         } catch (_: Exception) {
             ""
         }
+        val safe = LlmClient.sanitizeError(raw, apiKey)
         return when (code) {
-            401, 403 -> "Groq API key unauthorized ($code). Check your key in API Settings."
-            404 -> "Groq model '$model' not found (404). Try qwen/qwen3.8-27b or openai/gpt-oss-120b."
-            429 -> "Groq free-tier rate limit hit (429)."
-            else -> "Groq HTTP $code: ${msg.take(140)}"
-        }
-    }
-
-    private fun isLikelyVisionModel(model: String): Boolean {
-        val lower = model.lowercase()
-        return lower.contains("qwen3.8") ||
-            lower.contains("vision") ||
-            lower.contains("vl") ||
-            lower.contains("scout") ||
-            lower.contains("maverick") ||
-            lower.contains("muse-spark")
-    }
-
-    companion object {
-        fun normalizeCompletionsUrl(baseUrl: String): String {
-            val trimmed = baseUrl.trim().trimEnd('/')
-            return if (trimmed.endsWith("/chat/completions")) {
-                trimmed
-            } else {
-                "$trimmed/chat/completions"
-            }
+            401, 403 -> "Groq API key unauthorized ($code). Skipping to next provider."
+            404 -> "Groq model '$model' unavailable (404)."
+            429 -> "Groq rate limit hit (429)."
+            else -> "Groq HTTP $code: ${safe.take(120)}"
         }
     }
 }
