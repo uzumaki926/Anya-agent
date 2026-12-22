@@ -1,5 +1,6 @@
 package com.turbospork.agent.data.security
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -218,5 +219,19 @@ class PrivacySanitizerTest {
             )
         }
         assertTrue(PrivacySanitizer.unlabeledClickableRatio(blankClickables) >= 0.99f)
+    }
+
+    @Test
+    fun extractReadableScreenTextSkipsRedactedSecretsAndDeduplicates() {
+        val nodes = listOf(
+            PrivacySanitizer.SanitizedUiNode(0, "TextView", null, "Welcome Rahul", null, null, 0, 100, 400, 60, false, false, false, false),
+            PrivacySanitizer.SanitizedUiNode(1, "TextView", null, "Welcome Rahul", null, null, 0, 160, 400, 60, false, false, false, false),
+            PrivacySanitizer.SanitizedUiNode(2, "EditText", null, "[REDACTED_FIELD]", null, null, 0, 220, 400, 60, true, true, false, true),
+            PrivacySanitizer.SanitizedUiNode(3, "TextView", null, "OTP [REDACTED_OTP]", null, null, 0, 280, 400, 60, false, false, false, true),
+            PrivacySanitizer.SanitizedUiNode(4, "TextView", null, "Meeting at 5 PM", null, null, 0, 340, 400, 60, false, false, false, false)
+        )
+        val spoken = PrivacySanitizer.extractReadableScreenText(nodes)
+        assertEquals("Welcome Rahul. Meeting at 5 PM", spoken)
+        assertFalse(spoken.contains("REDACTED"))
     }
 }

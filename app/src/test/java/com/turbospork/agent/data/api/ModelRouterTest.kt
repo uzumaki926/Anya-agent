@@ -158,10 +158,10 @@ class ModelRouterTest {
             priority = listOf(LlmProviderType.GROQ, LlmProviderType.GEMINI)
         )
         val tracker = TokenBudgetTracker(clockMs = { now })
-        // Groq conservative budget is 12,000 TPM -> 9,400 used + ~950 est > 9,600 (80% threshold!)
+        // Groq Dec 2026 free budget is 8,000 TPM -> 6,200 billed + ~900 est > 6,400 (80% threshold!)
         tracker.recordUsage(
             LlmProviderType.GROQ,
-            TokenUsage(promptTokens = 9000, completionTokens = 400, totalTokens = 9400, cachedTokens = 1200)
+            TokenUsage(promptTokens = 7000, completionTokens = 400, totalTokens = 7400, cachedTokens = 1200)
         )
 
         val router = ModelRouter(
@@ -188,7 +188,96 @@ class ModelRouterTest {
         val res = router.executeWithFailover(fakeRequest(), requireVision = false)
         assertTrue(res is LlmResult.Success)
         assertEquals(LlmProviderType.GEMINI, (res as LlmResult.Success).usedProvider)
-        assertEquals(9980, tracker.sessionTotals().totalTokens)
+        assertEquals(7980, tracker.sessionTotals().totalTokens)
         assertEquals(1500, tracker.sessionTotals().cachedTokens)
+    }
+
+    @Test
+    fun groqPrefersCachedGptOss20bForTextAndSkipsOnLiveHeaderExhaustion() = runTest {
+        val now = 3_000_000L
+        val tried = mutableListOf<String>()
+        val store = InMemoryStore(
+            keys = mapOf(
+                LlmProviderType.GROQ to "gsk_valid_key_12345",
+                LlmProviderType.GEMINI to "AIzaFakeKey1234567890"
+            ),
+            priority = listOf(LlmProviderType.GROQ, LlmProviderType.GEMINI)
+        )
+        store.saveCachedModels(
+            LlmProviderType.GROQ,
+            listOf(
+                DiscoveredModel("qwen/qwen3.8-27b", "Qwen", true, true, 148, LlmProviderType.GROQ, true),
+                DiscoveredModel("openai/gpt-oss-20b", "GPT-OSS-20B", false, true, 86, LlmProviderType.GROQ, true)
+            )
+        )
+        val tracker = TokenBudgetTracker(clockMs = { now })
+        val router = ModelRouter(
+            store = store,
+            clockMs = { now },
+            tokenBudgetTracker = tracker,
+            providerExecutor = { provider ->
+                object : LlmProvider {
+                    override suspend fun nextAction(config: ProviderConfig, request: AgentRequest): LlmResult {
+                        tried.add("${provider.name}:${config.model}")
+                        return LlmResult.Success(
+                            rawResponse = "{}",
+                            action = AgentAction("ok", AgentActionType.DONE, speakMessage = "OK"),
+                            usedProvider = provider,
+                            usedModel = config.model,
+                            rateLimitHeaders = if (provider == LlmProviderType.GROQ) {
+                                RateLimitHeaders(remainingRequests = 1, remainingTokens = 500, resetSeconds = 45)
+                            } else RateLimitHeaders()
+                        )
+                    }
+                    override suspend fun listModels(config: ProviderConfig) = Result.success(emptyList<DiscoveredModel>())
+                    override suspend fun testConnection(config: ProviderConfig) = Result.success("OK")
+                }
+            }
+        )
+
+        val first = router.executeWithFailover(fakeRequest(), requireVision = false)
+        assertTrue(first is LlmResult.Success)
+        assertEquals("openai/gpt-oss-20b", (first as LlmResult.Success).usedModel)
+
+        // Second request must proactively skip Groq because live header said 1 request / 500 tokens left!
+        val second = router.executeWithFailover(fakeRequest(), requireVision = false)
+        assertTrue(second is LlmResult.Success)
+        assertEquals(LlmProviderType.GEMINI, (second as LlmResult.Success).usedProvider)
+    }
+
+    @Test
+    fun openRouterBailsOnFirst429AndPreservesDailyCooldown() = runTest {
+        val now = 4_000_000L
+        var openRouterCalls = 0
+        val store = InMemoryStore(
+            keys = mapOf(LlmProviderType.OPENROUTER to "sk-or-fake1234567890"),
+            priority = listOf(LlmProviderType.OPENROUTER)
+        )
+        store.saveCachedModels(
+            LlmProviderType.OPENROUTER,
+            listOf(
+                DiscoveredModel("m1:free", "M1", false, true, 120, LlmProviderType.OPENROUTER, true),
+                DiscoveredModel("m2:free", "M2", false, true, 115, LlmProviderType.OPENROUTER, true)
+            )
+        )
+        val router = ModelRouter(
+            store = store,
+            clockMs = { now },
+            providerExecutor = {
+                object : LlmProvider {
+                    override suspend fun nextAction(config: ProviderConfig, request: AgentRequest): LlmResult {
+                        openRouterCalls++
+                        return LlmResult.RateLimited(21_600L, "Daily quota reached", isDailyQuota = true)
+                    }
+                    override suspend fun listModels(config: ProviderConfig) = Result.success(emptyList<DiscoveredModel>())
+                    override suspend fun testConnection(config: ProviderConfig) = Result.success("OK")
+                }
+            }
+        )
+        val res = router.executeWithFailover(fakeRequest(), requireVision = false)
+        assertTrue(res is LlmResult.RateLimited)
+        assertEquals(1, openRouterCalls)
+        val orHealth = router.healthSnapshots.value.first { it.provider == LlmProviderType.OPENROUTER }
+        assertTrue(orHealth.remainingCooldownSec(now) > 3600L)
     }
 }

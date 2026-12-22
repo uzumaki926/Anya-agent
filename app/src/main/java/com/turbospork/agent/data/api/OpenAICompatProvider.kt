@@ -120,10 +120,25 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
         return try {
             LlmClient.executeCancellable(builder.build()).use { response ->
                 val body = response.body?.string().orEmpty()
+                val headers = LlmClient.parseRateLimitHeaders(response)
                 when {
                     response.code == 429 -> {
+                        val isDaily = LlmClient.isDailyQuotaExhausted(response, body)
                         val retry = LlmClient.parseRetryAfterSeconds(response, body)
-                        LlmResult.RateLimited(retry, "${config.provider.shortName} rate limit (429). Cooldown ${retry}s.")
+                        val msg = if (isDaily) {
+                            "${config.provider.shortName} daily quota (RPD/TPD) reached."
+                        } else {
+                            "${config.provider.shortName} rate limit (429). Cooldown ${retry}s."
+                        }
+                        LlmResult.RateLimited(retry, msg, isDailyQuota = isDaily)
+                    }
+                    response.code == 402 -> {
+                        // OpenRouter / Mistral free-credit or balance exhausted -> cool provider & fail over
+                        LlmResult.RateLimited(
+                            retryAfterSeconds = 21_600L,
+                            message = "${config.provider.shortName} credits/quota depleted (402). Skipping to next provider.",
+                            isDailyQuota = true
+                        )
                     }
                     response.code == 401 || response.code == 403 -> {
                         LlmResult.AuthError(
@@ -154,7 +169,7 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
                         val text = extractContent(body)
                         val usage = extractOpenAiUsage(body)
                         ActionParser.parse(text, request.screenWidth, request.screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it, config.provider, config.model, usage) },
+                            onSuccess = { LlmResult.Success(text, it, config.provider, config.model, usage, headers) },
                             onFailure = {
                                 LlmResult.Error(
                                     422,

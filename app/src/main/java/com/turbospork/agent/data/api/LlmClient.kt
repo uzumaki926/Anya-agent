@@ -109,13 +109,60 @@ object LlmClient {
 
     fun parseRetryAfterSeconds(response: Response, bodyText: String): Long {
         response.header("Retry-After")?.trim()?.toLongOrNull()?.let {
-            return it.coerceIn(1L, 300L)
+            return it.coerceIn(1L, 21_600L)
         }
         Regex(""""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"""").find(bodyText)?.let {
             val secs = it.groupValues[1].toDoubleOrNull()?.toLong()
-            if (secs != null && secs > 0) return secs.coerceIn(1L, 300L)
+            if (secs != null && secs > 0) return secs.coerceIn(1L, 21_600L)
+        }
+        if (isDailyQuotaExhausted(response, bodyText)) {
+            return 21_600L // 6 hours cooldown for exhausted daily quota (20 RPD / 100 RPD / TPD)
         }
         return 35L
+    }
+
+    fun isDailyQuotaExhausted(response: Response, bodyText: String): Boolean {
+        val lower = bodyText.lowercase()
+        if (lower.contains("perday") || lower.contains("per day") ||
+            lower.contains("generaterequestsperday") || lower.contains("free_model_daily") ||
+            lower.contains("daily limit") || lower.contains("daily quota") ||
+            lower.contains("tokens per day") || lower.contains("requests per day") ||
+            lower.contains("tpd") || lower.contains("rpd")
+        ) {
+            return true
+        }
+        val remReq = response.header("x-ratelimit-remaining-requests")?.trim()?.toIntOrNull()
+        val resetReq = parseResetSeconds(response.header("x-ratelimit-reset-requests"))
+        return remReq == 0 && (resetReq ?: 0L) > 300L
+    }
+
+    fun parseRateLimitHeaders(response: Response): RateLimitHeaders {
+        val remReq = response.header("x-ratelimit-remaining-requests")?.trim()?.toIntOrNull()
+        val remTok = response.header("x-ratelimit-remaining-tokens")?.trim()?.toIntOrNull()
+        val resetTok = parseResetSeconds(response.header("x-ratelimit-reset-tokens"))
+        val resetReq = parseResetSeconds(response.header("x-ratelimit-reset-requests"))
+        val resetSec = when {
+            remTok != null && remTok < 1000 && resetTok != null -> resetTok
+            remReq != null && remReq <= 1 && resetReq != null -> resetReq
+            else -> resetTok ?: resetReq
+        }
+        return RateLimitHeaders(
+            remainingRequests = remReq,
+            remainingTokens = remTok,
+            resetSeconds = resetSec
+        )
+    }
+
+    private fun parseResetSeconds(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val s = raw.trim().lowercase()
+        s.toDoubleOrNull()?.let { return it.toLong().coerceAtLeast(1L) }
+        var total = 0L
+        Regex("""(\d+(?:\.\d+)?)h""").find(s)?.let { total += (it.groupValues[1].toDouble() * 3600).toLong() }
+        Regex("""(\d+(?:\.\d+)?)m(?!s)""").find(s)?.let { total += (it.groupValues[1].toDouble() * 60).toLong() }
+        Regex("""(\d+(?:\.\d+)?)s""").find(s)?.let { total += it.groupValues[1].toDouble().toLong() }
+        Regex("""(\d+)ms""").find(s)?.let { total += (it.groupValues[1].toLong() + 999L) / 1000L }
+        return total.takeIf { it > 0L }
     }
 
     fun sanitizeError(raw: String, apiKey: String = ""): String {
@@ -138,35 +185,24 @@ object LlmClient {
         return if (root.endsWith("/models")) root else "$root/models"
     }
 
-    // Byte-static compact prompt (~420-450 tokens vs ~1,135 before) for cache hits & low TPM.
+    // Ultra-compact byte-static prompt (~380 tokens vs ~1,135 originally) for cache hits & low TPM.
     val SYSTEM_PROMPT: String = """
-You are SporkAgent, a privacy-first Android assistant (English/Hindi/Hinglish).
-Reply ONLY with ONE JSON object (no markdown/prose). Omit null fields.
+SporkAgent: privacy-first Android assistant (EN/HI/Hinglish). Output ONE JSON object only (no markdown). Omit null fields.
 Actions:
-- TAP_NODE: {"action":"TAP_NODE","nodeIndex":N} (PREFERRED over pixel TAP)
-- LONG_PRESS_NODE: {"action":"LONG_PRESS_NODE","nodeIndex":N}
-- TAP/LONG_PRESS: {"action":"TAP","x":px,"y":px} (only if node missing/visual)
-- SCROLL: {"action":"SCROLL","direction":"DOWN|UP|LEFT|RIGHT"}
-- SWIPE: {"action":"SWIPE","x":x1,"y":y1,"endX":x2,"endY":y2}
-- TYPE: {"action":"TYPE","text":"clean query","submit":true|false}
-- IME_SEARCH | WAIT {"waitMs":300..4000} | PRESS_BACK | PRESS_HOME
-- OPEN_APP: {"action":"OPEN_APP","packageName":"pkg","text":"app"} (prefer APPS hint)
-- OPEN_SETTINGS: {"action":"OPEN_SETTINGS","text":"main|wifi|bluetooth|display|sound|battery|storage|apps"}
-- SEARCH_GOOGLE: {"action":"SEARCH_GOOGLE","text":"clean query"}
-- READ_NOTIFICATIONS | SPEAK | DONE: {"action":"DONE","speakMessage":"short reply"}
-Include "thought" (<=6 words) and optional "subgoals":[...].
-Batch 2-4 known steps via "steps":[{...},{...}] to save API calls (e.g. OPEN_APP then WAIT 1800ms).
-
-UI lines: `idx|role|id:viewId|"text"|d:"desc"|h:"hint"|foc|@cx,cy`
-Roles: inp=input, btn=button, ibtn=icon-btn, chk=toggle, clk=clickable, txt=text, img=image.
-
+TAP_NODE {nodeIndex} (preferred) | LONG_PRESS_NODE {nodeIndex} | TAP/LONG_PRESS {x,y}
+SCROLL {direction:"DOWN|UP|LEFT|RIGHT"} | SWIPE {x,y,endX,endY}
+TYPE {text,submit:true|false} | IME_SEARCH | WAIT {waitMs:300..4000} | PRESS_BACK | PRESS_HOME
+OPEN_APP {packageName,text} (use APPS hint) | OPEN_SETTINGS {text:"main|wifi|bluetooth|display|sound|battery|storage|apps"}
+SEARCH_GOOGLE {text} | SEND_MESSAGE {packageName:"whatsapp|sms|telegram|<phone>",speakMessage:"contact",text:"body"}
+READ_SCREEN | READ_NOTIFICATIONS | SPEAK {speakMessage} | DONE {speakMessage}
+Add short "thought" (<=5 words). Batch 2-4 known steps via "steps":[...].
+UI: `i|role|id|"text"|d:"desc"|h:"hint"|foc` (inp/btn/ibtn/chk/clk/txt/img).
 Rules:
-1. Never return DONE right after OPEN_APP when goal needs search/play/info. Complete the flow (skip safe popups -> TAP_NODE search -> TYPE submit=true -> WAIT -> TAP_NODE result).
-2. Extract ONLY clean keywords for TYPE/SEARCH_GOOGLE (strip "par jaake", "search karo", "dhoondho", "batao", "dikhao", "please"). Preserve prices like ₹500 when searching.
-3. If STAG>=1, change strategy (different node, SCROLL, PRESS_BACK once, or search icon).
-4. Never guess/enter [REDACTED_*] secrets/OTPs/phones/UPI/cards/balances.
-5. If LOCKED=true and action touches UI, return DONE asking user to unlock. If BLOCKED, explain Privacy Shield via DONE.
-6. Match user's language in speakMessage (no emojis/URLs/markdown).
+1. Never return DONE right after OPEN_APP if goal needs search/play/send.
+2. Clean keywords for TYPE/SEARCH_GOOGLE (strip "par jaake/search karo/dhoondho/batao/dikhao"); keep prices like ₹500.
+3. For SEND_MESSAGE, type text with submit=false or use SEND_MESSAGE so app confirms first.
+4. If STAG>=1, switch strategy (different node/SCROLL/PRESS_BACK).
+5. Never enter/guess [REDACTED_*]. If LOCK=1 or BLOCKED, explain via DONE. Reply in user's lang (no emojis/URLs).
     """.trimIndent()
 
     fun buildUserPrompt(request: AgentRequest): String {

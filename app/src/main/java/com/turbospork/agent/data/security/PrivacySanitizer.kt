@@ -341,18 +341,44 @@ object PrivacySanitizer {
     fun toCompactScreenLines(
         nodes: List<SanitizedUiNode>,
         includeBounds: Boolean = false,
-        maxChars: Int = 2600
+        maxChars: Int = 1600
     ): String {
+        if (nodes.isEmpty()) return "EMPTY"
+        // Action-first priority (like high-efficiency Android agents): keep inputs/buttons/controls
+        // ahead of passive decorative text, dropping redundant empty non-interactive wrappers.
+        val prioritized = nodes
+            .filter { n ->
+                n.editable || n.focused || n.clickable ||
+                    !n.text.isNullOrBlank() || !n.desc.isNullOrBlank() || !n.hint.isNullOrBlank()
+            }
+            .sortedBy { n ->
+                when {
+                    n.editable || n.focused -> 0
+                    n.clickable && (!n.text.isNullOrBlank() || !n.desc.isNullOrBlank() || !n.hint.isNullOrBlank() || !n.viewId.isNullOrBlank()) -> 1
+                    !n.text.isNullOrBlank() || !n.desc.isNullOrBlank() -> 2
+                    n.clickable -> 3
+                    else -> 4
+                }
+            }
+
         val sb = StringBuilder()
-        for (node in nodes) {
+        val seenSimpleText = HashSet<String>()
+        for (node in prioritized) {
+            val cleanText = cleanOneLine(node.text, 56)
+            val cleanDesc = cleanOneLine(node.desc, 48)
+            val cleanHint = cleanOneLine(node.hint, 40)
+
+            // Skip exact duplicate passive text labels to cut wasted tokens on cards/feeds
+            if (!node.editable && !node.clickable && cleanText != null) {
+                val key = cleanText.lowercase()
+                if (!seenSimpleText.add(key)) continue
+            }
+
             val line = StringBuilder()
             line.append(node.index).append('|').append(shortRoleTag(node))
             if (!node.viewId.isNullOrBlank()) {
                 line.append("|id:").append(node.viewId)
             }
-            val cleanText = cleanOneLine(node.text, 90)
-            val cleanDesc = cleanOneLine(node.desc, 64)
-            val cleanHint = cleanOneLine(node.hint, 48)
             if (cleanText != null) {
                 line.append("|\"").append(cleanText).append('"')
             }
@@ -376,6 +402,35 @@ object PrivacySanitizer {
     }
 
     /**
+     * Extracts clean, privacy-sanitized human-readable visible text from the current screen
+     * for ZERO-TOKEN local screen reading and opt-in chat/message reading.
+     */
+    fun extractReadableScreenText(
+        nodes: List<SanitizedUiNode>,
+        maxChars: Int = 1100
+    ): String {
+        val parts = mutableListOf<String>()
+        val seen = HashSet<String>()
+        var totalLen = 0
+        for (node in nodes) {
+            val raw = (node.text?.takeIf { it.isNotBlank() } ?: node.desc?.takeIf { it.isNotBlank() })
+                ?: continue
+            if (raw.contains("[REDACTED_FIELD]") || raw.contains("[REDACTED_")) {
+                continue // Never speak secrets, OTPs, UPI IDs, cards, or phone numbers aloud
+            }
+            val cleaned = raw.replace(Regex("\\s+"), " ").trim()
+            if (cleaned.length < 2) continue
+            val key = cleaned.lowercase()
+            if (!seen.add(key)) continue
+            val clipped = cleaned.take(160)
+            if (totalLen + clipped.length + 2 > maxChars) break
+            parts.add(clipped)
+            totalLen += clipped.length + 2
+        }
+        return parts.joinToString(". ")
+    }
+
+    /**
      * Compact line-format delta comparing previous and current UI nodes using scroll-tolerant
      * semantic signatures (`viewId + text + desc + hint + coarse row bucket`).
      */
@@ -383,7 +438,7 @@ object PrivacySanitizer {
         previousNodes: List<SanitizedUiNode>?,
         currentNodes: List<SanitizedUiNode>,
         includeBounds: Boolean = false,
-        maxChars: Int = 2600
+        maxChars: Int = 1600
     ): String {
         if (previousNodes.isNullOrEmpty() || currentNodes.isEmpty()) {
             return toCompactScreenLines(currentNodes, includeBounds, maxChars)

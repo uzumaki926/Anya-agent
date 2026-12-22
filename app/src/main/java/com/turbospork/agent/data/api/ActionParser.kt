@@ -194,10 +194,16 @@ object ActionParser {
                     return Result.failure(IllegalArgumentException("SPEAK requires speakMessage"))
                 }
             }
+            AgentActionType.SEND_MESSAGE -> {
+                if (text.isNullOrBlank()) {
+                    return Result.failure(IllegalArgumentException("SEND_MESSAGE requires message body in text"))
+                }
+            }
             AgentActionType.IME_SEARCH,
             AgentActionType.WAIT,
             AgentActionType.PRESS_BACK,
             AgentActionType.PRESS_HOME,
+            AgentActionType.READ_SCREEN,
             AgentActionType.READ_NOTIFICATIONS,
             AgentActionType.DONE -> Unit
         }

@@ -236,12 +236,19 @@ class ModelRouter(
                     is LlmResult.Success -> {
                         lastOkModel[provider] = model.id
                         providerCooldowns.remove(provider)
-                        tokenBudgetTracker.recordUsage(provider, result.usage, estimatedTokens)
+                        tokenBudgetTracker.recordUsage(
+                            provider = provider,
+                            usage = result.usage,
+                            fallbackEstimatedTokens = estimatedTokens,
+                            headers = result.rateLimitHeaders
+                        )
                         if (store.isAutoSelectModel(provider)) {
                             store.setModel(provider, model.id)
                         }
-                        val pct = tokenBudgetTracker.snapshot(provider).utilizationPct
-                        _activeRouteLabel.value = "${provider.shortName} [${model.id}] -> OK (${pct}%/m)"
+                        val snap = tokenBudgetTracker.snapshot(provider)
+                        val pct = snap.utilizationPct
+                        val remInfo = snap.liveRemainingRequests?.let { " · ${it}r left" }.orEmpty()
+                        _activeRouteLabel.value = "${provider.shortName} [${model.id}] -> OK (${pct}%/m$remInfo)"
                         refreshHealthSnapshots()
                         return result.copy(usedProvider = provider, usedModel = model.id)
                     }
@@ -253,11 +260,21 @@ class ModelRouter(
                     is LlmResult.RateLimited -> {
                         sawRateLimit = true
                         providerRateLimitCount++
-                        val coolSec = result.retryAfterSeconds.coerceIn(15L, 300L)
+                        val coolSec = if (result.isDailyQuota) {
+                            result.retryAfterSeconds.coerceIn(300L, 21_600L)
+                        } else {
+                            result.retryAfterSeconds.coerceIn(15L, 300L)
+                        }
                         shortestCooldownSec = minOf(shortestCooldownSec, coolSec)
                         markModelCooldown(modelKey, coolSec, ProviderHealthState.COOLDOWN_429, result.message)
-                        failures.add("${provider.shortName}/${model.id} 429 (${coolSec}s)")
-                        if (providerRateLimitCount >= 2) {
+                        val tag = if (result.isDailyQuota) "RPD/TPD" else "429"
+                        failures.add("${provider.shortName}/${model.id} $tag (${coolSec}s)")
+                        // OpenRouter shares 1 global :free cap & counts failed calls! Bail immediately on any 429.
+                        // Also bail immediately if the whole account hit daily cap on Groq/OpenRouter.
+                        if (provider == LlmProviderType.OPENROUTER ||
+                            (result.isDailyQuota && provider == LlmProviderType.GROQ) ||
+                            providerRateLimitCount >= 2
+                        ) {
                             markProviderCooldown(provider, coolSec, ProviderHealthState.COOLDOWN_429, result.message)
                             break
                         }
@@ -288,10 +305,16 @@ class ModelRouter(
         refreshHealthSnapshots()
         val summary = SecretRedactor.redact(failures.joinToString("; "), allKnownKeys)
         return if (sawRateLimit && shortestCooldownSec < Long.MAX_VALUE) {
-            _activeRouteLabel.value = "All providers cooling (${shortestCooldownSec}s)"
+            val isDaily = shortestCooldownSec >= 300L
+            _activeRouteLabel.value = if (isDaily) {
+                "All providers daily cap hit"
+            } else {
+                "All providers cooling (${shortestCooldownSec}s)"
+            }
             LlmResult.RateLimited(
                 retryAfterSeconds = shortestCooldownSec,
-                message = "All configured providers hit quota/rate limits. Retry in ${shortestCooldownSec}s. ($summary)"
+                message = "All configured providers hit quota/rate limits. Retry in ${shortestCooldownSec}s. ($summary)",
+                isDailyQuota = isDaily
             )
         } else {
             _activeRouteLabel.value = "All providers failed"
@@ -409,7 +432,19 @@ class ModelRouter(
             }.thenByDescending {
                 if (requireVision) (if (it.supportsVision) 1 else 0)
                 else (if (it.isFastTier) 1 else 0)
-            }.thenByDescending { it.score }
+            }.thenByDescending {
+                if (!requireVision && provider == LlmProviderType.GROQ) {
+                    // Prefer Groq prompt-cached gpt-oss models on text-only steps (cached input tokens are FREE vs TPM!)
+                    val lower = it.id.lowercase()
+                    when {
+                        lower.contains("gpt-oss-20b") && !lower.contains("safeguard") -> 200
+                        lower.contains("gpt-oss-120b") -> 185
+                        else -> it.score
+                    }
+                } else {
+                    it.score
+                }
+            }
         )
     }
 
@@ -470,13 +505,17 @@ class ModelRouter(
             val lower = modelId.lowercase()
             var score = 10
 
-            // Strongly penalize deprecated / retired / non-agent models
+            // Strongly penalize deprecated / retired / non-agent / tiny-TPM models
             if (lower.contains("gemini-1.0") || lower.contains("gemini-1.5") ||
                 lower.contains("gemini-2.0") || lower.contains("pro-vision") ||
                 lower.contains("embedding") || lower.contains("whisper") ||
                 lower.contains("tts") || lower.contains("imagen") ||
-                lower.contains("llama-3.1-8b-instant") && provider == LlmProviderType.GROQ ||
-                lower.contains("llama-3.3-70b-versatile") && provider == LlmProviderType.GROQ
+                lower.contains("safeguard") ||
+                (provider == LlmProviderType.GROQ && (
+                    lower.contains("llama-3.1") || lower.contains("llama-3.3") ||
+                        lower.contains("llama-4") || lower.contains("qwen3-32b") ||
+                        lower.contains("qwen3.6")
+                    ))
             ) {
                 return -100
             }
@@ -485,16 +524,18 @@ class ModelRouter(
             if (isFreeHint || lower.endsWith(":free")) score += 35
             if (inferFastTier(lower)) score += 25
 
-            // Prefer newest active flash-lite / flash / multimodal IDs (mutually exclusive)
+            // Prefer newest active flash-lite (higher free RPM & supports minimal thinking) over 5 RPM 2.5-flash
             when {
-                lower.contains("gemini-3.1-flash-lite") -> score += 32
-                lower.contains("gemini-2.5-flash-lite") -> score += 30
-                lower.contains("gemini-2.5-flash") -> score += 26
+                lower.contains("gemini-3.5-flash-lite") -> score += 36
+                lower.contains("gemini-3.1-flash-lite") -> score += 34
+                lower.contains("gemini-2.5-flash-lite") -> score += 32
+                lower.contains("gemini-2.5-flash") -> score += 22
                 lower.contains("gemini-3-flash") -> score += 24
                 lower.contains("qwen3.8") -> score += 28
                 lower.contains("pixtral") -> score += 22
                 lower.contains("gemma-3-27b") -> score += 24
-                lower.contains("gpt-oss-120b") -> score += 18
+                lower.contains("gpt-oss-20b") -> score += 26
+                lower.contains("gpt-oss-120b") -> score += 22
                 lower.contains("scout") -> score += 20
                 lower.contains("openrouter/free") -> score += 20
             }

@@ -35,16 +35,43 @@ class LocalCommandRouterTest {
     }
 
     @Test
-    fun distinguishesPureOpenFromMultiStepCommands() {
+    fun distinguishesPureOpenAppSearchAndMultiStepCommands() {
         val pure = LocalCommandRouter.parseSingle("open VidMate")
         assertEquals(LocalFastAction.OpenAppByName("VidMate"), pure)
 
         val hindiPure = LocalCommandRouter.parseSingle("YouTube kholo")
         assertEquals(LocalFastAction.OpenAppByName("YouTube"), hindiPure)
 
-        // Multi-step must return null so LLM handles search/play
-        assertNull(LocalCommandRouter.parseSingle("VidMate par differential equation search karo"))
+        // Zero-token App+Search fast path!
+        val vidmateSearch = LocalCommandRouter.parseSingle("VidMate par differential equation search karo")
+        assertEquals(
+            LocalFastAction.OpenAppAndSearch("VidMate", "differential equation", wantsPlayAfter = false),
+            vidmateSearch
+        )
+
+        val ytPlay = LocalCommandRouter.parseSingle("YouTube par Kesariya play karo")
+        assertEquals(
+            LocalFastAction.OpenAppAndSearch("YouTube", "Kesariya", wantsPlayAfter = true),
+            ytPlay
+        )
+
+        // Complex phrasing still safely routes to LLM
         assertNull(LocalCommandRouter.parseSingle("open YouTube and play Arijit Singh"))
+    }
+
+    @Test
+    fun parsesReadScreenAndConfirmationGatedSendMessage() {
+        assertEquals(LocalFastAction.ReadScreen, LocalCommandRouter.parseSingle("screen par kya likha hai"))
+        assertEquals(LocalFastAction.ReadScreen, LocalCommandRouter.parseSingle("read screen"))
+
+        val wa = LocalCommandRouter.parseSingle("WhatsApp par Rahul ko message bhejo I am coming")
+        assertEquals(LocalFastAction.SendMessage("whatsapp", "Rahul", "I am coming"), wa)
+
+        val en = LocalCommandRouter.parseSingle("send message to Amit on telegram saying hello bro")
+        assertEquals(LocalFastAction.SendMessage("telegram", "Amit", "hello bro"), en)
+
+        // Never hijack UPI/money payment phrases into SendMessage!
+        assertNull(LocalCommandRouter.parseSingle("Rahul ko 500 rupees UPI pay bhejo"))
     }
 
     @Test

@@ -41,6 +41,47 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
             }
         }
 
+        val lowerModel = model.lowercase()
+        val first = sendGeminiRequest(endpoint, model, config.apiKey, request, parts, lowerModel, includeThinkingConfig = true)
+        if (first is LlmResult.Error && first.code == 400 &&
+            (first.message.contains("thinking", ignoreCase = true) ||
+                first.message.contains("unknown name", ignoreCase = true))
+        ) {
+            return@withContext sendGeminiRequest(endpoint, model, config.apiKey, request, parts, lowerModel, includeThinkingConfig = false)
+        }
+        first
+    }
+
+    private suspend fun sendGeminiRequest(
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        request: AgentRequest,
+        parts: JSONArray,
+        lowerModel: String,
+        includeThinkingConfig: Boolean
+    ): LlmResult {
+        val genConfig = JSONObject()
+            .put("responseMimeType", "application/json")
+            .put("temperature", 0.2)
+            .put("maxOutputTokens", 420)
+
+        if (includeThinkingConfig) {
+            // Suppress hidden reasoning tokens that burn free-tier quota & truncate JSON
+            val thinkingObj = when {
+                lowerModel.contains("gemini-2.5") ->
+                    JSONObject().put("thinkingBudget", 0)
+                lowerModel.contains("gemini-3.8") || lowerModel.contains("gemini-3.7") ->
+                    JSONObject().put("thinkingLevel", "low")
+                lowerModel.contains("gemini-3") ->
+                    JSONObject().put("thinkingLevel", "minimal")
+                else -> null
+            }
+            if (thinkingObj != null) {
+                genConfig.put("thinkingConfig", thinkingObj)
+            }
+        }
+
         val payload = JSONObject()
             .put(
                 "systemInstruction",
@@ -57,22 +98,16 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                         .put("parts", parts)
                 )
             )
-            .put(
-                "generationConfig",
-                JSONObject()
-                    .put("responseMimeType", "application/json")
-                    .put("temperature", 0.2)
-                    .put("maxOutputTokens", 340)
-            )
+            .put("generationConfig", genConfig)
 
         val httpRequest = Request.Builder()
             .url(endpoint)
-            .addHeader("x-goog-api-key", config.apiKey)
+            .addHeader("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        executeGeminiCall(httpRequest, model, config.apiKey, request.screenWidth, request.screenHeight)
+        return executeGeminiCall(httpRequest, model, apiKey, request.screenWidth, request.screenHeight)
     }
 
     override suspend fun listModels(config: ProviderConfig): Result<List<DiscoveredModel>> =
@@ -205,10 +240,17 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                 val body = response.body?.string().orEmpty()
                 when {
                     response.code == 429 -> {
+                        val isDaily = LlmClient.isDailyQuotaExhausted(response, body)
                         val retry = LlmClient.parseRetryAfterSeconds(response, body)
+                        val msg = if (isDaily) {
+                            "Gemini daily free-tier limit (RPD) reached for $model."
+                        } else {
+                            "Gemini free-tier rate limit (429). Cooldown ${retry}s."
+                        }
                         LlmResult.RateLimited(
                             retryAfterSeconds = retry,
-                            message = "Gemini free-tier quota/rate limit (429). Cooldown ${retry}s."
+                            message = msg,
+                            isDailyQuota = isDaily
                         )
                     }
                     response.code == 401 || response.code == 403 -> {
@@ -245,8 +287,9 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                     else -> {
                         val text = extractText(body)
                         val usage = extractUsage(body)
+                        val headers = LlmClient.parseRateLimitHeaders(response)
                         ActionParser.parse(text, screenWidth, screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GEMINI, model, usage) },
+                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GEMINI, model, usage, headers) },
                             onFailure = {
                                 LlmResult.Error(
                                     code = 422,
@@ -274,7 +317,8 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                 promptTokens = meta.optInt("promptTokenCount", 0),
                 completionTokens = meta.optInt("candidatesTokenCount", 0),
                 totalTokens = meta.optInt("totalTokenCount", 0),
-                cachedTokens = meta.optInt("cachedContentTokenCount", 0)
+                cachedTokens = meta.optInt("cachedContentTokenCount", 0),
+                thinkingTokens = meta.optInt("thoughtsTokenCount", 0)
             )
         } catch (_: Exception) {
             TokenUsage()

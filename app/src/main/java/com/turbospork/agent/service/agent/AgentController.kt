@@ -541,8 +541,12 @@ class AgentController(
         val actions = LocalCommandRouter.parseChained(normalized, lastLocalFastAction)
         if (actions.isEmpty()) return false
 
-        // Validate pure OpenAppByName matches locally before claiming fast-path (else let LLM handle)
-        if (actions.any { it is LocalFastAction.OpenAppByName && appDirectory.findConfidentMatch(it.appName) == null }) {
+        // Validate pure OpenAppByName & OpenAppAndSearch matches locally before claiming fast-path
+        if (actions.any {
+                (it is LocalFastAction.OpenAppByName && appDirectory.findConfidentMatch(it.appName) == null) ||
+                    (it is LocalFastAction.OpenAppAndSearch && appDirectory.findConfidentMatch(it.appName) == null)
+            }
+        ) {
             return false
         }
 
@@ -704,11 +708,38 @@ class AgentController(
                         finishWithSpeech("Privacy Shield on hai. Messages padhne ke liye Privacy Settings mein Allow Reading Messages on kijiye.")
                         return true
                     }
-                    if (!SmartNotificationListener.isNotificationAccessEnabled(context)) {
-                        finishWithSpeech("Notification Access enable nahi hai. Setup tab se ise on kijiye.")
+                    val notifOk = SmartNotificationListener.isNotificationAccessEnabled(context)
+                    val summary = if (notifOk) {
+                        SmartNotificationListener.formatSpokenSummary(limit = 4, filterSmsOnly = act.smsOnly)
+                    } else ""
+                    // If notification cache empty/disabled, fall back to reading visible chat screen locally!
+                    if ((summary.isBlank() || summary.contains("koi naya message nahi", ignoreCase = true) ||
+                            summary.contains("No recent", ignoreCase = true) || !notifOk) &&
+                        !isDeviceLocked() && a11y != null
+                    ) {
+                        val snap = a11y.extractUiSnapshot(
+                            strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                            allowMessages = keystoreManager.isAllowReadMessages(),
+                            customBlockedPackages = keystoreManager.getCustomBlockedPackages(),
+                            overriddenPackages = keystoreManager.getOverriddenPackages()
+                        )
+                        val pkg = snap.packageName.orEmpty().lowercase(Locale.ROOT)
+                        val inChatApp = pkg.contains("whatsapp") || pkg.contains("messaging") ||
+                            pkg.contains("mms") || pkg.contains("telegram") || pkg.contains("signal")
+                        if (inChatApp && snap.privacyBlockedReason == null) {
+                            val chatText = PrivacySanitizer.extractReadableScreenText(snap.sanitizedNodes, maxChars = 700)
+                            if (chatText.length >= 15) {
+                                addLog("Chat Read (0 tokens)", chatText.take(140), AgentStatus.SPEAKING)
+                                finishWithSpeech("Khuli hui chat mein likha hai: $chatText")
+                                return true
+                            }
+                        }
+                    }
+                    if (!notifOk) {
+                        finishWithSpeech("Notification Access enable nahi hai. Setup tab se ise on kijiye, ya WhatsApp/Messages chat khol kar Read Screen boliye.")
                         return true
                     }
-                    finishWithSpeech(SmartNotificationListener.formatSpokenSummary(limit = 4, filterSmsOnly = act.smsOnly))
+                    finishWithSpeech(summary)
                     return true
                 }
             }
@@ -830,15 +861,14 @@ class AgentController(
                 enforceSlidingWindowRpm(keystoreManager.getMaxRequestsPerMinute())
 
                 // Adaptive Screenshot Gating (576px, q55):
-                // Visual question OR sparse UI OR icon-only/unlabeled clickables (>=50%) OR stagnation >= 1
-                val iconBlind = (snapshot?.unlabeledClickableRatio ?: 0f) >= 0.5f
+                // Visual question OR genuinely empty/canvas UI (<=3 nodes) OR stagnation >= 2.
+                // Never spam screenshots for decorative unlabeled RecyclerView icon wrappers!
                 val needScreenshot = keystoreManager.isVisualFallbackEnabled() &&
                     snapshot?.privacyBlockedReason == null &&
                     !locked &&
                     (forceScreenshotNextStep || isVisualQuestion ||
                         (snapshot?.meaningfulNodeCount ?: 0) <= 3 ||
-                        iconBlind ||
-                        session.stagnationCount >= 1)
+                        session.stagnationCount >= 2)
                 forceScreenshotNextStep = false
 
                 val screenshotBase64 = if (needScreenshot && snapshot != null) {
@@ -858,16 +888,16 @@ class AgentController(
                     null
                 }
 
-                // Ultra-compact line UI format (~55% fewer tokens than JSON) with viewId + hint!
+                // Action-first compact line UI format (~380 tokens vs ~650 before).
                 // Append @cx,cy ONLY when a screenshot is attached (for visual coordinate grounding).
                 val includeCenters = screenshotBase64 != null
                 val uiPayload = when {
                     snapshot == null -> "EMPTY"
                     snapshot.privacyBlockedReason != null -> "BLOCKED"
                     step == 1 || forceFullUiDumpNextStep || includeCenters || snapshot.packageName != prevPackageName ->
-                        PrivacySanitizer.toCompactScreenLines(snapshot.sanitizedNodes, includeBounds = includeCenters, maxChars = 2600)
+                        PrivacySanitizer.toCompactScreenLines(snapshot.sanitizedNodes, includeBounds = includeCenters, maxChars = 1600)
                     else ->
-                        PrivacySanitizer.diffUiNodesLines(prevSanitizedNodes, snapshot.sanitizedNodes, includeBounds = false, maxChars = 2600)
+                        PrivacySanitizer.diffUiNodesLines(prevSanitizedNodes, snapshot.sanitizedNodes, includeBounds = false, maxChars = 1600)
                 }
                 if (uiPayload == "UI_UNCHANGED") {
                     modelRouter.tokenBudgetTracker.recordLocalCallSaved(0)
@@ -950,7 +980,12 @@ class AgentController(
                             )
                         }
                         addLog("Cooldown", msg, AgentStatus.RATE_LIMITED)
-                        speakAndResume("Saare providers par rate limit hai. ${result.retryAfterSeconds} second baad try kijiye.")
+                        val spokenLimit = if (result.isDailyQuota || result.retryAfterSeconds >= 300L) {
+                            "Saare providers ki aaj ki free limit khatam ho gayi hai. Doosri API key add kijiye ya kuch ghante baad try kijiye."
+                        } else {
+                            "Saare providers par rate limit hai. ${result.retryAfterSeconds} second baad try kijiye."
+                        }
+                        speakAndResume(spokenLimit)
                         return true
                     }
                     is LlmResult.AuthError, is LlmResult.ModelUnavailable, is LlmResult.ServerSpike, is LlmResult.Error -> {
@@ -1331,6 +1366,34 @@ class AgentController(
                 delay(ms)
                 history.add(StepMemory(step, "WAIT(${ms}ms)", "waited"))
                 ExecOutcome(true, true, session)
+            }
+            AgentActionType.READ_SCREEN -> {
+                if (isLocked) return ExecOutcome(false, false, session, "Phone lock hai. Pehle unlock kijiye.")
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
+                val snap = a11y.extractUiSnapshot(
+                    strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                    allowMessages = keystoreManager.isAllowReadMessages(),
+                    customBlockedPackages = keystoreManager.getCustomBlockedPackages(),
+                    overriddenPackages = keystoreManager.getOverriddenPackages()
+                )
+                if (snap.privacyBlockedReason != null) {
+                    return ExecOutcome(false, false, session, "Privacy Shield: ${snap.privacyBlockedReason}")
+                }
+                val readable = PrivacySanitizer.extractReadableScreenText(snap.sanitizedNodes, maxChars = 750)
+                if (readable.isBlank()) {
+                    forceScreenshotNextStep = true
+                    return ExecOutcome(true, false, session)
+                }
+                ExecOutcome(false, true, session, "Screen par likha hai: $readable")
+            }
+            AgentActionType.SEND_MESSAGE -> {
+                val appHint = action.packageName?.takeIf { it.isNotBlank() } ?: "whatsapp"
+                val recipient = action.speakMessage?.takeIf { it.isNotBlank() } ?: "contact"
+                val body = action.text.orEmpty()
+                val smsDigits = localOnlySmsDigits
+                localOnlySmsDigits = null
+                val resultMsg = performSafeSendMessage(appHint, recipient, body, smsDigits)
+                ExecOutcome(false, true, session, resultMsg)
             }
             AgentActionType.READ_NOTIFICATIONS -> {
                 val msg = when {
@@ -1736,6 +1799,163 @@ class AgentController(
         return km.isKeyguardLocked
     }
 
+    /**
+     * Extracts phone digits purely locally for Android `smsto:` Intent launching.
+     * NEVER sent to any LLM provider, NEVER written to logs or persisted session history.
+     */
+    private fun extractLocalSmsDigitsOnly(rawCommand: String): String? {
+        val m = Regex("""(?<!\d)(\+?\d[\d\s\-]{7,14}\d)(?!\d)""").find(rawCommand) ?: return null
+        val cleaned = m.groupValues[1].filter { it.isDigit() || it == '+' }
+        val digitCount = cleaned.count { it.isDigit() }
+        return cleaned.takeIf { digitCount in 7..13 }
+    }
+
+    /**
+     * Safe confirmation-gated messaging flow for SMS, WhatsApp, Telegram & Signal.
+     * Always redacts sensitive content and requires explicit user approval before tapping Send.
+     */
+    private suspend fun performSafeSendMessage(
+        appHint: String,
+        recipient: String,
+        body: String,
+        localSmsDigits: String?
+    ): String {
+        if (isDeviceLocked()) {
+            return "Phone lock hai. Message bhejne ke liye pehle screen unlock kijiye."
+        }
+        val safeBody = PrivacySanitizer.sanitizeText(body.trim(), maskCurrencyAmounts = false).take(320)
+        if (safeBody.isBlank()) {
+            return "Message text khali tha."
+        }
+        val lowerApp = appHint.lowercase(Locale.ROOT)
+
+        // Direct SMS composer intent when a phone number is given locally (zero extra permissions!)
+        if ((lowerApp == "sms" || localSmsDigits != null) && !localSmsDigits.isNullOrBlank()) {
+            return try {
+                val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$localSmsDigits")).apply {
+                    putExtra("sms_body", safeBody)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                addLog("SMS Drafted", "Opened SMS composer (confirmation required before Send)", AgentStatus.SPEAKING)
+                "SMS ready hai. Check karke Send dabaiye."
+            } catch (_: Exception) {
+                "SMS app nahi khul paya."
+            }
+        }
+
+        // Chat-app sending requires explicit Privacy Shield opt-in ("Allow Reading Messages")
+        if (keystoreManager.isStrictPrivacyMode() && !keystoreManager.isAllowReadMessages()) {
+            return "Privacy Shield on hai. WhatsApp ya Messages par bhejne ke liye Privacy Settings mein Allow Reading Messages on kijiye."
+        }
+
+        val a11y = ScreenControlAccessibilityService.instance
+            ?: return "Accessibility Service band hai. Setup tab se ise on kijiye."
+
+        val targetPkg = when {
+            lowerApp.contains("telegram") -> "org.telegram.messenger"
+            lowerApp.contains("signal") -> "org.thoughtcrime.securesms"
+            lowerApp.contains("sms") -> "messages"
+            else -> "com.whatsapp"
+        }
+        val launched = if (targetPkg == "messages") {
+            launchApp(null, "Messages")
+        } else {
+            launchApp(targetPkg, appHint)
+        }
+        if (!launched) {
+            return try {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, safeBody)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(Intent.createChooser(share, "Send message via").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "App nahi mila, isliye share menu khol diya hai. Contact choose karke send kijiye."
+            } catch (_: Exception) {
+                "$appHint app nahi khul paya."
+            }
+        }
+
+        delay(1600L)
+        var searched = a11y.performSmartType(
+            text = recipient,
+            submit = true,
+            strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+            clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
+        )
+        if (!searched.success) {
+            a11y.findTopSearchIcon()?.let { (sx, sy) ->
+                FloatingOverlayService.showTapIndicator(sx, sy)
+                delay(140L)
+                a11y.performTap(sx, sy)
+                FloatingOverlayService.hideTapIndicator()
+                delay(700L)
+                searched = a11y.performSmartType(
+                    text = recipient,
+                    submit = true,
+                    strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                    clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
+                )
+            }
+        }
+        if (!searched.success) {
+            return "$appHint khul gaya hai. Contact \"$recipient\" ko tap karke boliye."
+        }
+        delay(1100L)
+
+        val snap = a11y.extractUiSnapshot(
+            strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+            allowMessages = keystoreManager.isAllowReadMessages(),
+            customBlockedPackages = keystoreManager.getCustomBlockedPackages(),
+            overriddenPackages = keystoreManager.getOverriddenPackages()
+        )
+        val recLower = recipient.lowercase(Locale.ROOT)
+        val chatRow = snap.sanitizedNodes.firstOrNull { n ->
+            !n.editable &&
+                n.top > (snap.screenHeight * 0.14f).toInt() &&
+                ((n.text?.lowercase(Locale.ROOT)?.contains(recLower) == true) ||
+                    (n.desc?.lowercase(Locale.ROOT)?.contains(recLower) == true))
+        } ?: return "$recipient ki chat screen par dikh rahi hai? Chat khol kar batayein."
+
+        FloatingOverlayService.showTapIndicator(chatRow.centerX, chatRow.centerY)
+        delay(140L)
+        a11y.performNodeClick(chatRow, longPress = false)
+        FloatingOverlayService.hideTapIndicator()
+        delay(1000L)
+
+        val draftRes = a11y.performSmartType(
+            text = safeBody,
+            submit = false,
+            strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+            clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
+        )
+        if (!draftRes.success) {
+            return "$recipient ki chat khul gayi hai, par message box nahi mila."
+        }
+
+        val dummyAction = AgentAction(
+            thought = "Send message to $recipient",
+            action = AgentActionType.SEND_MESSAGE,
+            text = safeBody,
+            speakMessage = recipient
+        )
+        val approved = requestUserConfirmation(dummyAction, "$recipient: \"$safeBody\"", "send")
+        if (!approved) {
+            return "Message bhejna cancel kar diya gaya. Draft box mein save hai."
+        }
+        val sendBtn = a11y.findSendButton()
+        if (sendBtn != null) {
+            FloatingOverlayService.showTapIndicator(sendBtn.first, sendBtn.second)
+            delay(140L)
+            a11y.performTap(sendBtn.first, sendBtn.second)
+            FloatingOverlayService.hideTapIndicator()
+            addLog("Message Sent", "To $recipient via $appHint (confirmed)", AgentStatus.SPEAKING)
+            return "$recipient ko message bhej diya."
+        }
+        return "Draft type ho gaya hai. Send button tap kijiye."
+    }
+
     private fun isVisualQuery(lower: String): Boolean {
         return lower.contains("screen par") ||
             lower.contains("screen pe") ||
@@ -1757,7 +1977,9 @@ class AgentController(
             lower.contains("latest sms") ||
             lower.contains("mera sms") ||
             lower.contains("notification") ||
-            lower.contains("read messages")
+            lower.contains("read messages") ||
+            lower.contains("message padho") ||
+            lower.contains("whatsapp message")
     }
 
     private fun isAffirmative(lower: String): Boolean {

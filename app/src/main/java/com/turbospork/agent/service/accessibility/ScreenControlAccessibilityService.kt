@@ -347,6 +347,54 @@ class ScreenControlAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Locates a Send button in messaging apps (WhatsApp, Messages, Telegram, etc.)
+     * only AFTER user explicitly confirmed sending the drafted message.
+     */
+    fun findSendButton(): Pair<Int, Int>? {
+        val root = findBestActiveRoot() ?: return null
+        return try {
+            val activePkg = root.packageName?.toString()
+            if (AppBlocklist.isSensitiveFinancialPackage(activePkg)) return null
+            findSendButtonNode(root, depth = 0)
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    private fun findSendButtonNode(
+        node: AccessibilityNodeInfo,
+        depth: Int
+    ): Pair<Int, Int>? {
+        if (depth > 18) return null
+        if (node.isVisibleToUser && node.isClickable && !node.isEditable) {
+            val label = buildString {
+                node.text?.let { append(it).append(' ') }
+                node.contentDescription?.let { append(it).append(' ') }
+                node.viewIdResourceName?.let { append(it) }
+            }.lowercase(Locale.ROOT)
+            val isSend = label.contains("send") && !label.contains("send money") && !label.contains("resend")
+            val isBhejo = label.contains("भेज")
+            if (isSend || isBhejo) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.width() >= 24 && r.height() >= 24) {
+                    return r.centerX() to r.centerY()
+                }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val hit = try {
+                findSendButtonNode(child, depth + 1)
+            } finally {
+                safeRecycle(child)
+            }
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    /**
      * Triggers IME Search/Enter on the focused/first editable non-password input,
      * falling back to clicking a visible Search/Submit button.
      */

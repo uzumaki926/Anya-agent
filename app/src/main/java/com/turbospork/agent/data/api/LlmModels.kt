@@ -15,12 +15,13 @@ enum class LlmProviderType(
     GEMINI(
         displayName = "Google Gemini",
         shortName = "Gemini",
-        defaultModel = "gemini-2.5-flash",
+        defaultModel = "gemini-2.5-flash-lite",
         defaultBaseUrl = "https://generativelanguage.googleapis.com",
         presetModels = listOf(
-            "gemini-2.5-flash",
-            "gemini-3.1-flash-lite",
             "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash",
             "gemini-3-flash-preview"
         ),
         keyHint = "AIza..."
@@ -28,12 +29,12 @@ enum class LlmProviderType(
     GROQ(
         displayName = "Groq",
         shortName = "Groq",
-        defaultModel = "qwen/qwen3.8-27b",
+        defaultModel = "openai/gpt-oss-20b",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         presetModels = listOf(
-            "qwen/qwen3.8-27b",
+            "openai/gpt-oss-20b",
             "openai/gpt-oss-120b",
-            "openai/gpt-oss-20b"
+            "qwen/qwen3.8-27b"
         ),
         keyHint = "gsk_..."
     ),
@@ -152,6 +153,8 @@ enum class AgentActionType {
     OPEN_APP,
     OPEN_SETTINGS,
     SEARCH_GOOGLE,
+    SEND_MESSAGE,
+    READ_SCREEN,
     SPEAK,
     READ_NOTIFICATIONS,
     DONE
@@ -161,7 +164,14 @@ data class TokenUsage(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val totalTokens: Int = 0,
-    val cachedTokens: Int = 0
+    val cachedTokens: Int = 0,
+    val thinkingTokens: Int = 0
+)
+
+data class RateLimitHeaders(
+    val remainingRequests: Int? = null,
+    val remainingTokens: Int? = null,
+    val resetSeconds: Long? = null
 )
 
 data class AgentAction(
@@ -217,10 +227,15 @@ sealed class LlmResult {
         val action: AgentAction,
         val usedProvider: LlmProviderType? = null,
         val usedModel: String? = null,
-        val usage: TokenUsage = TokenUsage()
+        val usage: TokenUsage = TokenUsage(),
+        val rateLimitHeaders: RateLimitHeaders = RateLimitHeaders()
     ) : LlmResult()
 
-    data class RateLimited(val retryAfterSeconds: Long, val message: String) : LlmResult()
+    data class RateLimited(
+        val retryAfterSeconds: Long,
+        val message: String,
+        val isDailyQuota: Boolean = false
+    ) : LlmResult()
     data class AuthError(val code: Int, val message: String) : LlmResult()
     data class ModelUnavailable(val code: Int, val message: String) : LlmResult()
     data class ServerSpike(val code: Int, val message: String) : LlmResult()

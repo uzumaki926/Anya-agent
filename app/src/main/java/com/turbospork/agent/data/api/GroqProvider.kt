@@ -33,16 +33,25 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
             model = config.model,
             request = request,
             includeVision = allowVision && !request.screenshotJpegBase64.isNullOrBlank(),
-            useJsonMode = true
+            useJsonMode = true,
+            includeReasoningEffort = true
         )
 
         if (first is LlmResult.Error && first.code == 400) {
+            if (first.message.contains("reasoning", ignoreCase = true)) {
+                return@withContext sendRequest(
+                    endpoint, config.apiKey, config.model, request,
+                    includeVision = allowVision && !request.screenshotJpegBase64.isNullOrBlank(),
+                    useJsonMode = true,
+                    includeReasoningEffort = false
+                )
+            }
             if (allowVision && !request.screenshotJpegBase64.isNullOrBlank() &&
                 first.message.contains("image", ignoreCase = true)
             ) {
                 return@withContext sendRequest(
                     endpoint, config.apiKey, config.model, request,
-                    includeVision = false, useJsonMode = false
+                    includeVision = false, useJsonMode = false, includeReasoningEffort = false
                 )
             }
             if (first.message.contains("response_format", ignoreCase = true) ||
@@ -51,7 +60,8 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
                 return@withContext sendRequest(
                     endpoint, config.apiKey, config.model, request,
                     includeVision = allowVision && !request.screenshotJpegBase64.isNullOrBlank(),
-                    useJsonMode = false
+                    useJsonMode = false,
+                    includeReasoningEffort = true
                 )
             }
         }
@@ -104,7 +114,8 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         model: String,
         request: AgentRequest,
         includeVision: Boolean,
-        useJsonMode: Boolean
+        useJsonMode: Boolean,
+        includeReasoningEffort: Boolean = true
     ): LlmResult {
         val userContent: Any = if (includeVision && !request.screenshotJpegBase64.isNullOrBlank()) {
             JSONArray()
@@ -124,13 +135,21 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         val payload = JSONObject()
             .put("model", model.trim())
             .put("temperature", 0.2)
-            .put("max_completion_tokens", 340)
+            .put("max_completion_tokens", 480)
             .put(
                 "messages",
                 JSONArray()
                     .put(JSONObject().put("role", "system").put("content", LlmClient.SYSTEM_PROMPT))
                     .put(JSONObject().put("role", "user").put("content", userContent))
             )
+
+        if (includeReasoningEffort) {
+            val lowerModel = model.lowercase()
+            when {
+                lowerModel.contains("gpt-oss") -> payload.put("reasoning_effort", "low")
+                lowerModel.contains("qwen3.8") -> payload.put("reasoning_effort", "none")
+            }
+        }
 
         if (useJsonMode) {
             payload.put("response_format", JSONObject().put("type", "json_object"))
@@ -146,10 +165,17 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         return try {
             LlmClient.executeCancellable(httpRequest).use { response ->
                 val body = response.body?.string().orEmpty()
+                val headers = LlmClient.parseRateLimitHeaders(response)
                 when {
                     response.code == 429 -> {
+                        val isDaily = LlmClient.isDailyQuotaExhausted(response, body)
                         val retry = LlmClient.parseRetryAfterSeconds(response, body)
-                        LlmResult.RateLimited(retry, "Groq rate limit hit (429). Cooldown ${retry}s.")
+                        val msg = if (isDaily) {
+                            "Groq daily limit (RPD/TPD) reached for $model."
+                        } else {
+                            "Groq rate limit hit (429). Cooldown ${retry}s."
+                        }
+                        LlmResult.RateLimited(retry, msg, isDailyQuota = isDaily)
                     }
                     response.code == 401 || response.code == 403 -> {
                         LlmResult.AuthError(response.code, formatError(response.code, body, model, apiKey))
@@ -167,7 +193,7 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
                         val text = extractContent(body)
                         val usage = OpenAICompatProvider.extractOpenAiUsage(body)
                         ActionParser.parse(text, request.screenWidth, request.screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GROQ, model, usage) },
+                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GROQ, model, usage, headers) },
                             onFailure = {
                                 LlmResult.Error(
                                     422,
