@@ -408,6 +408,10 @@ class AgentController(
         }
     }
 
+    // Ephemeral local-only phone digits for Android `smsto:` Intent — NEVER logged or sent to any LLM
+    @Volatile
+    private var localOnlySmsDigits: String? = null
+
     fun resolveConfirmation(approved: Boolean) {
         FloatingOverlayService.hideConfirmDialog()
         _uiState.update { it.copy(pendingConfirmation = null) }
@@ -452,6 +456,7 @@ class AgentController(
 
         // Preserve user-spoken prices like "₹500 ke under shoes" while STILL redacting OTPs,
         // passwords, API keys, cards, CVV, PIN, UPI IDs, PAN, IFSC, Aadhaar, accounts & phones!
+        localOnlySmsDigits = extractLocalSmsDigitsOnly(rawTrimmed)
         val sanitizedRaw = PrivacySanitizer.sanitizeText(rawTrimmed, maskCurrencyAmounts = false)
         val normalized = IntentNormalizer.normalizeTranscript(sanitizedRaw)
         val lower = normalized.lowercase(Locale.ROOT)
@@ -640,6 +645,108 @@ class AgentController(
                     val launched = launchApp(entry.packageName, entry.label)
                     if (!launched) return false
                     spokenSummaries.add("${entry.label} khol diya.")
+                }
+                is LocalFastAction.OpenAppAndSearch -> {
+                    if (isDeviceLocked()) {
+                        clearSessionOnly("locked")
+                        activeTaskJob = null
+                        finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
+                        return true
+                    }
+                    if (a11y == null) return false
+                    val entry = appDirectory.findConfidentMatch(act.appName) ?: return false
+                    val launched = launchApp(entry.packageName, entry.label)
+                    if (!launched) return false
+                    delay(1750L)
+                    a11y.dismissSafePopupIfPresent()?.let {
+                        addLog("Popup Skipped", it, AgentStatus.EXECUTING)
+                        delay(450L)
+                    }
+                    val cleanQ = TypingEngine.extractSmartQuery(act.query)
+                    if (cleanQ.isBlank()) return false
+                    var typeRes = a11y.performSmartType(
+                        text = cleanQ,
+                        submit = true,
+                        strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                        clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
+                    )
+                    if (!typeRes.success) {
+                        val icon = a11y.findTopSearchIcon()
+                        if (icon != null) {
+                            FloatingOverlayService.showTapIndicator(icon.first, icon.second)
+                            delay(140L)
+                            a11y.performTap(icon.first, icon.second)
+                            FloatingOverlayService.hideTapIndicator()
+                            delay(700L)
+                            typeRes = a11y.performSmartType(
+                                text = cleanQ,
+                                submit = true,
+                                strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                                clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
+                            )
+                        }
+                    }
+                    if (typeRes.success && !typeRes.submitted) {
+                        a11y.performImeSearch()
+                    }
+                    if (!typeRes.success) {
+                        return false
+                    }
+                    if (act.wantsPlayAfter) {
+                        delay(1500L)
+                        modelRouter.tokenBudgetTracker.recordLocalCallSaved(2)
+                        return false
+                    }
+                    modelRouter.tokenBudgetTracker.recordLocalCallSaved(3)
+                    spokenSummaries.add("${entry.label} par \"$cleanQ\" search kar diya.")
+                }
+                is LocalFastAction.ReadScreen -> {
+                    if (isDeviceLocked()) {
+                        clearSessionOnly("locked")
+                        activeTaskJob = null
+                        finishWithSpeech("Phone lock hai. Screen padhne ke liye pehle unlock kijiye.")
+                        return true
+                    }
+                    if (a11y == null) {
+                        clearSessionOnly("no_a11y")
+                        activeTaskJob = null
+                        finishWithSpeech("Accessibility Service band hai. Setup tab se on kijiye.")
+                        return true
+                    }
+                    val snap = a11y.extractUiSnapshot(
+                        strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
+                        allowMessages = keystoreManager.isAllowReadMessages(),
+                        customBlockedPackages = keystoreManager.getCustomBlockedPackages(),
+                        overriddenPackages = keystoreManager.getOverriddenPackages()
+                    )
+                    if (snap.privacyBlockedReason != null) {
+                        clearSessionOnly("privacy_blocked")
+                        activeTaskJob = null
+                        finishWithSpeech("Privacy Shield: ${snap.privacyBlockedReason}")
+                        return true
+                    }
+                    val readable = PrivacySanitizer.extractReadableScreenText(snap.sanitizedNodes, maxChars = 750)
+                    if (readable.length < 15) {
+                        return false
+                    }
+                    lastVisibleNodes = snap.sanitizedNodes
+                    lastVisibleScreenHeight = snap.screenHeight
+                    clearSessionOnly("read_screen_local")
+                    activeTaskJob = null
+                    modelRouter.tokenBudgetTracker.recordLocalCallSaved(1)
+                    addLog("Screen Read (0 tokens)", readable.take(140), AgentStatus.SPEAKING)
+                    finishWithSpeech("Screen par likha hai: $readable")
+                    return true
+                }
+                is LocalFastAction.SendMessage -> {
+                    val smsDigits = localOnlySmsDigits
+                    localOnlySmsDigits = null
+                    val handledMsg = performSafeSendMessage(act.appHint, act.recipient, act.body, smsDigits)
+                    clearSessionOnly("send_message")
+                    activeTaskJob = null
+                    modelRouter.tokenBudgetTracker.recordLocalCallSaved(3)
+                    finishWithSpeech(handledMsg)
+                    return true
                 }
                 is LocalFastAction.TapNodeIndex -> {
                     if (isDeviceLocked() || a11y == null) return false
