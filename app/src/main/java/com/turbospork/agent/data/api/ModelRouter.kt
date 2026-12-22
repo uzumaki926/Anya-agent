@@ -406,7 +406,8 @@ class ModelRouter(
             )
         }
 
-        val merged = (cached + presets)
+        // Live discovered `cached` metadata must take precedence over static `presets`
+        val merged = (presets + cached)
             .associateBy { it.id }
             .values
             .toMutableList()
