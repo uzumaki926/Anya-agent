@@ -59,10 +59,13 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk dist/SporkAgent-debug.apk
 
           UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED_REL" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+            UNSIGNED_REL="app/build/outputs/apk/release/app-release.apk"
+          fi
           SIGNED_OK=0
 
           if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
-            echo "Signing release APK using repository secrets (no signing config committed to Gradle)..."
+            echo "Signing release APK using repository secrets..."
             KS_FILE="$RUNNER_TEMP/spork_release.jks"
             ALIGNED_APK="$RUNNER_TEMP/spork_aligned.apk"
             SIGN_ERR="$RUNNER_TEMP/sign_err.log"
@@ -96,20 +99,38 @@ jobs:
               BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
               if ! "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_REL" "$ALIGNED_APK" 2>"$SIGN_ERR"; then
                 emit_safe_warning "zipalign"
-              elif ! "$BUILD_TOOLS/apksigner" sign \
-                --ks "$KS_FILE" \
-                --ks-pass "env:KEYSTORE_PASSWORD" \
-                --ks-key-alias "$KEY_ALIAS" \
-                --key-pass "env:KEY_PASSWORD" \
-                --out dist/SporkAgent-release.apk \
-                "$ALIGNED_APK" 2>"$SIGN_ERR"; then
-                emit_safe_warning "apksigner_sign"
-              elif ! "$BUILD_TOOLS/apksigner" verify dist/SporkAgent-release.apk 2>"$SIGN_ERR"; then
-                rm -f dist/SporkAgent-release.apk
-                emit_safe_warning "apksigner_verify"
               else
-                SIGNED_OK=1
-                echo "Signed SporkAgent-release.apk verified!"
+                # First try configured KEY_PASSWORD; if PKCS12/JKS uses storePassword as keyPassword, retry safely
+                SIGN_ATTEMPT_OK=0
+                if "$BUILD_TOOLS/apksigner" sign \
+                  --ks "$KS_FILE" \
+                  --ks-pass "env:KEYSTORE_PASSWORD" \
+                  --ks-key-alias "$KEY_ALIAS" \
+                  --key-pass "env:KEY_PASSWORD" \
+                  --out dist/SporkAgent-release.apk \
+                  "$ALIGNED_APK" 2>"$SIGN_ERR"; then
+                  SIGN_ATTEMPT_OK=1
+                elif [ "$KEY_PASSWORD" != "$KEYSTORE_PASSWORD" ] && "$BUILD_TOOLS/apksigner" sign \
+                  --ks "$KS_FILE" \
+                  --ks-pass "env:KEYSTORE_PASSWORD" \
+                  --ks-key-alias "$KEY_ALIAS" \
+                  --key-pass "env:KEYSTORE_PASSWORD" \
+                  --out dist/SporkAgent-release.apk \
+                  "$ALIGNED_APK" 2>>"$SIGN_ERR"; then
+                  SIGN_ATTEMPT_OK=1
+                  echo "::notice title=Release Signing::Signed using KEYSTORE_PASSWORD as key password fallback (please update KEY_PASSWORD secret to match)."
+                fi
+
+                if [ "$SIGN_ATTEMPT_OK" -ne 1 ]; then
+                  emit_safe_warning "apksigner_sign"
+                elif ! "$BUILD_TOOLS/apksigner" verify dist/SporkAgent-release.apk 2>"$SIGN_ERR"; then
+                  rm -f dist/SporkAgent-release.apk
+                  emit_safe_warning "apksigner_verify"
+                else
+                  SIGNED_OK=1
+                  echo "Signed SporkAgent-release.apk verified!"
+                  "$BUILD_TOOLS/aapt2" dump badging dist/SporkAgent-release.apk | grep -E "^package:" || true
+                fi
               fi
             fi
           else
@@ -118,6 +139,12 @@ jobs:
 
           if [ "$SIGNED_OK" -ne 1 ]; then
             cp "$UNSIGNED_REL" dist/SporkAgent-release-unsigned.apk
+          fi
+
+          # Emit package/version verification badge (must stay com.turbospork.agent v2!)
+          if [ -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
+            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/SporkAgent-debug.apk | grep -E "^package:" | head -n 1 || true)
+            echo "::notice title=APK Package Verification::${BADGE:-unavailable}"
           fi
 
           ls -lh dist/

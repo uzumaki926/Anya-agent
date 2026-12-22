@@ -36,7 +36,7 @@ import kotlin.math.abs
  * Lightweight native WindowManager floating overlay:
  * - Draggable status bubble with color-coded live agent state
  * - Expandable control pill with Push-to-Talk Mic, Pause/Resume, Open App & 1-tap Emergency STOP
- * - Non-touchable glowing tap-indicator dot shown ~260ms before dispatchGesture
+ * - Non-touchable glowing tap-indicator dot shown ~180ms before dispatchGesture
  * - Compact floating Safety Confirmation card for destructive actions
  */
 class FloatingOverlayService : Service() {
@@ -121,8 +121,8 @@ class FloatingOverlayService : Service() {
             maxLines = 1
         }
 
-        // Push-to-talk mic button (routes via BT SCO/BLE headset when connected!)
-        val pttBtn = createOverlayIconButton(R.drawable.ic_mic, "#0A3A33", "#00D2A0", "Push to Talk") {
+        // Push-to-talk / explicit barge-in mic button (routes via BT SCO/BLE headset when connected!)
+        val pttBtn = createOverlayIconButton(R.drawable.ic_mic, "#0A3A33", "#00D2A0", "Speak / Interrupt") {
             app.agentController.triggerPushToTalk()
         }
 
@@ -256,6 +256,7 @@ class FloatingOverlayService : Service() {
             AgentStatus.THINKING -> Color.parseColor("#4DA3FF")
             AgentStatus.ACTING -> Color.parseColor("#FFB74D")
             AgentStatus.SPEAKING -> Color.parseColor("#00E5FF")
+            AgentStatus.INTERRUPTED -> Color.parseColor("#FF7043")
             AgentStatus.AWAITING_CONFIRMATION -> Color.parseColor("#FF9800")
             AgentStatus.RATE_LIMITED -> Color.parseColor("#FFC107")
             AgentStatus.ERROR -> Color.parseColor("#FF5252")
@@ -292,6 +293,7 @@ class FloatingOverlayService : Service() {
         }
 
         if (state.status == AgentStatus.ACTING ||
+            state.status == AgentStatus.INTERRUPTED ||
             state.status == AgentStatus.ERROR ||
             state.status == AgentStatus.RATE_LIMITED
         ) {

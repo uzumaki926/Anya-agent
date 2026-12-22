@@ -1,5 +1,6 @@
 package com.turbospork.agent.data.api
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -61,7 +62,7 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                 JSONObject()
                     .put("responseMimeType", "application/json")
                     .put("temperature", 0.2)
-                    .put("maxOutputTokens", 512)
+                    .put("maxOutputTokens", 220)
             )
 
         val httpRequest = Request.Builder()
@@ -192,7 +193,7 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
             }
         }
 
-    private fun executeGeminiCall(
+    private suspend fun executeGeminiCall(
         httpRequest: Request,
         model: String,
         apiKey: String,
@@ -200,7 +201,7 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
         screenHeight: Int
     ): LlmResult {
         return try {
-            client.newCall(httpRequest).execute().use { response ->
+            LlmClient.executeCancellable(httpRequest).use { response ->
                 val body = response.body?.string().orEmpty()
                 when {
                     response.code == 429 -> {
@@ -256,6 +257,8 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: IOException) {
             LlmResult.ServerSpike(0, LlmClient.sanitizeError("Network timeout/drop: ${e.message}", apiKey))
         } catch (e: Exception) {

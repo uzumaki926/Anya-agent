@@ -105,4 +105,50 @@ class PrivacySanitizerTest {
         val json = PrivacySanitizer.toCompactJson(nodes)
         assertTrue(json.contains("""Say \"Hi\"\nNext"""))
     }
+
+    @Test
+    fun diffUiNodesReturnsUnchangedDeltaAndFullPayload() {
+        fun node(idx: Int, text: String, top: Int) = PrivacySanitizer.SanitizedUiNode(
+            index = idx,
+            shortClass = "Button",
+            text = text,
+            desc = null,
+            left = 10,
+            top = top,
+            width = 100,
+            height = 48,
+            clickable = true,
+            editable = false,
+            focused = false,
+            wasRedacted = false
+        )
+
+        val base = listOf(
+            node(0, "Home", 10),
+            node(1, "Search", 80),
+            node(2, "Library", 150),
+            node(3, "Profile", 220)
+        )
+
+        // Identical screen -> zero redundant dump
+        assertTrue(PrivacySanitizer.diffUiNodesJson(base, base) == "UI_UNCHANGED")
+
+        // 1 of 4 changed (< 70%) -> compact delta
+        val oneChanged = base.dropLast(1) + node(3, "Settings", 220)
+        val delta = PrivacySanitizer.diffUiNodesJson(base, oneChanged)
+        assertTrue(delta.startsWith("DIFF(-1):"))
+        assertTrue(delta.contains("Settings"))
+        assertFalse(delta.contains("Home"))
+
+        // Majority changed -> full compact JSON
+        val replaced = listOf(
+            node(0, "A", 10),
+            node(1, "B", 80),
+            node(2, "C", 150),
+            node(3, "D", 220)
+        )
+        val full = PrivacySanitizer.diffUiNodesJson(base, replaced)
+        assertTrue(full.startsWith("["))
+        assertTrue(full.contains("\"A\""))
+    }
 }

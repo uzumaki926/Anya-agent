@@ -105,13 +105,24 @@ class MainActivity : ComponentActivity() {
                             resultCode = result.resultCode,
                             data = result.data!!
                         )
+                    } else {
+                        app.screenCaptureManager.onConsentDeniedOrCancelled(userInitiated = true)
                     }
                     refreshPermissions()
                 }
 
                 val requestMediaProjection = {
-                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    projectionLauncher.launch(mgr.createScreenCaptureIntent())
+                    if (app.screenCaptureManager.tryBeginConsentRequest()) {
+                        // Start the ForegroundService BEFORE createScreenCaptureIntent() for Vivo/OriginOS stability
+                        AgentForegroundService.prepareForMediaProjection(context)
+                        try {
+                            app.screenCaptureManager.resetDenialFlagForManualRetry(keepInFlight = true)
+                            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            projectionLauncher.launch(mgr.createScreenCaptureIntent())
+                        } catch (_: Exception) {
+                            app.screenCaptureManager.onConsentDeniedOrCancelled(userInitiated = false)
+                        }
+                    }
                 }
 
                 val requestBluetoothConnect = {

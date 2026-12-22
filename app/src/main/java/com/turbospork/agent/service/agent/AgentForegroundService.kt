@@ -51,6 +51,7 @@ class AgentForegroundService : Service() {
         voiceManager = VoiceManager(
             context = this,
             onTranscript = { transcript -> app.agentController.handleUserCommand(transcript) },
+            onBargeIn = { app.agentController.handleBargeIn() },
             onVoiceError = { err -> app.agentController.handleVoiceError(err) }
         )
         app.agentController.attachVoiceManager(voiceManager)
@@ -73,6 +74,16 @@ class AgentForegroundService : Service() {
             }
         }
         serviceScope.launch {
+            app.screenCaptureManager.blockedBanner.collectLatest { banner ->
+                app.agentController.updateCaptureStatus(banner, app.screenCaptureManager.captureMode.value)
+            }
+        }
+        serviceScope.launch {
+            app.screenCaptureManager.captureMode.collectLatest { mode ->
+                app.agentController.updateCaptureStatus(app.screenCaptureManager.blockedBanner.value, mode)
+            }
+        }
+        serviceScope.launch {
             app.agentController.uiState.collectLatest { state ->
                 if (_isRunning.value) {
                     updateNotification(state)
@@ -92,23 +103,43 @@ class AgentForegroundService : Service() {
                 app.agentController.togglePause()
                 return START_STICKY
             }
+            ACTION_PREPARE_PROJECTION -> {
+                // Pre-start foreground service before launching createScreenCaptureIntent()
+                // (safe on Vivo FuntouchOS/OriginOS AND strict Android 14/15/16 FGS rules).
+                val includeMpPre34 = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                val started = promoteToForeground(includeMediaProjection = includeMpPre34)
+                if (started) {
+                    _isRunning.value = true
+                    app.agentController.setServiceRunning(true)
+                    if (Settings.canDrawOverlays(this)) startOverlaySafely()
+                }
+                return START_STICKY
+            }
             ACTION_ENABLE_PROJECTION -> {
                 val resultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED)
                 val data = getParcelableIntentExtra(intent, EXTRA_PROJECTION_DATA)
                 if (resultCode == Activity.RESULT_OK && data != null) {
                     projectionConsentActive = true
-                    promoteToForeground(includeMediaProjection = true)
-                    val ok = app.agentController.screenCaptureManager.startSession(resultCode, data)
+                    val promoted = promoteToForeground(includeMediaProjection = true)
+                    val ok = if (promoted) {
+                        app.agentController.screenCaptureManager.startSession(resultCode, data)
+                    } else {
+                        false
+                    }
                     if (!ok) {
                         projectionConsentActive = false
+                        app.agentController.screenCaptureManager.onConsentDeniedOrCancelled(userInitiated = false)
                         promoteToForeground(includeMediaProjection = false)
                     } else if (!_isRunning.value) {
                         _isRunning.value = true
                         app.agentController.setServiceRunning(true)
                         if (Settings.canDrawOverlays(this)) startOverlaySafely()
                     }
-                } else if (!_isRunning.value) {
-                    stopSelf()
+                } else {
+                    app.agentController.screenCaptureManager.onConsentDeniedOrCancelled(userInitiated = true)
+                    if (!_isRunning.value) {
+                        stopSelf()
+                    }
                 }
                 return START_STICKY
             }
@@ -305,6 +336,7 @@ class AgentForegroundService : Service() {
         const val ACTION_START = "com.turbospork.agent.ACTION_START"
         const val ACTION_STOP = "com.turbospork.agent.ACTION_STOP"
         const val ACTION_PAUSE_RESUME = "com.turbospork.agent.ACTION_PAUSE_RESUME"
+        const val ACTION_PREPARE_PROJECTION = "com.turbospork.agent.ACTION_PREPARE_PROJECTION"
         const val ACTION_ENABLE_PROJECTION = "com.turbospork.agent.ACTION_ENABLE_PROJECTION"
 
         const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
@@ -325,6 +357,11 @@ class AgentForegroundService : Service() {
             } catch (_: Exception) {
                 context.stopService(Intent(context, AgentForegroundService::class.java))
             }
+        }
+
+        fun prepareForMediaProjection(context: Context) {
+            val intent = Intent(context, AgentForegroundService::class.java).setAction(ACTION_PREPARE_PROJECTION)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun attachMediaProjection(context: Context, resultCode: Int, data: Intent) {

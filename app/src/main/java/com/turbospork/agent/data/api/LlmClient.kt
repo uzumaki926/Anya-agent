@@ -1,10 +1,19 @@
 package com.turbospork.agent.data.api
 
 import com.turbospork.agent.data.security.SecretRedactor
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Provider interface implemented by Gemini, Groq, and OpenAI-compatible clients.
@@ -24,12 +33,43 @@ object LlmClient {
 
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
+
+    /**
+     * Executes an OkHttp call cooperatively with coroutine cancellation so mid-loop
+     * barge-in / Emergency Stop aborts the in-flight HTTPS request immediately.
+     */
+    suspend fun executeCancellable(request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation {
+                try {
+                    call.cancel()
+                } catch (_: Exception) {
+                }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            })
+        }
 
     private val geminiProvider by lazy { GeminiProvider(httpClient) }
     private val groqProvider by lazy { GroqProvider(httpClient) }
@@ -103,7 +143,7 @@ You are SporkAgent (Turbo Spork), a privacy-first autonomous Android phone assis
 Understand commands naturally in English, Hindi (Devanagari), and Hinglish.
 Reply ONLY with ONE valid JSON object matching this exact schema (no markdown, no explanation):
 {
-  "thought": "Short reasoning under 20 words",
+  "thought": "Max 8 words",
   "action": "TAP | LONG_PRESS | SWIPE | TYPE | PRESS_BACK | PRESS_HOME | OPEN_APP | SEARCH_GOOGLE | SPEAK | READ_NOTIFICATIONS | DONE",
   "x": null,
   "y": null,
@@ -160,7 +200,7 @@ General Rules:
                     .append(" -> ").append(it.result).append('\n')
             }
         }
-        sb.append("UI_NODES_JSON (i=idx,c=class,t=text,d=desc,b=[x,y,w,h],cl=clickable,ed=editable,f=focused):\n")
+        sb.append("UI_JSON (i,c,t,d,b=[x,y,w,h],cl,ed,f):\n")
         sb.append(request.sanitizedUiJson)
         if (!request.screenshotJpegBase64.isNullOrBlank()) {
             sb.append("\n(Privacy-redacted screenshot attached; black boxes mark redacted sensitive regions.)")

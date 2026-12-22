@@ -90,6 +90,7 @@ fun HomeScreen(
         AgentStatus.THINKING -> SporkBlue
         AgentStatus.ACTING -> SporkWarning
         AgentStatus.SPEAKING -> Color(0xFF00E5FF)
+        AgentStatus.INTERRUPTED -> Color(0xFFFF7043)
         AgentStatus.AWAITING_CONFIRMATION -> SporkWarning
         AgentStatus.RATE_LIMITED -> SporkWarning
         AgentStatus.ERROR -> SporkDanger
@@ -277,6 +278,27 @@ fun HomeScreen(
             }
         }
 
+        // Vivo / OEM Screen-Share Fallback Banner (shown automatically when MediaProjection is blocked)
+        uiState.captureBlockedBanner?.let { banner ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SporkSurfaceHigh),
+                    border = BorderStroke(1.dp, SporkWarning.copy(alpha = 0.75f)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Capture Fallback Active (${uiState.captureModeLabel})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = SporkWarning
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(text = banner, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
         // Hero Agent Status & Controls Card
         item {
             Card(
@@ -304,15 +326,30 @@ fun HomeScreen(
                                 color = statusColor
                             )
                         }
-                        if (uiState.btDiagnostics.btMicRouteActive || uiState.btDiagnostics.connectedBtDeviceName != null) {
-                            Text(
-                                text = "BT: ${uiState.btDiagnostics.connectedBtDeviceName ?: "Connected"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SporkAccent
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (uiState.lastStepLatencyMs > 0L) {
+                                Text(
+                                    text = "${uiState.lastStepLatencyMs}ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SporkBlue
+                                )
+                            }
+                            if (uiState.btDiagnostics.btMicRouteActive || uiState.btDiagnostics.connectedBtDeviceName != null) {
+                                Text(
+                                    text = "BT: ${uiState.btDiagnostics.connectedBtDeviceName ?: "Connected"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SporkAccent
+                                )
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Capture: ${uiState.captureModeLabel} · Route: ${uiState.activeRouteLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SporkTextMuted
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = when {
                             uiState.partialTranscript.isNotBlank() -> "Hearing: \"${uiState.partialTranscript}\""
@@ -455,6 +492,7 @@ fun HomeScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     val samples = listOf(
+                        "Status",
                         "Time kya hua?",
                         "Test BT",
                         "Kiska message aya?",
@@ -525,6 +563,7 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = when (entry.status) {
                                     AgentStatus.ERROR -> SporkDanger
+                                    AgentStatus.INTERRUPTED -> Color(0xFFFF7043)
                                     AgentStatus.RATE_LIMITED, AgentStatus.AWAITING_CONFIRMATION -> SporkWarning
                                     AgentStatus.SPEAKING, AgentStatus.LISTENING -> SporkAccent
                                     else -> MaterialTheme.colorScheme.onSurface

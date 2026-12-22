@@ -32,6 +32,7 @@ data class UiSnapshot(
     val packageName: String?,
     val windowClassName: String?,
     val sanitizedUiJson: String,
+    val sanitizedNodes: List<PrivacySanitizer.SanitizedUiNode> = emptyList(),
     val meaningfulNodeCount: Int,
     val sensitiveBounds: List<Rect>,
     val privacyBlockedReason: String?,
@@ -162,27 +163,52 @@ class ScreenControlAccessibilityService : AccessibilityService() {
 
         val rawNodes = mutableListOf<PrivacySanitizer.RawUiNode>()
         try {
-            collectNodes(activeRoot, rawNodes, maxNodes = 140)
+            collectNodes(activeRoot, rawNodes, maxNodes = 70, screenW = screenW, screenH = screenH)
         } finally {
             safeRecycle(activeRoot)
         }
 
         val isFinancial = AppBlocklist.isSensitiveFinancialPackage(activePkg)
         val (sanitized, sensitiveBoxes) = PrivacySanitizer.sanitizeNodes(rawNodes, isFinancial)
-        val compactJson = PrivacySanitizer.toCompactJson(sanitized, maxChars = 5500)
+        val compactJson = PrivacySanitizer.toCompactJson(sanitized, maxChars = 3000)
         val rects = sensitiveBoxes.map { Rect(it.left, it.top, it.right, it.bottom) }
 
         return UiSnapshot(
             packageName = activePkg,
             windowClassName = windowClass,
             sanitizedUiJson = compactJson,
+            sanitizedNodes = sanitized,
             meaningfulNodeCount = sanitized.size,
             sensitiveBounds = rects,
             privacyBlockedReason = null,
             screenWidth = screenW,
             screenHeight = screenH,
-            uiHash = compactJson.hashCode()
+            uiHash = (activePkg.orEmpty() + "|" + compactJson).hashCode()
         )
+    }
+
+    /**
+     * Lightweight hash check for fast post-gesture UI settle detection (no full JSON dump).
+     */
+    fun peekScreenHash(): Int {
+        val root = findBestActiveRoot() ?: return 0
+        return try {
+            var h = root.packageName?.hashCode() ?: 0
+            h = 31 * h + root.childCount
+            val r = Rect()
+            for (i in 0 until minOf(root.childCount, 8)) {
+                val c = root.getChild(i) ?: continue
+                try {
+                    c.getBoundsInScreen(r)
+                    h = 31 * h + (c.text?.hashCode() ?: 0) + (c.contentDescription?.hashCode() ?: 0) + r.top
+                } finally {
+                    safeRecycle(c)
+                }
+            }
+            h
+        } finally {
+            safeRecycle(root)
+        }
     }
 
     fun inspectLabelAt(x: Int, y: Int): String {
@@ -252,14 +278,19 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo,
         out: MutableList<PrivacySanitizer.RawUiNode>,
         maxNodes: Int,
+        screenW: Int,
+        screenH: Int,
         depth: Int = 0
     ) {
-        if (out.size >= maxNodes || depth > 24) return
+        if (out.size >= maxNodes || depth > 20) return
         if (!node.isVisibleToUser) return
 
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        val hasBounds = rect.width() > 2 && rect.height() > 2
+        // Strip offscreen, hidden, or tiny decorative nodes (<6px) to slash payload latency
+        val onScreen = rect.width() >= 6 && rect.height() >= 6 &&
+            rect.right > 0 && rect.bottom > 0 &&
+            rect.left < screenW && rect.top < screenH
 
         val text = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         val desc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -267,20 +298,14 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         val isPassword = node.isPassword
         val isEditable = node.isEditable
         val isClickable = node.isClickable
+        val isFocused = node.isFocused
+        val isInteractive = isPassword || isEditable || isClickable || isFocused
 
-        val isMeaningful = hasBounds && (
-            isPassword ||
-                isEditable ||
-                isClickable ||
-                text != null ||
-                desc != null ||
-                hint != null
-            )
-
-        if (isMeaningful) {
-            val shouldKeep = text != null || desc != null || hint != null || isEditable || isPassword ||
-                (isClickable && node.childCount <= 2)
-            if (shouldKeep) {
+        if (onScreen && (isInteractive || text != null || desc != null || hint != null)) {
+            // Keep interactive controls OR concise informative labels; drop empty decorative containers
+            val keepInteractive = isInteractive && (text != null || desc != null || hint != null || isEditable || isPassword || node.childCount <= 2)
+            val keepLabel = !isInteractive && (text != null || desc != null) && (node.childCount == 0)
+            if (keepInteractive || keepLabel) {
                 out.add(
                     PrivacySanitizer.RawUiNode(
                         className = node.className?.toString() ?: "View",
@@ -292,11 +317,11 @@ class ScreenControlAccessibilityService : AccessibilityService() {
                         inputType = node.inputType,
                         isClickable = isClickable,
                         isEditable = isEditable,
-                        isFocused = node.isFocused,
-                        left = rect.left,
-                        top = rect.top,
-                        right = rect.right,
-                        bottom = rect.bottom
+                        isFocused = isFocused,
+                        left = rect.left.coerceAtLeast(0),
+                        top = rect.top.coerceAtLeast(0),
+                        right = rect.right.coerceAtMost(screenW),
+                        bottom = rect.bottom.coerceAtMost(screenH)
                     )
                 )
             }
@@ -306,7 +331,7 @@ class ScreenControlAccessibilityService : AccessibilityService() {
             if (out.size >= maxNodes) break
             val child = node.getChild(i) ?: continue
             try {
-                collectNodes(child, out, maxNodes, depth + 1)
+                collectNodes(child, out, maxNodes, screenW, screenH, depth + 1)
             } finally {
                 safeRecycle(child)
             }
@@ -461,7 +486,7 @@ class ScreenControlAccessibilityService : AccessibilityService() {
 
     suspend fun takeScreenshotBitmap(): CaptureBitmapResult {
         val now = System.currentTimeMillis()
-        if (now - lastScreenshotAtMs < 1100L) {
+        if (now - lastScreenshotAtMs < 500L) {
             return CaptureBitmapResult.Failure("Screenshot throttled to save quota")
         }
         lastScreenshotAtMs = now

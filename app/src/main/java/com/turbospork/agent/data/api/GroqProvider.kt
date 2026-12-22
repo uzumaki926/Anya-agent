@@ -1,5 +1,6 @@
 package com.turbospork.agent.data.api
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -97,7 +98,7 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
             }
         }
 
-    private fun sendRequest(
+    private suspend fun sendRequest(
         endpoint: String,
         apiKey: String,
         model: String,
@@ -123,7 +124,7 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         val payload = JSONObject()
             .put("model", model.trim())
             .put("temperature", 0.2)
-            .put("max_completion_tokens", 512)
+            .put("max_completion_tokens", 220)
             .put(
                 "messages",
                 JSONArray()
@@ -143,7 +144,7 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
             .build()
 
         return try {
-            client.newCall(httpRequest).execute().use { response ->
+            LlmClient.executeCancellable(httpRequest).use { response ->
                 val body = response.body?.string().orEmpty()
                 when {
                     response.code == 429 -> {
@@ -177,6 +178,8 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: IOException) {
             LlmResult.ServerSpike(0, LlmClient.sanitizeError("Network timeout/drop: ${e.message}", apiKey))
         } catch (e: Exception) {

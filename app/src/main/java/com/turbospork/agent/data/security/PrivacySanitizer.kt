@@ -321,7 +321,7 @@ object PrivacySanitizer {
     /**
      * Converts sanitized nodes to compact JSON array string (minimizing free-tier API tokens).
      */
-    fun toCompactJson(nodes: List<SanitizedUiNode>, maxChars: Int = 5500): String {
+    fun toCompactJson(nodes: List<SanitizedUiNode>, maxChars: Int = 3000): String {
         val sb = StringBuilder("[")
         var first = true
         for (node in nodes) {
@@ -351,6 +351,47 @@ object PrivacySanitizer {
     }
 
     /**
+     * Produces a compact delta payload comparing previous & current sanitized UI nodes.
+     * - Returns "UI_UNCHANGED" if node signatures are identical (zero redundant token dump).
+     * - Returns "DIFF:[...]" containing added/changed nodes when < 65% of the screen changed.
+     * - Falls back to the compact full JSON when the screen changed substantially.
+     */
+    fun diffUiNodesJson(
+        previousNodes: List<SanitizedUiNode>?,
+        currentNodes: List<SanitizedUiNode>,
+        maxChars: Int = 3000
+    ): String {
+        if (previousNodes.isNullOrEmpty() || currentNodes.isEmpty()) {
+            return toCompactJson(currentNodes, maxChars)
+        }
+        val prevKeys = previousNodes.mapTo(HashSet()) { nodeSignature(it) }
+        val currKeys = currentNodes.mapTo(HashSet()) { nodeSignature(it) }
+        if (prevKeys == currKeys) {
+            return "UI_UNCHANGED"
+        }
+        val changed = currentNodes.filter { nodeSignature(it) !in prevKeys }
+        val removedCount = prevKeys.count { it !in currKeys }
+        return if (changed.isNotEmpty() && changed.size * 10 < currentNodes.size * 7) {
+            val deltaJson = toCompactJson(changed, maxChars)
+            "DIFF(-$removedCount):$deltaJson"
+        } else {
+            toCompactJson(currentNodes, maxChars)
+        }
+    }
+
+    private fun nodeSignature(n: SanitizedUiNode): Int {
+        var h = n.shortClass.hashCode()
+        h = 31 * h + (n.text?.hashCode() ?: 0)
+        h = 31 * h + (n.desc?.hashCode() ?: 0)
+        h = 31 * h + n.left
+        h = 31 * h + n.top
+        h = 31 * h + n.width
+        h = 31 * h + n.height
+        h = 31 * h + (if (n.clickable) 1 else 0) + (if (n.editable) 2 else 0) + (if (n.focused) 4 else 0)
+        return h
+    }
+
+    /**
      * Sanitizes notification sender/body before passing to AI or TextToSpeech.
      */
     fun sanitizeNotification(sender: String?, body: String?): Pair<String, String> {
@@ -360,8 +401,8 @@ object PrivacySanitizer {
     }
 
     /**
-     * Redacts sensitive bounding boxes on a screenshot bitmap, scales to maxWidth (default 800px),
-     * and compresses to JPEG (quality 68%) to save bandwidth and free-tier vision token quota.
+     * Redacts sensitive bounding boxes on a screenshot bitmap, scales to maxWidth (default 720px),
+     * and compresses to JPEG (quality 60%, clamped 55-75%) to cut upload latency & vision tokens.
      *
      * Always recycles temporary scaled bitmaps to stay light on 3-4GB RAM budget Android phones.
      */
@@ -370,8 +411,8 @@ object PrivacySanitizer {
         sensitiveBounds: List<Rect>,
         screenWidth: Int,
         screenHeight: Int,
-        maxWidth: Int = 800,
-        jpegQuality: Int = 68
+        maxWidth: Int = 720,
+        jpegQuality: Int = 60
     ): String {
         val targetWidth = if (source.width > maxWidth) maxWidth else source.width
         val scale = targetWidth.toFloat() / source.width.toFloat().coerceAtLeast(1f)
@@ -407,7 +448,7 @@ object PrivacySanitizer {
         }
 
         val out = ByteArrayOutputStream()
-        mutable.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(60, 75), out)
+        mutable.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(55, 75), out)
         val bytes = out.toByteArray()
 
         if (mutable !== source) mutable.recycle()

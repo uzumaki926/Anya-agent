@@ -1,5 +1,6 @@
 package com.turbospork.agent.data.api
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -77,7 +78,7 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
             }
         }
 
-    private fun sendChatCompletion(
+    private suspend fun sendChatCompletion(
         endpoint: String,
         config: ProviderConfig,
         request: AgentRequest,
@@ -101,7 +102,7 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
         val payload = JSONObject()
             .put("model", config.model.trim())
             .put("temperature", 0.2)
-            .put("max_tokens", 512)
+            .put("max_tokens", 220)
             .put(
                 "messages",
                 JSONArray()
@@ -117,7 +118,7 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
         applyOptionalOpenRouterHeaders(builder, endpoint)
 
         return try {
-            client.newCall(builder.build()).execute().use { response ->
+            LlmClient.executeCancellable(builder.build()).use { response ->
                 val body = response.body?.string().orEmpty()
                 when {
                     response.code == 429 -> {
@@ -164,6 +165,8 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
                     }
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: IOException) {
             LlmResult.ServerSpike(0, LlmClient.sanitizeError("Network timeout/drop: ${e.message}", config.apiKey))
         } catch (e: Exception) {
