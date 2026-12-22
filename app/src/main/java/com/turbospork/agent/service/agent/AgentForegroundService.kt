@@ -74,6 +74,11 @@ class AgentForegroundService : Service() {
             }
         }
         serviceScope.launch {
+            voiceManager.micState.collectLatest { state ->
+                app.agentController.updateMicState(state)
+            }
+        }
+        serviceScope.launch {
             app.screenCaptureManager.blockedBanner.collectLatest { banner ->
                 app.agentController.updateCaptureStatus(banner, app.screenCaptureManager.captureMode.value)
             }

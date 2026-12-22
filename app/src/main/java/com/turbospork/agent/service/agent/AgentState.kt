@@ -34,6 +34,7 @@ data class CommandLogEntry(
 
 data class AgentUiState(
     val status: AgentStatus = AgentStatus.IDLE,
+    val micState: MicState = MicState.PAUSED,
     val isServiceRunning: Boolean = false,
     val isPaused: Boolean = false,
     val isListening: Boolean = false,
@@ -42,6 +43,10 @@ data class AgentUiState(
     val lastTranscript: String = "",
     val partialTranscript: String = "",
     val currentThought: String = "",
+    val activeTaskGoal: String = "",
+    val activeSubgoals: List<String> = emptyList(),
+    val taskPillText: String = "",
+    val stagnationCount: Int = 0,
     val currentStep: Int = 0,
     val maxSteps: Int = 12,
     val lastStepLatencyMs: Long = 0L,

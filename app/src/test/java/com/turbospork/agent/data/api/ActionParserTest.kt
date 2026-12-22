@@ -71,4 +71,28 @@ class ActionParserTest {
             LlmClient.normalizeModelsUrl("https://api.mistral.ai/v1")
         )
     }
+
+    @Test
+    fun parsesWaitImeSearchAndCompoundStepsSequence() {
+        val raw = """
+            {
+              "thought": "Open VidMate and wait",
+              "subgoals": ["Open VidMate", "Search video", "Play first result"],
+              "steps": [
+                {"action": "OPEN_APP", "text": "VidMate"},
+                {"action": "WAIT", "waitMs": 1800},
+                {"action": "IME_SEARCH"}
+              ]
+            }
+        """.trimIndent()
+        val res = ActionParser.parse(raw, 1080, 2400)
+        assertTrue(res.isSuccess)
+        val first = res.getOrThrow()
+        assertEquals(AgentActionType.OPEN_APP, first.action)
+        assertEquals(3, first.subgoals.size)
+        assertEquals(2, first.nextSteps.size)
+        assertEquals(AgentActionType.WAIT, first.nextSteps[0].action)
+        assertEquals(1800L, first.nextSteps[0].waitMs)
+        assertEquals(AgentActionType.IME_SEARCH, first.nextSteps[1].action)
+    }
 }

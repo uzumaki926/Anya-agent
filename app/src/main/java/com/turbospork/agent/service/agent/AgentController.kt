@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
+import android.util.Log
 import com.turbospork.agent.data.api.AgentAction
 import com.turbospork.agent.data.api.AgentActionType
 import com.turbospork.agent.data.api.AgentRequest
@@ -45,14 +46,19 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Central v2 autonomous agent orchestrator (low-latency + Vivo capture cascade + true barge-in):
- * - Sliding-window RPM pacing (eliminates artificial 7.5s inter-step sleeps!)
- * - Compact diffed UI state (`UI_UNCHANGED` / `DIFF:` deltas) + cached 720px/60% vision frames
- * - Vivo/OriginOS capture cascade: UI tree -> MediaProjection -> A11y takeScreenshot -> UI-tree banner
- * - True Bluetooth-first barge-in: cancels active coroutine Job & in-flight OkHttp Call immediately,
- *   stops TTS, flushes stale UI diff/confirmation state, sets AgentStatus.INTERRUPTED, and listens
- * - Zero-API offline shortcuts: stop, pause, status, who messaged, test bt, volume, wifi/bt, time, home/back
- * - Non-blocking gesture pipeline with fast screen-hash transition polling & step timing telemetry
+ * Central v2 autonomous agent orchestrator with persistent TaskSession & strict MicState lock:
+ * - Persistent TaskSession(goal, subgoals, stepCount, maxSteps=12, lastPackage, stagnationCount)
+ *   survives OPEN_APP and package changes; cleared ONLY on verified DONE, explicit stop/ruko,
+ *   maxSteps hit, or a brand-new barge-in command.
+ * - IntentNormalizer cleans Hinglish/ASR typos ("vid mate" -> VidMate, "diffrential equation" ->
+ *   "differential equation") while preserving PrivacySanitizer redaction.
+ * - Post-OPEN_APP settling (1500-2500ms) polls active root package + dismisses safe non-ad/non-payment
+ *   popups before reading the fresh UI tree and planning the next step toward the goal.
+ * - Stagnation Guard detects repeated identical UI hashes after tap/type and automatically switches
+ *   strategy (safe popup dismiss, top search icon, focus editable, SWIPE, forced screenshot fallback).
+ * - Compound action sequences (steps[]), WAIT, IME_SEARCH, and premature-DONE rejection.
+ * - Strict MicState.EXECUTING_TASK lock during gestures, typing, WAIT & HTTP calls (no restart storm).
+ * - BT SCO routing held cleanly across the task; live overlay pill shows Goal | Step | Mic state.
  */
 class AgentController(
     private val context: Context,
@@ -68,19 +74,24 @@ class AgentController(
     private var activeTaskJob: Job? = null
 
     @Volatile
+    private var taskSession: TaskSession? = null
+
+    @Volatile
     private var confirmationDeferred: CompletableDeferred<Boolean>? = null
 
     @Volatile
     private var voiceManager: VoiceManager? = null
 
-    // Per-task delta state (flushed on new task or barge-in interrupt)
+    // Per-task delta state (flushed ONLY on clearTaskSession() or privacy block)
     private var prevSanitizedNodes: List<PrivacySanitizer.SanitizedUiNode>? = null
     private var prevPackageName: String? = null
     private var lastActionHash: Int = 0
+    private var forceFullUiDumpNextStep: Boolean = false
+    private var forceScreenshotNextStep: Boolean = false
 
     private val _uiState = MutableStateFlow(
         AgentUiState(
-            maxSteps = keystoreManager.getMaxSteps(),
+            maxSteps = keystoreManager.getMaxSteps().coerceAtLeast(12),
             continuousListenMode = keystoreManager.isContinuousListenMode(),
             dryRunPreviewEnabled = keystoreManager.isDryRunPreviewEnabled(),
             providerHealthList = modelRouter.healthSnapshots.value,
@@ -102,7 +113,6 @@ class AgentController(
                 _uiState.update { it.copy(activeRouteLabel = redactSafe(label)) }
             }
         }
-        // Lightweight 1-second tick ONLY refreshes cooldown countdowns when a provider is cooling
         scope.launch {
             while (true) {
                 delay(1000L)
@@ -119,11 +129,23 @@ class AgentController(
         voiceManager = manager
         manager.setLanguage(keystoreManager.getSpeechLanguage())
         manager.setPreferBluetoothAudio(keystoreManager.isPreferBluetoothAudio())
-        _uiState.update { it.copy(btDiagnostics = manager.refreshDiagnostics()) }
+        _uiState.update {
+            it.copy(
+                btDiagnostics = manager.refreshDiagnostics(),
+                micState = manager.micState.value
+            )
+        }
     }
 
     fun detachVoiceManager() {
         voiceManager = null
+    }
+
+    fun updateMicState(micState: MicState) {
+        _uiState.update { state ->
+            val pill = taskSession?.formatPillText(micState) ?: ""
+            state.copy(micState = micState, taskPillText = pill)
+        }
     }
 
     fun updateBtDiagnostics(diagnostics: BtAudioDiagnostics) {
@@ -224,21 +246,20 @@ class AgentController(
     }
 
     /**
-     * True barge-in handler triggered by VoiceManager when user speech / BT mic energy interrupts
-     * TTS or an active autonomous multi-step loop.
+     * Explicit barge-in handler (only invoked on confirmed speech during TTS or explicit BT/overlay button).
      */
     fun handleBargeIn() {
         val wasActive = activeTaskJob?.isActive == true ||
+            taskSession != null ||
             _uiState.value.status == AgentStatus.SPEAKING ||
             _uiState.value.status == AgentStatus.THINKING ||
             _uiState.value.status == AgentStatus.ACTING ||
             _uiState.value.pendingConfirmation != null
         if (!wasActive) return
 
-        // Stop TTS, cancel coroutine job (aborts pending OkHttp call immediately!), flush stale state
         voiceManager?.stopSpeaking()
-        cancelActiveLoopAndFlush()
-        voiceManager?.setAgentBusy(false)
+        cancelActiveLoopAndClearSession("barge_in")
+        unlockMicAfterTask()
 
         _uiState.update {
             it.copy(
@@ -249,9 +270,8 @@ class AgentController(
                 pendingConfirmation = null
             )
         }
-        addLog("Interrupted", "Barge-in detected; cancelled active turn", AgentStatus.INTERRUPTED)
+        addLog("Interrupted", "Task cancelled; listening for new command", AgentStatus.INTERRUPTED)
 
-        // Transition smoothly into LISTENING so UI shows mic hot for the incoming utterance
         scope.launch {
             delay(280L)
             _uiState.update { state ->
@@ -267,12 +287,12 @@ class AgentController(
     fun togglePause() {
         val nextPaused = !_uiState.value.isPaused
         if (nextPaused) {
-            cancelActiveLoopAndFlush()
-            voiceManager?.setAgentBusy(false)
+            cancelActiveLoopAndClearSession("user_pause")
             voiceManager?.pauseListeningTemporarily()
             _uiState.update {
                 it.copy(
                     isPaused = true,
+                    micState = MicState.PAUSED,
                     status = AgentStatus.PAUSED,
                     currentThought = "Paused by user"
                 )
@@ -298,9 +318,9 @@ class AgentController(
     }
 
     fun emergencyStop() {
-        cancelActiveLoopAndFlush()
-        voiceManager?.setAgentBusy(false)
+        cancelActiveLoopAndClearSession("explicit_stop")
         voiceManager?.stopSpeaking()
+        unlockMicAfterTask()
         _uiState.update {
             it.copy(
                 status = if (it.isPaused) AgentStatus.PAUSED else AgentStatus.IDLE,
@@ -310,22 +330,63 @@ class AgentController(
                 pendingConfirmation = null
             )
         }
-        if (_uiState.value.isServiceRunning && !_uiState.value.isPaused && keystoreManager.isContinuousListenMode()) {
-            voiceManager?.resumeListeningIfEnabled()
-        }
         addLog("Emergency Stop", "Active task halted immediately", AgentStatus.IDLE)
     }
 
-    private fun cancelActiveLoopAndFlush() {
+    private fun clearSessionOnly(reason: String) {
+        if (taskSession != null) {
+            safeLogTask("CLEAR reason=$reason step=${taskSession?.stepCount} goal=${taskSession?.normalizedGoal}")
+        }
         confirmationDeferred?.cancel()
         confirmationDeferred = null
-        activeTaskJob?.cancel()
-        activeTaskJob = null
+        taskSession = null
         prevSanitizedNodes = null
         prevPackageName = null
         lastActionHash = 0
+        forceFullUiDumpNextStep = false
+        forceScreenshotNextStep = false
         FloatingOverlayService.hideConfirmDialog()
         FloatingOverlayService.hideTapIndicator()
+        _uiState.update {
+            it.copy(
+                activeTaskGoal = "",
+                activeSubgoals = emptyList(),
+                taskPillText = "",
+                stagnationCount = 0
+            )
+        }
+    }
+
+    private fun cancelActiveLoopAndClearSession(reason: String) {
+        clearSessionOnly(reason)
+        activeTaskJob?.cancel()
+        activeTaskJob = null
+    }
+
+    private fun unlockMicAfterTask() {
+        val vm = voiceManager ?: return
+        val next = when {
+            _uiState.value.isPaused -> MicState.PAUSED
+            _uiState.value.isServiceRunning && keystoreManager.isContinuousListenMode() ->
+                MicState.LISTENING_FOR_COMMAND
+            else -> MicState.PAUSED
+        }
+        vm.setMicState(next)
+    }
+
+    private fun syncSessionToUi(session: TaskSession, micState: MicState = _uiState.value.micState) {
+        taskSession = session
+        _uiState.update {
+            it.copy(
+                activeTaskGoal = session.normalizedGoal,
+                activeSubgoals = session.subgoals,
+                currentStep = session.stepCount,
+                maxSteps = session.maxSteps,
+                stagnationCount = session.stagnationCount,
+                micState = micState,
+                taskPillText = session.formatPillText(micState)
+            )
+        }
     }
 
     fun resolveConfirmation(approved: Boolean) {
@@ -346,10 +407,12 @@ class AgentController(
     }
 
     fun handleUserCommand(rawCommand: String) {
-        val command = rawCommand.trim()
-        if (command.isEmpty()) return
+        val rawTrimmed = rawCommand.trim()
+        if (rawTrimmed.isEmpty()) return
 
-        val lower = command.lowercase(Locale.ROOT)
+        val sanitizedRaw = PrivacySanitizer.sanitizeText(rawTrimmed, maskCurrencyAmounts = true)
+        val normalized = IntentNormalizer.normalizeTranscript(sanitizedRaw)
+        val lower = normalized.lowercase(Locale.ROOT)
 
         if (_uiState.value.pendingConfirmation != null) {
             if (isAffirmative(lower)) {
@@ -361,7 +424,7 @@ class AgentController(
             }
         }
 
-        // Instant zero-latency offline fast-path controls (no API call!)
+        // Instant zero-API stop/pause controls
         if (lower in setOf("stop", "ruko", "band karo", "cancel", "stop agent", "emergency stop")) {
             emergencyStop()
             speakQuietly("Stopped.")
@@ -375,45 +438,60 @@ class AgentController(
         }
 
         if (_uiState.value.isPaused) {
-            addLog("Ignored (Paused)", redactSafe(command), AgentStatus.PAUSED)
+            addLog("Ignored (Paused)", redactSafe(normalized), AgentStatus.PAUSED)
             return
         }
 
-        val cleanDisplay = redactSafe(PrivacySanitizer.sanitizeText(command, maskCurrencyAmounts = true))
+        val cleanDisplay = redactSafe(normalized)
         _uiState.update { it.copy(lastTranscript = cleanDisplay, lastError = null) }
-        addLog("Command", cleanDisplay, AgentStatus.THINKING)
+        addLog("Goal", cleanDisplay, AgentStatus.THINKING)
 
-        // Cancel any previous task cleanly, keep VoiceManager HOT for barge-in!
-        cancelActiveLoopAndFlush()
+        // Brand-new command replaces any prior TaskSession & HARD-LOCKS mic during execution
+        cancelActiveLoopAndClearSession("new_command")
         voiceManager?.stopSpeaking()
-        voiceManager?.setAgentBusy(true)
+        voiceManager?.setMicState(MicState.EXECUTING_TASK)
+
+        val maxSteps = keystoreManager.getMaxSteps().coerceIn(4, 15).let { maxOf(it, 12) }
+        val newSession = TaskSession(
+            goal = sanitizedRaw,
+            normalizedGoal = normalized,
+            subgoals = IntentNormalizer.inferSubgoals(normalized),
+            stepCount = 0,
+            maxSteps = maxSteps
+        )
+        syncSessionToUi(newSession, MicState.EXECUTING_TASK)
+        safeLogTask("START goal=\"$normalized\" subgoals=${newSession.subgoals} maxSteps=$maxSteps")
 
         activeTaskJob = scope.launch {
+            var speakingFinalReply = false
             try {
                 if (tryHandleOfflineShortcut(lower)) {
+                    speakingFinalReply = true
                     return@launch
                 }
-                runAutonomousLoop(command)
+                speakingFinalReply = runAutonomousLoop(newSession)
             } catch (_: CancellationException) {
-                // Cancelled cleanly by barge-in or emergencyStop
+                safeLogTask("CANCELLED goal=\"$normalized\"")
             } catch (e: Exception) {
                 val msg = redactSafe(e.message ?: "Unexpected agent error")
                 _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = msg, currentThought = msg) }
                 addLog("Error", msg, AgentStatus.ERROR)
+                speakingFinalReply = true
                 speakAndResume("Error: ${msg.take(100)}")
             } finally {
-                voiceManager?.setAgentBusy(false)
+                if (!speakingFinalReply) {
+                    unlockMicAfterTask()
+                }
             }
         }
     }
 
     /**
-     * Zero-API offline shortcuts: instant (<5ms) local execution with zero token spend.
+     * Zero-API offline shortcuts (<5ms local execution).
      */
     private suspend fun tryHandleOfflineShortcut(lower: String): Boolean {
         val a11y = ScreenControlAccessibilityService.instance
 
-        // 0. Status check
         if (lower == "status" || lower.contains("agent status") || lower.contains("kya chal raha") ||
             lower.contains("what's your status") || lower.contains("what is your status")
         ) {
@@ -421,14 +499,17 @@ class AgentController(
             val bt = if (s.btDiagnostics.btMicRouteActive) "Bluetooth mic active" else "Fallback mic"
             val mode = s.captureModeLabel
             val route = s.activeRouteLabel
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             finishWithSpeech("Ready. $bt, $mode mode. Route: $route.")
             return true
         }
 
-        // 1. Test Bluetooth mic & speaker
         if (lower == "test bt" || lower.contains("bluetooth test") || lower.contains("test bluetooth") ||
             lower.contains("bt test")
         ) {
+            clearSessionOnly("bt_test")
+            activeTaskJob = null
             if (voiceManager == null) {
                 finishWithSpeech("Start Agent Service first to run Bluetooth audio test.")
             } else {
@@ -438,11 +519,12 @@ class AgentController(
             return true
         }
 
-        // 2. Volume up / down
         if (lower.contains("volume up") || lower.contains("awaaz badhao") || lower.contains("awaj badhao") ||
             lower.contains("sound badhao")
         ) {
             adjustVolume(AudioManager.ADJUST_RAISE)
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             finishWithSpeech("Volume badha diya.")
             return true
         }
@@ -450,33 +532,40 @@ class AgentController(
             lower.contains("sound kam")
         ) {
             adjustVolume(AudioManager.ADJUST_LOWER)
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             finishWithSpeech("Volume kam kar diya.")
             return true
         }
 
-        // 3. Wi-Fi / Bluetooth settings shortcuts
         if (lower.contains("wifi setting") || lower.contains("wi-fi setting") || lower == "wifi" || lower == "wi-fi") {
             openSettingsSafe(Settings.ACTION_WIFI_SETTINGS)
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             finishWithSpeech("Wi-Fi settings khol di.")
             return true
         }
         if (lower.contains("bluetooth setting") || lower == "bluetooth") {
             openSettingsSafe(Settings.ACTION_BLUETOOTH_SETTINGS)
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             finishWithSpeech("Bluetooth settings khol di.")
             return true
         }
 
-        // 4. Time query (works on lock screen!)
         if (lower.contains("time kya") || lower.contains("what time") || lower == "time" ||
             lower.contains("kitne baje") || lower.contains("samay kya")
         ) {
             val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             finishWithSpeech("Abhi $timeStr hua hai.")
             return true
         }
 
-        // 5. Home / Back shortcuts
         if (lower in setOf("go home", "home jao", "home screen", "home")) {
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             if (isDeviceLocked()) {
                 finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
                 return true
@@ -488,6 +577,8 @@ class AgentController(
             }
         }
         if (lower in setOf("go back", "back jao", "peeche jao", "back")) {
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             if (isDeviceLocked()) {
                 finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
                 return true
@@ -499,8 +590,9 @@ class AgentController(
             }
         }
 
-        // 6. On-demand Notification / SMS Reader (RAM-only local cache -> BT TTS)
         if (isNotificationQuery(lower)) {
+            clearSessionOnly("offline_done")
+            activeTaskJob = null
             if (!keystoreManager.isAllowReadMessages()) {
                 finishWithSpeech("Privacy Shield on hai. Messages padhne ke liye Privacy Settings mein Allow Reading Messages on kijiye.")
                 return true
@@ -517,35 +609,43 @@ class AgentController(
         return false
     }
 
-    private suspend fun runAutonomousLoop(userCommand: String) {
+    /**
+     * Persistent multi-step autonomous loop. Returns true if final TTS reply is now speaking
+     * (so VoiceManager transitions SPEAKING_TTS -> LISTENING_FOR_COMMAND on finish).
+     */
+    private suspend fun runAutonomousLoop(initialSession: TaskSession): Boolean {
         if (keystoreManager.getConfiguredProvidersInPriorityOrder().isEmpty()) {
             val msg = "Koi API key configured nahi hai. API tab mein Gemini, Groq, ya OpenRouter ki key add kijiye."
+            clearSessionOnly("no_api_key")
+            activeTaskJob = null
             _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = msg, currentThought = msg) }
             addLog("Missing Key", msg, AgentStatus.ERROR)
             speakAndResume(msg)
-            return
+            return true
         }
 
-        val maxSteps = keystoreManager.getMaxSteps().coerceIn(1, 15)
+        var session = initialSession
         val history = mutableListOf<StepMemory>()
-        val lowerCmd = userCommand.lowercase(Locale.ROOT)
+        val lowerCmd = session.normalizedGoal.lowercase(Locale.ROOT)
         val isVisualQuestion = isVisualQuery(lowerCmd)
         val includeNotifContext = isNotificationQuery(lowerCmd) && keystoreManager.isAllowReadMessages()
 
         var step = 1
-        while (step <= maxSteps) {
+        while (step <= session.maxSteps) {
+            // Re-lock mic explicitly on every step (defensive against external state drift)
+            voiceManager?.setMicState(MicState.EXECUTING_TASK)
+
+            session = session.copy(stepCount = step)
+            syncSessionToUi(session, MicState.EXECUTING_TASK)
+
             val stepStartMs = System.currentTimeMillis()
             _uiState.update {
                 it.copy(
                     status = AgentStatus.THINKING,
-                    currentStep = step,
-                    maxSteps = maxSteps,
                     rateLimitCountdownSec = 0L,
-                    currentThought = "Step $step/$maxSteps..."
+                    currentThought = "Step $step/${session.maxSteps} · Goal: ${IntentNormalizer.compactGoalLabel(session.normalizedGoal, 24)}"
                 )
             }
-
-            enforceSlidingWindowRpm(keystoreManager.getMaxRequestsPerMinute())
 
             val locked = isDeviceLocked()
             val a11y = ScreenControlAccessibilityService.instance
@@ -555,149 +655,379 @@ class AgentController(
                 customBlockedPackages = keystoreManager.getCustomBlockedPackages(),
                 overriddenPackages = keystoreManager.getOverriddenPackages()
             )
-
             val screenW = snapshot?.screenWidth ?: context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
             val screenH = snapshot?.screenHeight ?: context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
-            // Compact Diffed State: send full JSON only on step 1 or package change; otherwise send delta
-            val uiPayload = when {
-                snapshot == null -> "[]"
-                snapshot.privacyBlockedReason != null -> "[]"
-                step == 1 || snapshot.packageName != prevPackageName -> snapshot.sanitizedUiJson
-                else -> PrivacySanitizer.diffUiNodesJson(prevSanitizedNodes, snapshot.sanitizedNodes, maxChars = 3000)
-            }
-            if (snapshot != null && snapshot.privacyBlockedReason == null) {
-                prevSanitizedNodes = snapshot.sanitizedNodes
-                prevPackageName = snapshot.packageName
-            } else if (snapshot?.privacyBlockedReason != null) {
-                prevSanitizedNodes = null
-                prevPackageName = null
+            // Update lastPackage WITHOUT clearing TaskSession!
+            val pkgChanged = snapshot?.packageName != null && snapshot.packageName != session.lastPackage
+            if (pkgChanged) {
+                safeLogTask("PKG_CHANGE step=$step ${session.lastPackage} -> ${snapshot?.packageName} (goal KEPT: \"${session.normalizedGoal}\")")
+                session = session.copy(lastPackage = snapshot?.packageName)
+                syncSessionToUi(session, MicState.EXECUTING_TASK)
+                forceFullUiDumpNextStep = true
             }
 
-            // Tiered Vision Guard: UI-tree fast path first; 720px/60% cached capture cascade only when needed
-            val needScreenshot = keystoreManager.isVisualFallbackEnabled() &&
-                snapshot?.privacyBlockedReason == null &&
-                !locked &&
-                (isVisualQuestion || (snapshot?.meaningfulNodeCount ?: 0) <= 3)
-
-            val screenshotBase64 = if (needScreenshot && snapshot != null) {
-                val cap = screenCaptureManager.captureWithCascade(
-                    screenHash = snapshot.uiHash,
-                    sensitiveBounds = snapshot.sensitiveBounds,
-                    screenWidth = screenW,
-                    screenHeight = screenH
-                )
-                updateCaptureStatus(screenCaptureManager.blockedBanner.value, cap.modeUsed)
-                if (cap.blockedNotice != null) {
-                    addLog("Capture Fallback", cap.blockedNotice, AgentStatus.IDLE)
-                    // Non-blocking one-time notice; never stalls the task loop!
-                    speakQuietly(cap.blockedNotice)
-                }
-                cap.jpegBase64
+            // Drain any queued action from a compound `steps[]` sequence before spending an API call
+            val queuedAction: AgentAction? = if (session.pendingSteps.isNotEmpty()) {
+                val next = session.pendingSteps.first()
+                session = session.copy(pendingSteps = session.pendingSteps.drop(1))
+                syncSessionToUi(session, MicState.EXECUTING_TASK)
+                next
             } else {
                 null
             }
 
-            val notificationsText = if (includeNotifContext && SmartNotificationListener.isNotificationAccessEnabled(context)) {
-                SmartNotificationListener.formatForPrompt(limit = 6)
+            val actionToRun: AgentAction
+            val viaLabel: String
+            if (queuedAction != null) {
+                actionToRun = queuedAction
+                viaLabel = "queued"
             } else {
-                null
-            }
+                enforceSlidingWindowRpm(keystoreManager.getMaxRequestsPerMinute())
 
-            val request = AgentRequest(
-                userCommand = PrivacySanitizer.sanitizeText(userCommand, maskCurrencyAmounts = true),
-                sanitizedUiJson = uiPayload,
-                screenshotJpegBase64 = screenshotBase64,
-                screenWidth = screenW,
-                screenHeight = screenH,
-                currentPackage = snapshot?.packageName,
-                isLocked = locked,
-                notificationsSummary = notificationsText,
-                history = history.toList(),
-                privacyBlockedReason = snapshot?.privacyBlockedReason,
-                stepNumber = step,
-                maxSteps = maxSteps,
-                preferredLanguage = keystoreManager.getSpeechLanguage()
-            )
+                val uiPayload = when {
+                    snapshot == null -> "[]"
+                    snapshot.privacyBlockedReason != null -> "[]"
+                    step == 1 || forceFullUiDumpNextStep || snapshot.packageName != prevPackageName ->
+                        snapshot.sanitizedUiJson
+                    else -> PrivacySanitizer.diffUiNodesJson(prevSanitizedNodes, snapshot.sanitizedNodes, maxChars = 3000)
+                }
+                forceFullUiDumpNextStep = false
 
-            recordApiTimestamp()
-            val result = modelRouter.executeWithFailover(
-                request = request,
-                requireVision = screenshotBase64 != null,
-                onRouteAttempt = { routeLabel ->
-                    _uiState.update { it.copy(currentThought = "Step $step via $routeLabel...") }
+                if (snapshot != null && snapshot.privacyBlockedReason == null) {
+                    prevSanitizedNodes = snapshot.sanitizedNodes
+                    prevPackageName = snapshot.packageName
+                } else if (snapshot?.privacyBlockedReason != null) {
+                    prevSanitizedNodes = null
+                    prevPackageName = null
                 }
-            )
 
-            when (result) {
-                is LlmResult.RateLimited -> {
-                    val msg = redactSafe(result.message)
-                    _uiState.update {
-                        it.copy(
-                            status = AgentStatus.RATE_LIMITED,
-                            rateLimitCountdownSec = result.retryAfterSeconds,
-                            lastError = msg,
-                            currentThought = msg
-                        )
-                    }
-                    addLog("Cooldown", msg, AgentStatus.RATE_LIMITED)
-                    speakAndResume("Saare providers par rate limit hai. ${result.retryAfterSeconds} second baad try kijiye.")
-                    return
-                }
-                is LlmResult.AuthError, is LlmResult.ModelUnavailable, is LlmResult.ServerSpike, is LlmResult.Error -> {
-                    val rawMsg = when (result) {
-                        is LlmResult.AuthError -> result.message
-                        is LlmResult.ModelUnavailable -> result.message
-                        is LlmResult.ServerSpike -> result.message
-                        is LlmResult.Error -> result.message
-                        else -> "Unknown provider error"
-                    }
-                    val safeMsg = redactSafe(rawMsg)
-                    _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = safeMsg, currentThought = safeMsg) }
-                    addLog("AI Error", safeMsg, AgentStatus.ERROR)
-                    speakAndResume(safeMsg.take(120))
-                    return
-                }
-                is LlmResult.Success -> {
-                    val action = result.action
-                    val stepMs = System.currentTimeMillis() - stepStartMs
-                    val viaTag = if (result.usedProvider != null) " (${result.usedProvider.shortName}, ${stepMs}ms)" else " (${stepMs}ms)"
-                    _uiState.update {
-                        it.copy(
-                            status = AgentStatus.ACTING,
-                            rateLimitCountdownSec = 0L,
-                            lastStepLatencyMs = stepMs,
-                            currentThought = action.thought.ifBlank { action.action.name }
-                        )
-                    }
-                    addLog(
-                        "Step $step: ${action.action.name}$viaTag",
-                        redactSafe(action.thought.ifBlank { action.speakMessage ?: action.text ?: "" }),
-                        AgentStatus.ACTING
+                // Tiered Vision Guard: UI-tree primary; cached 720px/60% cascade on visual Q, sparse UI, OR stagnation recovery!
+                val needScreenshot = keystoreManager.isVisualFallbackEnabled() &&
+                    snapshot?.privacyBlockedReason == null &&
+                    !locked &&
+                    (forceScreenshotNextStep || isVisualQuestion || (snapshot?.meaningfulNodeCount ?: 0) <= 3)
+                forceScreenshotNextStep = false
+
+                val screenshotBase64 = if (needScreenshot && snapshot != null) {
+                    val cap = screenCaptureManager.captureWithCascade(
+                        screenHash = snapshot.uiHash,
+                        sensitiveBounds = snapshot.sensitiveBounds,
+                        screenWidth = screenW,
+                        screenHeight = screenH
                     )
+                    updateCaptureStatus(screenCaptureManager.blockedBanner.value, cap.modeUsed)
+                    if (cap.blockedNotice != null) {
+                        addLog("Capture Fallback", cap.blockedNotice, AgentStatus.IDLE)
+                        speakQuietly(cap.blockedNotice)
+                    }
+                    cap.jpegBase64
+                } else {
+                    null
+                }
 
-                    lastActionHash = snapshot?.uiHash ?: 0
-                    val continueLoop = executeAction(action, locked, step, history)
-                    if (!continueLoop) return
+                val notificationsText = if (includeNotifContext && SmartNotificationListener.isNotificationAccessEnabled(context)) {
+                    SmartNotificationListener.formatForPrompt(limit = 6)
+                } else {
+                    null
+                }
 
-                    // Fast perception tick: poll screen hash change instead of hardcoded 900ms sleep!
-                    val settleMs = if (action.action == AgentActionType.OPEN_APP || action.action == AgentActionType.SEARCH_GOOGLE) 750L else 420L
-                    waitForScreenTransition(lastActionHash, maxWaitMs = settleMs)
+                val request = AgentRequest(
+                    userCommand = session.normalizedGoal,
+                    sanitizedUiJson = uiPayload,
+                    screenshotJpegBase64 = screenshotBase64,
+                    screenWidth = screenW,
+                    screenHeight = screenH,
+                    currentPackage = snapshot?.packageName,
+                    isLocked = locked,
+                    notificationsSummary = notificationsText,
+                    history = history.toList(),
+                    privacyBlockedReason = snapshot?.privacyBlockedReason,
+                    stepNumber = step,
+                    maxSteps = session.maxSteps,
+                    preferredLanguage = keystoreManager.getSpeechLanguage(),
+                    activeGoal = session.normalizedGoal,
+                    subgoals = session.subgoals,
+                    stagnationCount = session.stagnationCount
+                )
+
+                recordApiTimestamp()
+                val result = modelRouter.executeWithFailover(
+                    request = request,
+                    requireVision = screenshotBase64 != null,
+                    onRouteAttempt = { routeLabel ->
+                        _uiState.update { it.copy(currentThought = "Step $step via $routeLabel...") }
+                    }
+                )
+
+                when (result) {
+                    is LlmResult.RateLimited -> {
+                        val msg = redactSafe(result.message)
+                        clearSessionOnly("rate_limited")
+                        activeTaskJob = null
+                        _uiState.update {
+                            it.copy(
+                                status = AgentStatus.RATE_LIMITED,
+                                rateLimitCountdownSec = result.retryAfterSeconds,
+                                lastError = msg,
+                                currentThought = msg
+                            )
+                        }
+                        addLog("Cooldown", msg, AgentStatus.RATE_LIMITED)
+                        speakAndResume("Saare providers par rate limit hai. ${result.retryAfterSeconds} second baad try kijiye.")
+                        return true
+                    }
+                    is LlmResult.AuthError, is LlmResult.ModelUnavailable, is LlmResult.ServerSpike, is LlmResult.Error -> {
+                        val rawMsg = when (result) {
+                            is LlmResult.AuthError -> result.message
+                            is LlmResult.ModelUnavailable -> result.message
+                            is LlmResult.ServerSpike -> result.message
+                            is LlmResult.Error -> result.message
+                            else -> "Unknown provider error"
+                        }
+                        val safeMsg = redactSafe(rawMsg)
+                        clearSessionOnly("llm_error")
+                        activeTaskJob = null
+                        _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = safeMsg, currentThought = safeMsg) }
+                        addLog("AI Error", safeMsg, AgentStatus.ERROR)
+                        speakAndResume(safeMsg.take(120))
+                        return true
+                    }
+                    is LlmResult.Success -> {
+                        actionToRun = result.action
+                        viaLabel = result.usedProvider?.shortName ?: "AI"
+                        if (actionToRun.subgoals.isNotEmpty()) {
+                            session = session.copy(subgoals = actionToRun.subgoals)
+                        }
+                        if (actionToRun.nextSteps.isNotEmpty()) {
+                            session = session.copy(pendingSteps = actionToRun.nextSteps)
+                            safeLogTask("QUEUED ${actionToRun.nextSteps.size} follow-up steps after ${actionToRun.action}")
+                        }
+                        syncSessionToUi(session, MicState.EXECUTING_TASK)
+                    }
                 }
             }
+
+            val stepMs = System.currentTimeMillis() - stepStartMs
+            _uiState.update {
+                it.copy(
+                    status = AgentStatus.ACTING,
+                    lastStepLatencyMs = stepMs,
+                    currentThought = actionToRun.thought.ifBlank { actionToRun.action.name }
+                )
+            }
+            addLog(
+                "Step $step/${session.maxSteps}: ${actionToRun.action.name} ($viaLabel, ${stepMs}ms)",
+                redactSafe(actionToRun.thought.ifBlank { actionToRun.speakMessage ?: actionToRun.text ?: "" }),
+                AgentStatus.ACTING
+            )
+            safeLogTask("STEP $step/${session.maxSteps} action=${actionToRun.action} pkg=${snapshot?.packageName} stag=${session.stagnationCount} goal=\"${session.normalizedGoal}\"")
+
+            // Guard against premature DONE right after OPEN_APP before target screen is observed
+            if (actionToRun.action == AgentActionType.DONE &&
+                session.openedTargetApp &&
+                !session.searchSubmitted &&
+                IntentNormalizer.requiresPostOpenAction(session.normalizedGoal) &&
+                (a11y?.hasSearchResultsOrPlaybackHint() != true) &&
+                session.prematureDoneRejects < 2
+            ) {
+                session = session.copy(
+                    prematureDoneRejects = session.prematureDoneRejects + 1,
+                    pendingSteps = emptyList()
+                )
+                syncSessionToUi(session, MicState.EXECUTING_TASK)
+                forceFullUiDumpNextStep = true
+                forceScreenshotNextStep = true
+                history.add(
+                    StepMemory(
+                        step,
+                        "DONE(rejected)",
+                        "App opened but goal not finished yet — find search icon/box and search/play!"
+                    )
+                )
+                safeLogTask("REJECT_PREMATURE_DONE step=$step rejectCount=${session.prematureDoneRejects}")
+                addLog("Continuing Goal", "Target screen not ready yet — searching next step", AgentStatus.THINKING)
+                step++
+                continue
+            }
+
+            lastActionHash = snapshot?.uiHash ?: 0
+            val execOutcome = executeAction(actionToRun, locked, step, history, session)
+            session = execOutcome.updatedSession
+            syncSessionToUi(session, MicState.EXECUTING_TASK)
+
+            if (execOutcome.finishedWithSpeech != null) {
+                clearSessionOnly("done")
+                activeTaskJob = null
+                finishWithSpeech(execOutcome.finishedWithSpeech)
+                return true
+            }
+            if (!execOutcome.continueLoop) {
+                clearSessionOnly("halted")
+                activeTaskJob = null
+                return false
+            }
+
+            // If a compound action step failed, flush remaining queued actions and re-plan from live screen
+            if (!execOutcome.stepSucceeded && session.pendingSteps.isNotEmpty()) {
+                session = session.copy(pendingSteps = emptyList())
+                syncSessionToUi(session, MicState.EXECUTING_TASK)
+                forceFullUiDumpNextStep = true
+            }
+
+            // Post-action settling: OPEN_APP waits 1500-2500ms + safe popup dismiss!
+            when (actionToRun.action) {
+                AgentActionType.OPEN_APP -> {
+                    val settledPkg = waitAfterAppLaunch(
+                        previousPkg = snapshot?.packageName,
+                        minSettleMs = 1600L,
+                        maxWaitMs = 2500L
+                    )
+                    if (settledPkg != null) {
+                        session = session.copy(lastPackage = settledPkg)
+                        syncSessionToUi(session, MicState.EXECUTING_TASK)
+                    }
+                    val dismissed = a11y?.dismissSafePopupIfPresent()
+                    if (dismissed != null) {
+                        safeLogTask("DISMISSED safe popup \"$dismissed\" after OPEN_APP")
+                        addLog("Popup Dismissed", "Closed safe \"$dismissed\" dialog", AgentStatus.ACTING)
+                        delay(450L)
+                    }
+                    forceFullUiDumpNextStep = true
+                    step++
+                    continue
+                }
+                AgentActionType.SEARCH_GOOGLE -> {
+                    waitForScreenTransition(lastActionHash, maxWaitMs = 1800L)
+                    forceFullUiDumpNextStep = true
+                }
+                AgentActionType.WAIT -> {
+                    // Already slept inside executeAction
+                    forceFullUiDumpNextStep = true
+                }
+                AgentActionType.TAP, AgentActionType.LONG_PRESS, AgentActionType.TYPE,
+                AgentActionType.IME_SEARCH, AgentActionType.SWIPE -> {
+                    val changed = waitForScreenTransition(lastActionHash, maxWaitMs = 650L)
+                    if (!changed && lastActionHash != 0) {
+                        session = session.copy(stagnationCount = session.stagnationCount + 1)
+                        safeLogTask("STAGNATION count=${session.stagnationCount} after ${actionToRun.action}")
+                        if (session.stagnationCount == 1) {
+                            forceFullUiDumpNextStep = true
+                        } else if (session.stagnationCount >= 2) {
+                            // Automatic strategy switch when UI hash stays identical for 2 steps!
+                            val recovered = applyStagnationRecovery(a11y, session, screenW, screenH, step, history)
+                            session = recovered
+                            forceFullUiDumpNextStep = true
+                            forceScreenshotNextStep = true
+                        }
+                    } else if (changed) {
+                        session = session.copy(stagnationCount = 0)
+                    }
+                    syncSessionToUi(session, MicState.EXECUTING_TASK)
+                }
+                else -> Unit
+            }
+
             step++
         }
 
-        val limitMsg = "Max step limit ($maxSteps) reached. Task paused for safety."
+        val limitMsg = "Max step limit (${session.maxSteps}) reached for \"${IntentNormalizer.compactGoalLabel(session.normalizedGoal, 30)}\"."
+        clearSessionOnly("max_steps")
+        activeTaskJob = null
         _uiState.update { it.copy(status = AgentStatus.IDLE, currentThought = limitMsg, currentStep = 0) }
         addLog("Step Limit", limitMsg, AgentStatus.IDLE)
-        speakAndResume("Safety step limit poora ho gaya.")
+        speakAndResume("Safety step limit poora ho gaya. Kya main aage try karoon?")
+        return true
     }
 
     /**
-     * Sliding-window RPM limiter: allows fast back-to-back steps (~180ms gap) while still
-     * guaranteeing we never exceed the user's configured RPM quota over any 60-second window.
+     * Automatic strategy pivot when UI hash stays identical for 2+ steps after tap/type.
      */
+    private suspend fun applyStagnationRecovery(
+        a11y: ScreenControlAccessibilityService?,
+        session: TaskSession,
+        screenW: Int,
+        screenH: Int,
+        step: Int,
+        history: MutableList<StepMemory>
+    ): TaskSession {
+        if (a11y == null) return session.copy(stagnationCount = 0)
+        var s = session
+
+        // 1. Safe popup blocking the screen?
+        val dismissed = a11y.dismissSafePopupIfPresent()
+        if (dismissed != null) {
+            history.add(StepMemory(step, "RECOVERY_DISMISS($dismissed)", "closed popup"))
+            delay(400L)
+            return s.copy(stagnationCount = 0)
+        }
+
+        // 2. Try focusing editable input directly if search hasn't been submitted yet
+        if (!s.searchSubmitted && a11y.focusFirstEditableField()) {
+            history.add(StepMemory(step, "RECOVERY_FOCUS_INPUT", "focused editable field"))
+            delay(300L)
+            return s.copy(stagnationCount = 0)
+        }
+
+        // 3. Try top search icon coordinates from UI tree (VidMate/YouTube home screen)
+        if (!s.searchSubmitted) {
+            val icon = a11y.findTopSearchIcon()
+            if (icon != null) {
+                FloatingOverlayService.showTapIndicator(icon.first, icon.second)
+                delay(160L)
+                a11y.performTap(icon.first, icon.second)
+                FloatingOverlayService.hideTapIndicator()
+                history.add(StepMemory(step, "RECOVERY_TAP_SEARCH(${icon.first},${icon.second})", "tapped search icon"))
+                delay(500L)
+                return s.copy(stagnationCount = 0)
+            }
+        }
+
+        // 4. One-time PRESS_BACK to dismiss an opaque splash/overlay banner
+        if (s.openedTargetApp && !s.backTriedForOverlay) {
+            a11y.performBack()
+            history.add(StepMemory(step, "RECOVERY_BACK", "dismissed possible overlay"))
+            delay(500L)
+            return s.copy(backTriedForOverlay = true, stagnationCount = 0)
+        }
+
+        // 5. Fallback swipe + next step forced screenshot capture
+        val ok = a11y.performSwipe(screenW / 2, (screenH * 0.72f).toInt(), screenW / 2, (screenH * 0.30f).toInt())
+        history.add(StepMemory(step, "RECOVERY_SWIPE", if (ok) "scrolled + screenshot queued" else "failed"))
+        return s.copy(stagnationCount = 0, pendingSteps = emptyList())
+    }
+
+    private suspend fun waitAfterAppLaunch(
+        previousPkg: String?,
+        minSettleMs: Long,
+        maxWaitMs: Long
+    ): String? {
+        val a11y = ScreenControlAccessibilityService.instance
+        if (a11y == null) {
+            delay(minSettleMs)
+            return null
+        }
+        val start = System.currentTimeMillis()
+        val deadline = start + maxWaitMs
+        var detectedPkg: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            val curr = a11y.getCurrentRootPackage()
+            if (curr != null && curr != previousPkg && curr != context.packageName) {
+                detectedPkg = curr
+                break
+            }
+            delay(150L)
+        }
+        // Let splash/activity transition settle (1500-2500ms total window)
+        val elapsed = System.currentTimeMillis() - start
+        val remaining = (minSettleMs - elapsed).coerceAtLeast(if (detectedPkg != null) 1100L else 0L)
+        if (remaining > 0L) {
+            val capped = remaining.coerceAtMost((deadline - System.currentTimeMillis()).coerceAtLeast(0L))
+            if (capped > 0L) delay(capped)
+        }
+        return a11y.getCurrentRootPackage() ?: detectedPkg
+    }
+
     private suspend fun enforceSlidingWindowRpm(maxRpm: Int) {
         val cap = maxRpm.coerceIn(2, 30)
         val now = System.currentTimeMillis()
@@ -723,29 +1053,38 @@ class AgentController(
         }
     }
 
-    private suspend fun waitForScreenTransition(previousHash: Int, maxWaitMs: Long) {
+    private suspend fun waitForScreenTransition(previousHash: Int, maxWaitMs: Long): Boolean {
         val a11y = ScreenControlAccessibilityService.instance
         if (a11y == null) {
-            delay(minOf(maxWaitMs, 250L))
-            return
+            delay(minOf(maxWaitMs, 300L))
+            return true
         }
         val deadline = System.currentTimeMillis() + maxWaitMs
-        delay(80L)
+        delay(110L)
         while (System.currentTimeMillis() < deadline) {
             val currentHash = a11y.peekScreenHash()
             if (previousHash != 0 && currentHash != 0 && currentHash != previousHash) {
-                return
+                return true
             }
-            delay(70L)
+            delay(80L)
         }
+        return false
     }
+
+    private data class ExecOutcome(
+        val continueLoop: Boolean,
+        val stepSucceeded: Boolean,
+        val updatedSession: TaskSession,
+        val finishedWithSpeech: String? = null
+    )
 
     private suspend fun executeAction(
         action: AgentAction,
         isLocked: Boolean,
         step: Int,
-        history: MutableList<StepMemory>
-    ): Boolean {
+        history: MutableList<StepMemory>,
+        session: TaskSession
+    ): ExecOutcome {
         val a11y = ScreenControlAccessibilityService.instance
 
         val requiresUnlock = action.action in setOf(
@@ -753,95 +1092,101 @@ class AgentController(
             AgentActionType.LONG_PRESS,
             AgentActionType.SWIPE,
             AgentActionType.TYPE,
+            AgentActionType.IME_SEARCH,
             AgentActionType.PRESS_BACK,
             AgentActionType.PRESS_HOME,
             AgentActionType.OPEN_APP
         )
         if (isLocked && requiresUnlock) {
-            finishWithSpeech("Phone lock hai. Is action ke liye pehle screen unlock kijiye.")
-            return false
+            return ExecOutcome(false, false, session, "Phone lock hai. Is action ke liye pehle screen unlock kijiye.")
         }
 
         return when (action.action) {
             AgentActionType.DONE -> {
-                finishWithSpeech(action.speakMessage?.takeIf { it.isNotBlank() } ?: action.thought.ifBlank { "Done." })
-                false
+                val msg = action.speakMessage?.takeIf { it.isNotBlank() } ?: action.thought.ifBlank { "Done." }
+                ExecOutcome(false, true, session, msg)
             }
             AgentActionType.SPEAK -> {
-                finishWithSpeech(action.speakMessage ?: action.text ?: "Okay.")
-                false
+                ExecOutcome(false, true, session, action.speakMessage ?: action.text ?: "Okay.")
+            }
+            AgentActionType.WAIT -> {
+                val ms = (action.waitMs ?: 1500L).coerceIn(300L, 4000L)
+                delay(ms)
+                history.add(StepMemory(step, "WAIT(${ms}ms)", "waited"))
+                ExecOutcome(true, true, session)
             }
             AgentActionType.READ_NOTIFICATIONS -> {
-                if (!keystoreManager.isAllowReadMessages()) {
-                    finishWithSpeech("Messages read karna Privacy Settings mein band hai.")
-                } else if (!SmartNotificationListener.isNotificationAccessEnabled(context)) {
-                    finishWithSpeech("Notification Access enable nahi hai.")
-                } else {
-                    finishWithSpeech(SmartNotificationListener.formatSpokenSummary(limit = 5))
+                val msg = when {
+                    !keystoreManager.isAllowReadMessages() ->
+                        "Messages read karna Privacy Settings mein band hai."
+                    !SmartNotificationListener.isNotificationAccessEnabled(context) ->
+                        "Notification Access enable nahi hai."
+                    else -> SmartNotificationListener.formatSpokenSummary(limit = 5)
                 }
-                false
+                ExecOutcome(false, true, session, msg)
             }
             AgentActionType.SEARCH_GOOGLE -> {
-                val query = TypingEngine.extractSmartQuery(action.text?.trim().orEmpty())
+                val query = TypingEngine.extractSmartQuery(
+                    IntentNormalizer.normalizeTranscript(action.text?.trim().orEmpty())
+                )
                 if (query.isEmpty()) {
-                    finishWithSpeech("Search query empty thi.")
-                    return false
+                    return ExecOutcome(false, false, session, "Search query empty thi.")
                 }
                 launchGoogleSearch(query)
                 history.add(StepMemory(step, "SEARCH_GOOGLE($query)", "Opened search results"))
-                true
+                ExecOutcome(true, true, session.copy(searchSubmitted = true))
             }
             AgentActionType.OPEN_APP -> {
-                val launched = launchApp(action.packageName, action.text)
+                val targetName = IntentNormalizer.normalizeTranscript(action.text.orEmpty()).ifBlank { action.packageName.orEmpty() }
+                val launched = launchApp(action.packageName, targetName)
                 if (!launched) {
-                    val target = action.packageName ?: action.text ?: "app"
+                    val target = action.packageName ?: targetName.ifBlank { "app" }
                     history.add(StepMemory(step, "OPEN_APP($target)", "Failed - not found"))
-                    finishWithSpeech("$target app nahi mila.")
-                    false
+                    ExecOutcome(false, false, session, "$target app nahi mila.")
                 } else {
-                    history.add(StepMemory(step, "OPEN_APP(${action.packageName ?: action.text})", "Launched"))
-                    true
+                    history.add(StepMemory(step, "OPEN_APP(${action.packageName ?: targetName})", "Launched — continue toward goal!"))
+                    ExecOutcome(
+                        continueLoop = true,
+                        stepSucceeded = true,
+                        updatedSession = session.copy(openedTargetApp = true, backTriedForOverlay = false)
+                    )
                 }
             }
             AgentActionType.PRESS_BACK -> {
-                if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai.")
-                    return false
-                }
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
                 val ok = a11y.performBack()
                 history.add(StepMemory(step, "PRESS_BACK", if (ok) "ok" else "failed"))
-                true
+                ExecOutcome(true, ok, session)
             }
             AgentActionType.PRESS_HOME -> {
-                if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai.")
-                    return false
-                }
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
                 val ok = a11y.performHome()
                 history.add(StepMemory(step, "PRESS_HOME", if (ok) "ok" else "failed"))
-                true
+                ExecOutcome(true, ok, session)
+            }
+            AgentActionType.IME_SEARCH -> {
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
+                val ok = a11y.performImeSearch()
+                history.add(StepMemory(step, "IME_SEARCH", if (ok) "submitted" else "failed"))
+                ExecOutcome(true, ok, if (ok) session.copy(searchSubmitted = true) else session)
             }
             AgentActionType.TAP, AgentActionType.LONG_PRESS -> {
                 if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai. Setup tab se enable kijiye.")
-                    return false
+                    return ExecOutcome(false, false, session, "Accessibility Service band hai. Setup tab se enable kijiye.")
                 }
-                val x = action.x ?: return false
-                val y = action.y ?: return false
+                val x = action.x ?: return ExecOutcome(false, false, session)
+                val y = action.y ?: return ExecOutcome(false, false, session)
 
-                // Destructive-action / dry-run preview gate (always enforced on critical actions)
                 val targetLabel = a11y.inspectLabelAt(x, y)
                 val keyword = AppBlocklist.findDestructiveKeyword(targetLabel)
                     ?: AppBlocklist.findDestructiveKeyword(action.thought)
                 if (keyword != null) {
                     val approved = requestUserConfirmation(action, targetLabel.ifBlank { action.thought }, keyword)
                     if (!approved) {
-                        finishWithSpeech("Action cancel kar diya gaya.")
-                        return false
+                        return ExecOutcome(false, false, session, "Action cancel kar diya gaya.")
                     }
                 }
 
-                // Fast tap-guard indicator (~180ms) before immediate dispatchGesture
                 FloatingOverlayService.showTapIndicator(x, y)
                 delay(180L)
                 val ok = if (action.action == AgentActionType.LONG_PRESS) {
@@ -851,46 +1196,63 @@ class AgentController(
                 }
                 FloatingOverlayService.hideTapIndicator()
                 history.add(StepMemory(step, "${action.action.name}($x,$y)", if (ok) "ok" else "failed"))
-                true
+                ExecOutcome(true, ok, session)
             }
             AgentActionType.SWIPE -> {
-                if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai.")
-                    return false
-                }
-                val x1 = action.x ?: return false
-                val y1 = action.y ?: return false
-                val x2 = action.endX ?: return false
-                val y2 = action.endY ?: return false
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
+                val x1 = action.x ?: return ExecOutcome(false, false, session)
+                val y1 = action.y ?: return ExecOutcome(false, false, session)
+                val x2 = action.endX ?: return ExecOutcome(false, false, session)
+                val y2 = action.endY ?: return ExecOutcome(false, false, session)
                 FloatingOverlayService.showTapIndicator(x1, y1)
                 delay(120L)
                 val ok = a11y.performSwipe(x1, y1, x2, y2)
                 FloatingOverlayService.hideTapIndicator()
                 history.add(StepMemory(step, "SWIPE($x1,$y1->$x2,$y2)", if (ok) "ok" else "failed"))
-                true
+                ExecOutcome(true, ok, session)
             }
             AgentActionType.TYPE -> {
-                if (a11y == null) {
-                    finishWithSpeech("Accessibility Service band hai.")
-                    return false
-                }
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
+                val normalizedText = IntentNormalizer.normalizeTranscript(action.text.orEmpty())
+                val shouldSubmit = action.submit ?: true
                 val res = a11y.performSmartType(
-                    text = action.text.orEmpty(),
-                    submit = action.submit ?: true,
+                    text = normalizedText,
+                    submit = shouldSubmit,
                     strictPrivacyMode = keystoreManager.isStrictPrivacyMode(),
                     clearClipboardAfterPaste = keystoreManager.isClearClipboardAfterPaste()
                 )
+                val submitted = if (res.success && shouldSubmit && !res.submitted) {
+                    a11y.performImeSearch()
+                } else {
+                    res.submitted
+                }
                 val logDetail = if (res.success) {
-                    "\"${res.finalText.take(30)}\" via ${res.strategyUsed}${if (res.submitted) " + submit" else ""}"
+                    "\"${res.finalText.take(30)}\" via ${res.strategyUsed}${if (submitted) " + IME_SEARCH" else ""}"
                 } else {
                     res.blockedReason ?: "failed"
                 }
                 history.add(StepMemory(step, "TYPE(${res.finalText.take(20)})", logDetail))
                 if (!res.success) {
-                    finishWithSpeech(res.blockedReason ?: "Text box focused nahi mila.")
-                    return false
+                    // Don't terminate the whole task if search box just wasn't open yet; let stagnation/model tap search icon!
+                    if (res.strategyUsed == "blocked") {
+                        return ExecOutcome(false, false, session, res.blockedReason ?: "Blocked by Privacy Shield.")
+                    }
+                    val icon = a11y.findTopSearchIcon()
+                    if (icon != null) {
+                        FloatingOverlayService.showTapIndicator(icon.first, icon.second)
+                        delay(160L)
+                        a11y.performTap(icon.first, icon.second)
+                        FloatingOverlayService.hideTapIndicator()
+                        delay(450L)
+                        history.add(StepMemory(step, "AUTO_TAP_SEARCH(${icon.first},${icon.second})", "opening search box"))
+                    }
+                    return ExecOutcome(true, false, session)
                 }
-                true
+                ExecOutcome(
+                    continueLoop = true,
+                    stepSucceeded = true,
+                    updatedSession = if (submitted) session.copy(searchSubmitted = true) else session
+                )
             }
         }
     }
@@ -980,6 +1342,7 @@ class AgentController(
         }
 
         val query = (appNameHint ?: packageName).orEmpty().trim().lowercase(Locale.ROOT)
+        val compactQuery = IntentNormalizer.compactAppKey(query)
         if (query.isBlank()) return false
 
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -987,8 +1350,14 @@ class AgentController(
         val match = apps.firstOrNull {
             it.loadLabel(pm).toString().lowercase(Locale.ROOT) == query
         } ?: apps.firstOrNull {
-            it.loadLabel(pm).toString().lowercase(Locale.ROOT).contains(query) ||
-                it.activityInfo.packageName.lowercase(Locale.ROOT).contains(query)
+            IntentNormalizer.compactAppKey(it.loadLabel(pm).toString()) == compactQuery && compactQuery.isNotEmpty()
+        } ?: apps.firstOrNull {
+            val labelLower = it.loadLabel(pm).toString().lowercase(Locale.ROOT)
+            val labelCompact = IntentNormalizer.compactAppKey(labelLower)
+            val pkgLower = it.activityInfo.packageName.lowercase(Locale.ROOT)
+            labelLower.contains(query) ||
+                (compactQuery.length >= 3 && labelCompact.contains(compactQuery)) ||
+                pkgLower.contains(compactQuery.ifEmpty { query })
         } ?: return false
 
         val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
@@ -1023,9 +1392,7 @@ class AgentController(
             }
         } else {
             _uiState.update { it.copy(status = idleStatus) }
-            if (keystoreManager.isContinuousListenMode()) {
-                vm?.resumeListeningIfEnabled()
-            }
+            unlockMicAfterTask()
         }
     }
 
@@ -1074,6 +1441,13 @@ class AgentController(
         return SecretRedactor.redact(raw, keystoreManager.getAllConfiguredKeysForRedaction())
     }
 
+    private fun safeLogTask(msg: String) {
+        try {
+            Log.i("SporkTask", redactSafe(msg))
+        } catch (_: Exception) {
+        }
+    }
+
     private fun addLog(title: String, detail: String, status: AgentStatus) {
         val entry = CommandLogEntry(
             id = logIdCounter.getAndIncrement(),
@@ -1082,7 +1456,6 @@ class AgentController(
             detail = redactSafe(PrivacySanitizer.sanitizeText(detail, maskCurrencyAmounts = true)),
             status = status
         )
-        // Compact local run log strictly capped at last 20 redacted entries
         _uiState.update { state ->
             state.copy(logs = (listOf(entry) + state.logs).take(20))
         }

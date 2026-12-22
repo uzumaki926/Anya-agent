@@ -142,6 +142,8 @@ enum class AgentActionType {
     LONG_PRESS,
     SWIPE,
     TYPE,
+    IME_SEARCH,
+    WAIT,
     PRESS_BACK,
     PRESS_HOME,
     OPEN_APP,
@@ -161,7 +163,10 @@ data class AgentAction(
     val text: String? = null,
     val packageName: String? = null,
     val speakMessage: String? = null,
-    val submit: Boolean? = null
+    val submit: Boolean? = null,
+    val waitMs: Long? = null,
+    val subgoals: List<String> = emptyList(),
+    val nextSteps: List<AgentAction> = emptyList()
 )
 
 data class StepMemory(
@@ -183,7 +188,10 @@ data class AgentRequest(
     val privacyBlockedReason: String? = null,
     val stepNumber: Int = 1,
     val maxSteps: Int = 12,
-    val preferredLanguage: String = "en-IN"
+    val preferredLanguage: String = "en-IN",
+    val activeGoal: String? = null,
+    val subgoals: List<String> = emptyList(),
+    val stagnationCount: Int = 0
 )
 
 sealed class LlmResult {

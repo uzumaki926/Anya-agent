@@ -188,6 +188,18 @@ class ScreenControlAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Lightweight current active package check for post-OPEN_APP settling polls (zero JSON build).
+     */
+    fun getCurrentRootPackage(): String? {
+        val root = findBestActiveRoot() ?: return lastPackageName
+        return try {
+            root.packageName?.toString() ?: lastPackageName
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    /**
      * Lightweight hash check for fast post-gesture UI settle detection (no full JSON dump).
      */
     fun peekScreenHash(): Int {
@@ -206,6 +218,198 @@ class ScreenControlAccessibilityService : AccessibilityService() {
                 }
             }
             h
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    /**
+     * Dismisses ONLY strictly safe splash/update/permission popups after OPEN_APP.
+     * NEVER clicks ads, payments, subscribe/buy/install/download/delete/confirm buttons.
+     */
+    fun dismissSafePopupIfPresent(): String? {
+        val root = findBestActiveRoot() ?: return null
+        return try {
+            val activePkg = root.packageName?.toString()
+            if (AppBlocklist.isSensitiveFinancialPackage(activePkg)) return null
+            val windowText = StringBuilder()
+            collectShallowText(root, windowText, maxChars = 600, depth = 0)
+            val windowLower = windowText.toString().lowercase(Locale.ROOT)
+            if (UNSAFE_POPUP_CONTEXT.any { windowLower.contains(it) }) return null
+            val btn = findSafeDismissNode(root, depth = 0) ?: return null
+            try {
+                val label = (btn.text?.toString() ?: btn.contentDescription?.toString() ?: "popup").trim()
+                if (btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) label else null
+            } finally {
+                if (btn !== root) safeRecycle(btn)
+            }
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    private fun collectShallowText(
+        node: AccessibilityNodeInfo,
+        out: StringBuilder,
+        maxChars: Int,
+        depth: Int
+    ) {
+        if (depth > 8 || out.length >= maxChars) return
+        node.text?.toString()?.let { if (it.isNotBlank()) out.append(it).append(' ') }
+        node.contentDescription?.toString()?.let { if (it.isNotBlank()) out.append(it).append(' ') }
+        for (i in 0 until node.childCount) {
+            if (out.length >= maxChars) break
+            val child = node.getChild(i) ?: continue
+            try {
+                collectShallowText(child, out, maxChars, depth + 1)
+            } finally {
+                safeRecycle(child)
+            }
+        }
+    }
+
+    private fun findSafeDismissNode(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (depth > 14) return null
+        if (node.isVisibleToUser && node.isClickable && !node.isEditable) {
+            val raw = (node.text?.toString() ?: node.contentDescription?.toString()).orEmpty().trim()
+            val lower = raw.lowercase(Locale.ROOT)
+            if (lower in SAFE_POPUP_LABELS) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findSafeDismissNode(child, depth + 1)
+            if (found != null) {
+                if (found !== child) safeRecycle(child)
+                return found
+            }
+            safeRecycle(child)
+        }
+        return null
+    }
+
+    /**
+     * Locates a top-bar search icon or search box (top 35% of screen) for video apps like VidMate/YouTube
+     * when the editable input isn't visible right after OPEN_APP.
+     */
+    fun findTopSearchIcon(): Pair<Int, Int>? {
+        val (screenW, screenH) = getScreenDimensions()
+        val topCutoff = (screenH * 0.35f).toInt()
+        val root = findBestActiveRoot() ?: return null
+        return try {
+            findSearchIconNode(root, topCutoff, screenW, depth = 0)
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    private fun findSearchIconNode(
+        node: AccessibilityNodeInfo,
+        topCutoff: Int,
+        screenW: Int,
+        depth: Int
+    ): Pair<Int, Int>? {
+        if (depth > 16) return null
+        if (node.isVisibleToUser && (node.isClickable || node.isEditable)) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (r.top in 0..topCutoff && r.width() >= 24 && r.height() >= 24 && r.right <= screenW + 8) {
+                val combined = buildString {
+                    node.text?.let { append(it).append(' ') }
+                    node.contentDescription?.let { append(it).append(' ') }
+                    node.hintText?.let { append(it).append(' ') }
+                    node.viewIdResourceName?.let { append(it) }
+                }.lowercase(Locale.ROOT)
+                if (combined.contains("search") || combined.contains("find") ||
+                    combined.contains("सर्च") || combined.contains("खोज")
+                ) {
+                    return r.centerX() to r.centerY()
+                }
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val hit = try {
+                findSearchIconNode(child, topCutoff, screenW, depth + 1)
+            } finally {
+                safeRecycle(child)
+            }
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    /**
+     * Triggers IME Search/Enter on the focused/first editable non-password input,
+     * falling back to clicking a visible Search/Submit button.
+     */
+    fun performImeSearch(): Boolean {
+        val root = findBestActiveRoot() ?: return false
+        return try {
+            val activePkg = root.packageName?.toString()
+            if (AppBlocklist.isSensitiveFinancialPackage(activePkg)) return false
+            val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?.takeIf { it.isEditable && !it.isPassword }
+                ?: findFirstEditable(root)
+            var done = false
+            if (target != null) {
+                try {
+                    done = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                } finally {
+                    if (target !== root) safeRecycle(target)
+                }
+            }
+            if (!done) {
+                val submitBtn = findSubmitButton(root)
+                if (submitBtn != null) {
+                    try {
+                        done = submitBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    } finally {
+                        if (submitBtn !== root) safeRecycle(submitBtn)
+                    }
+                }
+            }
+            done
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    fun focusFirstEditableField(): Boolean {
+        val root = findBestActiveRoot() ?: return false
+        return try {
+            val activePkg = root.packageName?.toString()
+            if (AppBlocklist.isSensitiveFinancialPackage(activePkg)) return false
+            val target = findFirstEditable(root) ?: return false
+            try {
+                val f = target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val c = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                f || c
+            } finally {
+                if (target !== root) safeRecycle(target)
+            }
+        } finally {
+            safeRecycle(root)
+        }
+    }
+
+    /**
+     * Lightweight check verifying whether search results or a video player screen is visibly present
+     * (used to prevent premature DONE immediately after OPEN_APP).
+     */
+    fun hasSearchResultsOrPlaybackHint(): Boolean {
+        val root = findBestActiveRoot() ?: return false
+        return try {
+            val sb = StringBuilder()
+            collectShallowText(root, sb, maxChars = 1500, depth = 0)
+            val txt = sb.toString().lowercase(Locale.ROOT)
+            val hasDuration = DURATION_REGEX.containsMatchIn(txt)
+            val hasPlayerWord = txt.contains("pause") || txt.contains("play video") ||
+                txt.contains("subscribe") || txt.contains("views") ||
+                txt.contains("fullscreen") || txt.contains("seekbar") ||
+                txt.contains("download") && hasDuration
+            hasDuration || hasPlayerWord
         } finally {
             safeRecycle(root)
         }
@@ -577,6 +781,19 @@ class ScreenControlAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val ALERT_NOTIFICATION_ID = 2002
+
+        private val SAFE_POPUP_LABELS = setOf(
+            "skip", "close", "dismiss", "not now", "later", "no thanks", "no, thanks",
+            "got it", "allow", "while using the app", "only this time", "ok", "okay", "continue"
+        )
+
+        private val UNSAFE_POPUP_CONTEXT = listOf(
+            "pay", "payment", "buy", "purchase", "subscribe", "subscription", "upi",
+            "bank", "card", "cvv", "otp", "delete", "uninstall", "remove account",
+            "sponsored", "ad choices", "install now", "₹", "rs.", "price", "checkout"
+        )
+
+        private val DURATION_REGEX = Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b""")
 
         @Volatile
         var instance: ScreenControlAccessibilityService? = null

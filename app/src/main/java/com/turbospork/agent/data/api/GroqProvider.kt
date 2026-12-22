@@ -124,7 +124,7 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
         val payload = JSONObject()
             .put("model", model.trim())
             .put("temperature", 0.2)
-            .put("max_completion_tokens", 220)
+            .put("max_completion_tokens", 340)
             .put(
                 "messages",
                 JSONArray()

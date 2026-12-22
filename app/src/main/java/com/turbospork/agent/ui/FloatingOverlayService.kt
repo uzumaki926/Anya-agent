@@ -116,9 +116,11 @@ class FloatingOverlayService : Service() {
         val statusLabel = TextView(this).apply {
             text = "Idle"
             setTextColor(Color.parseColor("#EBF2F7"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(0, 0, dp(8), 0)
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = dp(220)
         }
 
         // Push-to-talk / explicit barge-in mic button (routes via BT SCO/BLE headset when connected!)
@@ -285,14 +287,15 @@ class FloatingOverlayService : Service() {
         statusTextView?.text = when {
             state.status == AgentStatus.RATE_LIMITED && state.rateLimitCountdownSec > 0 ->
                 "429 (${state.rateLimitCountdownSec}s)"
-            state.status == AgentStatus.THINKING && state.currentStep > 0 ->
-                "Step ${state.currentStep}/${state.maxSteps}"
+            state.taskPillText.isNotBlank() ->
+                state.taskPillText
             state.btDiagnostics.btMicRouteActive && state.status == AgentStatus.LISTENING ->
-                "BT Mic"
-            else -> state.status.label
+                "BT Mic · ${state.micState.label}"
+            else -> "${state.status.label} · Mic: ${state.micState.label}"
         }
 
-        if (state.status == AgentStatus.ACTING ||
+        if (state.taskPillText.isNotBlank() ||
+            state.status == AgentStatus.ACTING ||
             state.status == AgentStatus.INTERRUPTED ||
             state.status == AgentStatus.ERROR ||
             state.status == AgentStatus.RATE_LIMITED

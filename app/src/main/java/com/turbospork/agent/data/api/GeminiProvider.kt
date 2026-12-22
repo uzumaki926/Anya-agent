@@ -62,7 +62,7 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                 JSONObject()
                     .put("responseMimeType", "application/json")
                     .put("temperature", 0.2)
-                    .put("maxOutputTokens", 220)
+                    .put("maxOutputTokens", 340)
             )
 
         val httpRequest = Request.Builder()

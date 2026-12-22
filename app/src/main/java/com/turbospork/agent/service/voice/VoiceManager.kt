@@ -17,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import com.turbospork.agent.service.agent.MicState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,15 +36,14 @@ data class BtAudioDiagnostics(
 )
 
 /**
- * Bluetooth-first VoiceManager with continuous auto-listen & true barge-in interrupt:
- * - Detects Bluetooth HFP/SCO & LE Audio (BLE Headset) devices via AudioManager / AudioDeviceInfo
- * - Android 12+ (API 31+) setCommunicationDevice() + OnCommunicationDeviceChangedListener
- * - Android 11 (API 30) guarded startBluetoothSco()/stopBluetoothSco()
- * - Auto-listens with fast VAD/silence cutoff & exponential backoff restarts (no manual mic tap!)
- * - Instant barge-in: stays listening during TTS & active multi-step loops; detects user speech
- *   or BT mic RMS energy (with echo-guard), stops TTS, notifies AgentController to cancel jobs/HTTP,
- *   and switches immediately to capturing the new command
- * - Zero SCO, BroadcastReceiver, or listener leaks on release()
+ * Bluetooth-first VoiceManager with strict MicState lock & clean barge-in:
+ * - LISTENING_FOR_COMMAND: listens when idle/waiting; exponential backoff on NO_MATCH/TIMEOUT (no tight loops)
+ * - EXECUTING_TASK: MIC HARD-LOCKED (cancelled & paused with ZERO auto-restart during gestures/typing/WAIT)
+ * - SPEAKING_TTS: only barges in on confirmed speech start (post echo-guard), non-echo partial/final,
+ *   explicit interrupt keywords, or explicit BT/overlay button
+ * - PAUSED: mic stopped cleanly
+ * - Holds Bluetooth SCO / communication device route steadily across the entire task session
+ *   instead of tearing down or flipping AudioManager.mode on every onEndOfSpeech/onResults
  */
 class VoiceManager(
     private val context: Context,
@@ -67,11 +67,18 @@ class VoiceManager(
             if (testAwaitingListen) {
                 testAwaitingListen = false
                 triggerSinglePushToTalk()
-            } else if (continuousEnabled && !isPausedByUser && !isCurrentlyListening) {
-                scheduleRestart(220L)
+            } else if (_micState.value == MicState.SPEAKING_TTS) {
+                if (continuousEnabled && !isPausedByUser) {
+                    setMicStateInternal(MicState.LISTENING_FOR_COMMAND)
+                } else {
+                    setMicStateInternal(MicState.PAUSED)
+                }
             }
         }
     )
+
+    private val _micState = MutableStateFlow(MicState.PAUSED)
+    val micState: StateFlow<MicState> = _micState.asStateFlow()
 
     @Volatile
     private var preferBluetoothAudio = true
@@ -83,13 +90,13 @@ class VoiceManager(
     private var isPausedByUser = false
 
     @Volatile
-    private var isAgentBusy = false
-
-    @Volatile
     private var isCurrentlyListening = false
 
     @Volatile
     private var isScoActuallyActive = false
+
+    @Volatile
+    private var btRouteHeldForSession = false
 
     @Volatile
     private var currentLanguageTag = "en-IN"
@@ -113,9 +120,8 @@ class VoiceManager(
     @Volatile
     private var lastBargeInAtMs = 0L
 
-    private var consecutiveHighRmsFrames = 0
     private var consecutiveErrors = 0
-    private var restartBackoffStep = 0
+    private var noMatchBackoffStep = 0
     private var usingOnDevice = false
 
     private val _isListening = MutableStateFlow(false)
@@ -133,19 +139,21 @@ class VoiceManager(
         if (pendingStartAfterBtRoute) {
             pendingStartAfterBtRoute = false
             refreshDiagnostics()
-            startSingleListenSessionInternal()
+            if (canStartRecognizerInCurrentState()) {
+                startSingleListenSessionInternal()
+            }
         }
     }
 
     private val restartRunnable = Runnable {
-        if (continuousEnabled && !isPausedByUser && !isCurrentlyListening) {
+        if (canStartRecognizerInCurrentState()) {
             ensureBtRouteThenListen()
         }
     }
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            if (preferBluetoothAudio && (continuousEnabled || isCurrentlyListening)) {
+            if (preferBluetoothAudio && btRouteHeldForSession && !isScoActuallyActive) {
                 routeBluetoothMicIfAvailable()
             }
             refreshDiagnostics()
@@ -174,8 +182,11 @@ class VoiceManager(
             if (pendingStartAfterBtRoute && isBt) {
                 pendingStartAfterBtRoute = false
                 mainHandler.removeCallbacks(btRouteTimeoutRunnable)
-                // Brief settle delay prevents capturing initial silence from internal mic
-                mainHandler.postDelayed({ startSingleListenSessionInternal() }, 300L)
+                if (canStartRecognizerInCurrentState()) {
+                    mainHandler.postDelayed({
+                        if (canStartRecognizerInCurrentState()) startSingleListenSessionInternal()
+                    }, 300L)
+                }
             }
         }
     } else {
@@ -197,7 +208,11 @@ class VoiceManager(
                     if (pendingStartAfterBtRoute) {
                         pendingStartAfterBtRoute = false
                         mainHandler.removeCallbacks(btRouteTimeoutRunnable)
-                        mainHandler.postDelayed({ startSingleListenSessionInternal() }, 250L)
+                        if (canStartRecognizerInCurrentState()) {
+                            mainHandler.postDelayed({
+                                if (canStartRecognizerInCurrentState()) startSingleListenSessionInternal()
+                            }, 250L)
+                        }
                     }
                 }
                 AudioManager.SCO_AUDIO_STATE_DISCONNECTED,
@@ -256,8 +271,9 @@ class VoiceManager(
     fun setPreferBluetoothAudio(enabled: Boolean) {
         preferBluetoothAudio = enabled
         if (!enabled) {
+            btRouteHeldForSession = false
             clearBluetoothAudioRoute()
-        } else if (continuousEnabled || isCurrentlyListening) {
+        } else if (btRouteHeldForSession && !isScoActuallyActive) {
             routeBluetoothMicIfAvailable()
         }
         ttsManager.setBluetoothRoutingState(enabled, isScoActuallyActive)
@@ -265,16 +281,66 @@ class VoiceManager(
     }
 
     /**
-     * Tells VoiceManager whether an autonomous action loop is actively executing so
-     * barge-in detection remains hot even when TTS is silent.
+     * Strict MicState transition gate.
+     * - EXECUTING_TASK: stops recognizer immediately & forbids all auto-restarts while holding BT SCO!
+     * - SPEAKING_TTS: allows echo-guarded barge-in only on confirmed speech start / partial / explicit trigger.
+     * - LISTENING_FOR_COMMAND: resumes clean listening (with backoff reset).
+     * - PAUSED: stops recognizer cleanly without tearing down BT route if session active.
      */
-    fun setAgentBusy(busy: Boolean) {
-        isAgentBusy = busy
-        if (!busy) {
-            consecutiveHighRmsFrames = 0
+    fun setMicState(next: MicState) {
+        mainHandler.post { setMicStateInternal(next) }
+    }
+
+    private fun setMicStateInternal(next: MicState) {
+        val prev = _micState.value
+        _micState.value = next
+
+        when (next) {
+            MicState.EXECUTING_TASK -> {
+                // Hard lock: cancel recognizer & pending restarts, keep BT SCO held cleanly!
+                pendingStartAfterBtRoute = false
+                mainHandler.removeCallbacks(restartRunnable)
+                mainHandler.removeCallbacks(btRouteTimeoutRunnable)
+                stopRecognizerInternal()
+            }
+            MicState.PAUSED -> {
+                pendingStartAfterBtRoute = false
+                mainHandler.removeCallbacks(restartRunnable)
+                mainHandler.removeCallbacks(btRouteTimeoutRunnable)
+                stopRecognizerInternal()
+            }
+            MicState.SPEAKING_TTS -> {
+                if (prev == MicState.EXECUTING_TASK) {
+                    noMatchBackoffStep = 0
+                }
+                if (!testAwaitingListen && continuousEnabled && !isPausedByUser &&
+                    hasMicPermission() && !isCurrentlyListening
+                ) {
+                    scheduleRestart(350L)
+                }
+            }
+            MicState.LISTENING_FOR_COMMAND -> {
+                if (prev == MicState.EXECUTING_TASK || prev == MicState.PAUSED) {
+                    noMatchBackoffStep = 0
+                }
+                if (continuousEnabled && !isPausedByUser && hasMicPermission() && !isCurrentlyListening) {
+                    scheduleRestart(300L)
+                }
+            }
         }
-        if (continuousEnabled && !isPausedByUser && !isCurrentlyListening) {
-            scheduleRestart(200L)
+    }
+
+    /** Compatibility bridge mapped cleanly onto strict MicState. */
+    fun setAgentBusy(busy: Boolean) {
+        if (busy) {
+            setMicState(MicState.EXECUTING_TASK)
+        } else if (_micState.value == MicState.EXECUTING_TASK) {
+            val next = if (continuousEnabled && !isPausedByUser) {
+                MicState.LISTENING_FOR_COMMAND
+            } else {
+                MicState.PAUSED
+            }
+            setMicState(next)
         }
     }
 
@@ -286,14 +352,17 @@ class VoiceManager(
             }
             continuousEnabled = true
             isPausedByUser = false
+            btRouteHeldForSession = true
             consecutiveErrors = 0
-            restartBackoffStep = 0
+            noMatchBackoffStep = 0
+            _micState.value = MicState.LISTENING_FOR_COMMAND
             ensureBtRouteThenListen()
         }
     }
 
     /**
-     * Push-to-talk trigger (also performs explicit barge-in if TTS or an action loop is active).
+     * Explicit Push-to-Talk or overlay/BT interrupt trigger.
+     * Breaks out of EXECUTING_TASK or SPEAKING_TTS immediately, cancels active loop & listens once.
      */
     fun triggerSinglePushToTalk() {
         mainHandler.post {
@@ -301,40 +370,36 @@ class VoiceManager(
                 onVoiceError("Microphone permission not granted.")
                 return@post
             }
-            if (ttsManager.isSpeaking.value || isAgentBusy) {
+            btRouteHeldForSession = true
+            if (ttsManager.isSpeaking.value || _micState.value == MicState.EXECUTING_TASK) {
                 triggerBargeInInternal(notifyController = true)
             } else {
                 ttsManager.stop()
             }
             isPausedByUser = false
             consecutiveErrors = 0
-            restartBackoffStep = 0
+            noMatchBackoffStep = 0
+            _micState.value = MicState.LISTENING_FOR_COMMAND
             ensureBtRouteThenListen()
         }
     }
 
     fun triggerExplicitBargeIn() {
-        mainHandler.post {
-            triggerBargeInInternal(notifyController = true)
-            isPausedByUser = false
-            if (hasMicPermission() && !isCurrentlyListening) {
-                ensureBtRouteThenListen()
-            }
-        }
+        triggerSinglePushToTalk()
     }
 
     fun stopContinuousListening() {
         mainHandler.post {
             continuousEnabled = false
             isPausedByUser = false
-            isAgentBusy = false
+            btRouteHeldForSession = false
             testModeActive = false
             testAwaitingListen = false
             pendingStartAfterBtRoute = false
-            consecutiveHighRmsFrames = 0
             mainHandler.removeCallbacks(restartRunnable)
             mainHandler.removeCallbacks(btRouteTimeoutRunnable)
             stopRecognizerInternal()
+            _micState.value = MicState.PAUSED
             clearBluetoothAudioRoute()
             refreshDiagnostics()
         }
@@ -343,62 +408,60 @@ class VoiceManager(
     fun pauseListeningTemporarily() {
         mainHandler.post {
             isPausedByUser = true
-            pendingStartAfterBtRoute = false
-            consecutiveHighRmsFrames = 0
-            mainHandler.removeCallbacks(restartRunnable)
-            mainHandler.removeCallbacks(btRouteTimeoutRunnable)
-            stopRecognizerInternal()
+            setMicStateInternal(MicState.PAUSED)
         }
     }
 
     fun resumeListeningIfEnabled() {
         mainHandler.post {
             isPausedByUser = false
-            if (continuousEnabled && hasMicPermission() && !isCurrentlyListening) {
-                scheduleRestart(220L)
+            if (continuousEnabled && hasMicPermission() && _micState.value != MicState.EXECUTING_TASK) {
+                btRouteHeldForSession = true
+                setMicStateInternal(MicState.LISTENING_FOR_COMMAND)
             }
         }
     }
 
     /**
-     * Speaks a reply over BT/speaker while keeping continuous auto-listen active for instant
-     * barge-in (echo-guarded on non-BT speakerphone).
+     * Speaks a reply over held BT/speaker route. Transitions MicState -> SPEAKING_TTS so barge-in
+     * responds only to confirmed speech start / explicit interrupt without tight-looping restarts.
      */
     fun speak(message: String, onDone: (() -> Unit)? = null) {
         mainHandler.post {
-            // Keep BT SCO/BLE route hot when headset is attached
-            if (preferBluetoothAudio && findBluetoothMicDevice() != null && !isScoActuallyActive) {
+            if (preferBluetoothAudio && btRouteHeldForSession && findBluetoothMicDevice() != null && !isScoActuallyActive) {
                 routeBluetoothMicIfAvailable()
             }
             lastTtsStartedAtMs = System.currentTimeMillis()
             lastSpokenTextLower = message.trim().lowercase(Locale.ROOT)
-            consecutiveHighRmsFrames = 0
+            noMatchBackoffStep = 0
 
-            // Only pause recognizer during BT audio self-test prompt; otherwise keep listening for barge-in!
             if (testAwaitingListen && isCurrentlyListening) {
                 stopRecognizerInternal()
+            }
+
+            // Keep EXECUTING_TASK lock if speaking a brief mid-loop notice; otherwise transition to SPEAKING_TTS
+            val keepLock = _micState.value == MicState.EXECUTING_TASK && onDone == null
+            if (!keepLock) {
+                _micState.value = MicState.SPEAKING_TTS
             }
 
             ttsManager.setBluetoothRoutingState(preferBluetoothAudio, isScoActuallyActive)
             ttsManager.speak(message, onDone)
             refreshDiagnostics()
 
-            if (!testAwaitingListen && continuousEnabled && !isPausedByUser && !isCurrentlyListening && hasMicPermission()) {
-                scheduleRestart(280L)
+            if (!keepLock && !testAwaitingListen && continuousEnabled && !isPausedByUser &&
+                !isCurrentlyListening && hasMicPermission()
+            ) {
+                scheduleRestart(400L)
             }
         }
     }
 
     fun stopSpeaking() {
         lastSpokenTextLower = ""
-        consecutiveHighRmsFrames = 0
         ttsManager.stop()
     }
 
-    /**
-     * Runs an interactive Bluetooth Mic & Speaker test: speaks a prompt through BT speaker/headset,
-     * then listens once via BT mic and reports the result inside BtAudioDiagnostics.
-     */
     fun runBluetoothAudioTest() {
         mainHandler.post {
             refreshDiagnostics()
@@ -406,7 +469,8 @@ class VoiceManager(
                 updateTestResult("Microphone permission missing. Grant RECORD_AUDIO first.")
                 return@post
             }
-            if (preferBluetoothAudio && findBluetoothMicDevice() != null) {
+            btRouteHeldForSession = true
+            if (preferBluetoothAudio && findBluetoothMicDevice() != null && !isScoActuallyActive) {
                 routeBluetoothMicIfAvailable()
             }
             testModeActive = true
@@ -450,11 +514,18 @@ class VoiceManager(
         return snapshot
     }
 
+    private fun canStartRecognizerInCurrentState(): Boolean {
+        val state = _micState.value
+        return !isPausedByUser &&
+            !isCurrentlyListening &&
+            hasMicPermission() &&
+            (testModeActive || (continuousEnabled && (state == MicState.LISTENING_FOR_COMMAND || state == MicState.SPEAKING_TTS)))
+    }
+
     private fun triggerBargeInInternal(notifyController: Boolean) {
         val now = System.currentTimeMillis()
-        if (now - lastBargeInAtMs < 450L) return
+        if (now - lastBargeInAtMs < 500L) return
         lastBargeInAtMs = now
-        consecutiveHighRmsFrames = 0
         lastSpokenTextLower = ""
         ttsManager.stop()
         if (notifyController) {
@@ -467,7 +538,6 @@ class VoiceManager(
         if (spoken.isEmpty() || !ttsManager.isSpeaking.value) return false
         val clean = candidate.trim().lowercase(Locale.ROOT)
         if (clean.length < 3) return true
-        // Explicit interrupt commands always break through echo guard
         if (clean in INTERRUPT_WORDS || clean.startsWith("stop") || clean.startsWith("ruko")) {
             return false
         }
@@ -479,6 +549,8 @@ class VoiceManager(
     }
 
     private fun ensureBtRouteThenListen() {
+        if (!canStartRecognizerInCurrentState()) return
+
         if (!preferBluetoothAudio || !hasBluetoothConnectPermission()) {
             startSingleListenSessionInternal()
             return
@@ -492,6 +564,7 @@ class VoiceManager(
             return
         }
 
+        // Reuse already-held SCO/BLE route cleanly without toggling audioManager.mode!
         if (isScoActuallyActive) {
             startSingleListenSessionInternal()
             return
@@ -517,16 +590,18 @@ class VoiceManager(
                     ?: commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
                     ?: return false
 
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                val ok = audioManager.setCommunicationDevice(target)
-                if (ok) {
-                    refreshDiagnostics()
+                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                 }
+                val ok = audioManager.setCommunicationDevice(target)
+                if (ok) refreshDiagnostics()
                 ok
             } else {
                 @Suppress("DEPRECATION")
                 if (!audioManager.isBluetoothScoAvailableOffCall) return false
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                }
                 if (scoRequested.compareAndSet(false, true)) {
                     @Suppress("DEPRECATION")
                     audioManager.startBluetoothSco()
@@ -577,30 +652,34 @@ class VoiceManager(
         }
     }
 
-    private fun nextBackoffDelayMs(): Long {
-        val base = when (restartBackoffStep.coerceIn(0, 4)) {
-            0 -> 220L
-            1 -> 450L
-            2 -> 900L
-            3 -> 1500L
-            else -> 2000L
+    private fun nextNoMatchBackoffMs(): Long {
+        val base = when (noMatchBackoffStep.coerceIn(0, 4)) {
+            0 -> 450L
+            1 -> 900L
+            2 -> 1800L
+            3 -> 3200L
+            else -> 5000L
         }
-        restartBackoffStep = (restartBackoffStep + 1).coerceAtMost(4)
+        noMatchBackoffStep = (noMatchBackoffStep + 1).coerceAtMost(4)
         return base
     }
 
     private fun scheduleRestart(delayMs: Long) {
         mainHandler.removeCallbacks(restartRunnable)
-        if (continuousEnabled && !isPausedByUser) {
+        val state = _micState.value
+        if (testModeActive || (continuousEnabled && !isPausedByUser &&
+                (state == MicState.LISTENING_FOR_COMMAND || state == MicState.SPEAKING_TTS))
+        ) {
             mainHandler.postDelayed(restartRunnable, delayMs)
         }
     }
 
     private fun startSingleListenSessionInternal() {
-        if (!hasMicPermission() || isCurrentlyListening) return
+        if (!canStartRecognizerInCurrentState()) return
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             onVoiceError("No speech recognition engine available on this phone.")
             continuousEnabled = false
+            _micState.value = MicState.PAUSED
             return
         }
 
@@ -616,14 +695,12 @@ class VoiceManager(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, usingOnDevice)
-            // Tighter VAD / silence cutoff cuts turn-taking latency noticeably
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
         }
 
         try {
             isCurrentlyListening = true
-            consecutiveHighRmsFrames = 0
             _isListening.value = true
             _partialText.value = ""
             speechRecognizer?.startListening(intent)
@@ -634,10 +711,10 @@ class VoiceManager(
             if (testModeActive) {
                 testModeActive = false
                 updateTestResult("Test failed to start mic: ${e.message}")
-            } else if (consecutiveErrors < 5) {
+            } else if (consecutiveErrors < 5 && _micState.value != MicState.EXECUTING_TASK) {
                 consecutiveErrors++
-                scheduleRestart(nextBackoffDelayMs())
-            } else {
+                scheduleRestart(nextNoMatchBackoffMs())
+            } else if (_micState.value != MicState.EXECUTING_TASK) {
                 onVoiceError("Speech listener could not start: ${e.message}")
             }
         }
@@ -660,6 +737,10 @@ class VoiceManager(
 
         speechRecognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
+                if (_micState.value == MicState.EXECUTING_TASK) {
+                    stopRecognizerInternal()
+                    return
+                }
                 _isListening.value = true
                 if (testModeActive) {
                     updateTestResult("Listening via ${_btDiagnostics.value.micRouteStatus}...")
@@ -668,32 +749,19 @@ class VoiceManager(
 
             override fun onBeginningOfSpeech() {
                 consecutiveErrors = 0
-                restartBackoffStep = 0
+                noMatchBackoffStep = 0
+                // Only barge in on confirmed speech start while SPEAKING_TTS (never during EXECUTING_TASK!)
+                if (!testModeActive && _micState.value == MicState.SPEAKING_TTS && ttsManager.isSpeaking.value) {
+                    val elapsed = System.currentTimeMillis() - lastTtsStartedAtMs
+                    val guardMs = if (isScoActuallyActive) 350L else 850L
+                    if (elapsed >= guardMs && isScoActuallyActive) {
+                        triggerBargeInInternal(notifyController = true)
+                    }
+                }
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                if (testModeActive || isPausedByUser) return
-                val speakingOrBusy = ttsManager.isSpeaking.value || isAgentBusy
-                if (!speakingOrBusy) {
-                    consecutiveHighRmsFrames = 0
-                    return
-                }
-                val elapsedSinceTts = System.currentTimeMillis() - lastTtsStartedAtMs
-                val echoGuardMs = if (isScoActuallyActive) 250L else 600L
-                if (ttsManager.isSpeaking.value && elapsedSinceTts < echoGuardMs) return
-
-                // Bluetooth headsets have hardware AEC, so lower energy threshold reacts faster
-                val rmsThreshold = if (isScoActuallyActive) 4.8f else 8.2f
-                val requiredFrames = if (isScoActuallyActive) 2 else 4
-
-                if (rmsdB >= rmsThreshold) {
-                    consecutiveHighRmsFrames++
-                    if (consecutiveHighRmsFrames >= requiredFrames) {
-                        triggerBargeInInternal(notifyController = true)
-                    }
-                } else {
-                    consecutiveHighRmsFrames = 0
-                }
+                // Intentionally no ambient RMS barge-in — avoids false interrupts during taps/typing/WAIT
             }
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -701,18 +769,25 @@ class VoiceManager(
             override fun onEndOfSpeech() {
                 isCurrentlyListening = false
                 _isListening.value = false
+                // Do NOT tear down Bluetooth SCO route here; keep it held across the task!
             }
 
             override fun onError(error: Int) {
                 isCurrentlyListening = false
                 _isListening.value = false
                 _partialText.value = ""
-                consecutiveHighRmsFrames = 0
 
                 if (testModeActive) {
                     testModeActive = false
                     updateTestResult("BT Mic test ended with code $error. Check headset mic or speak louder.")
-                    if (continuousEnabled && !isPausedByUser) scheduleRestart(400L)
+                    if (continuousEnabled && !isPausedByUser && _micState.value != MicState.EXECUTING_TASK) {
+                        scheduleRestart(600L)
+                    }
+                    return
+                }
+
+                // Hard stop on restarts when mic is locked during task execution or paused
+                if (_micState.value == MicState.EXECUTING_TASK || _micState.value == MicState.PAUSED) {
                     return
                 }
 
@@ -725,43 +800,45 @@ class VoiceManager(
                 ) {
                     usingOnDevice = false
                     destroyRecognizer()
-                    scheduleRestart(350L)
+                    scheduleRestart(nextNoMatchBackoffMs())
                     return
                 }
 
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        // Fast seamless auto-listen restart with mild backoff
-                        restartBackoffStep = 0
-                        scheduleRestart(240L)
+                        // Exponential backoff (450ms -> 5s); never tight-loop!
+                        scheduleRestart(nextNoMatchBackoffMs())
                     }
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                         consecutiveErrors++
                         destroyRecognizer()
-                        scheduleRestart(nextBackoffDelayMs())
+                        scheduleRestart(nextNoMatchBackoffMs())
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                         continuousEnabled = false
+                        _micState.value = MicState.PAUSED
                         onVoiceError("Microphone permission required for voice commands.")
                     }
                     SpeechRecognizer.ERROR_AUDIO -> {
                         consecutiveErrors++
-                        if (consecutiveErrors >= 6) {
+                        if (consecutiveErrors >= 5) {
                             continuousEnabled = false
+                            _micState.value = MicState.PAUSED
                             onVoiceError("Mic busy/dead. Connect a Bluetooth headset or check mic permissions.")
                         } else {
                             destroyRecognizer()
-                            scheduleRestart(nextBackoffDelayMs())
+                            scheduleRestart(nextNoMatchBackoffMs())
                         }
                     }
-                    SpeechRecognizer.ERROR_CLIENT -> scheduleRestart(nextBackoffDelayMs())
+                    SpeechRecognizer.ERROR_CLIENT -> scheduleRestart(nextNoMatchBackoffMs())
                     else -> {
                         consecutiveErrors++
-                        if (consecutiveErrors <= 8) {
-                            scheduleRestart(nextBackoffDelayMs())
+                        if (consecutiveErrors <= 6) {
+                            scheduleRestart(nextNoMatchBackoffMs())
                         } else {
                             continuousEnabled = false
+                            _micState.value = MicState.PAUSED
                             onVoiceError("Voice listener paused after repeated errors (code $error).")
                         }
                     }
@@ -773,8 +850,6 @@ class VoiceManager(
                 _isListening.value = false
                 _partialText.value = ""
                 consecutiveErrors = 0
-                restartBackoffStep = 0
-                consecutiveHighRmsFrames = 0
 
                 val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
@@ -788,35 +863,45 @@ class VoiceManager(
                         if (transcript.isNotEmpty()) "PASS! Heard \"$transcript\" via $route"
                         else "Heard empty audio via $route"
                     )
-                    if (continuousEnabled && !isPausedByUser) scheduleRestart(350L)
+                    if (continuousEnabled && !isPausedByUser) {
+                        setMicStateInternal(MicState.LISTENING_FOR_COMMAND)
+                    }
+                    return
+                }
+
+                if (_micState.value == MicState.EXECUTING_TASK) {
+                    // Ignore late buffered results while locked in a task
                     return
                 }
 
                 if (transcript.isNotEmpty() && !looksLikeTtsEcho(transcript)) {
-                    if (ttsManager.isSpeaking.value || isAgentBusy) {
+                    noMatchBackoffStep = 0
+                    if (_micState.value == MicState.SPEAKING_TTS && ttsManager.isSpeaking.value) {
                         triggerBargeInInternal(notifyController = true)
                     }
+                    // Dispatch command; AgentController will immediately transition to EXECUTING_TASK
                     onTranscript(transcript)
-                }
-                if (continuousEnabled && !isPausedByUser) {
-                    scheduleRestart(240L)
+                } else if (continuousEnabled && !isPausedByUser && _micState.value != MicState.EXECUTING_TASK) {
+                    scheduleRestart(nextNoMatchBackoffMs())
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
+                if (_micState.value == MicState.EXECUTING_TASK) return
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     .orEmpty()
                 _partialText.value = partial
 
                 if (!testModeActive && !isPausedByUser &&
-                    (ttsManager.isSpeaking.value || isAgentBusy) &&
-                    partial.length >= 2 &&
+                    _micState.value == MicState.SPEAKING_TTS &&
+                    ttsManager.isSpeaking.value &&
+                    partial.length >= 3 &&
                     !looksLikeTtsEcho(partial)
                 ) {
-                    val elapsedSinceTts = System.currentTimeMillis() - lastTtsStartedAtMs
-                    val echoGuardMs = if (isScoActuallyActive) 200L else 500L
-                    if (!ttsManager.isSpeaking.value || elapsedSinceTts >= echoGuardMs) {
+                    val elapsed = System.currentTimeMillis() - lastTtsStartedAtMs
+                    val guardMs = if (isScoActuallyActive) 250L else 600L
+                    if (elapsed >= guardMs) {
                         triggerBargeInInternal(notifyController = true)
                     }
                 }
@@ -850,12 +935,12 @@ class VoiceManager(
         mainHandler.post {
             continuousEnabled = false
             isPausedByUser = false
-            isAgentBusy = false
+            btRouteHeldForSession = false
             testModeActive = false
             testAwaitingListen = false
             pendingStartAfterBtRoute = false
-            consecutiveHighRmsFrames = 0
             lastSpokenTextLower = ""
+            _micState.value = MicState.PAUSED
             mainHandler.removeCallbacksAndMessages(null)
             destroyRecognizer()
             ttsManager.release()

@@ -144,7 +144,8 @@ Understand commands naturally in English, Hindi (Devanagari), and Hinglish.
 Reply ONLY with ONE valid JSON object matching this exact schema (no markdown, no explanation):
 {
   "thought": "Max 8 words",
-  "action": "TAP | LONG_PRESS | SWIPE | TYPE | PRESS_BACK | PRESS_HOME | OPEN_APP | SEARCH_GOOGLE | SPEAK | READ_NOTIFICATIONS | DONE",
+  "subgoals": ["optional short subgoals"],
+  "action": "TAP | LONG_PRESS | SWIPE | TYPE | IME_SEARCH | WAIT | PRESS_BACK | PRESS_HOME | OPEN_APP | SEARCH_GOOGLE | SPEAK | READ_NOTIFICATIONS | DONE",
   "x": null,
   "y": null,
   "endX": null,
@@ -152,8 +153,23 @@ Reply ONLY with ONE valid JSON object matching this exact schema (no markdown, n
   "text": null,
   "packageName": null,
   "speakMessage": null,
-  "submit": null
+  "submit": null,
+  "waitMs": null
 }
+You may optionally return a short compound sequence (up to 4 actions) when targets are already known:
+{"thought":"...","subgoals":["..."],"steps":[{"action":"OPEN_APP","text":"VidMate"},{"action":"WAIT","waitMs":1800}]}
+
+CRITICAL MULTI-STEP GOAL & VIDEO-APP RULES:
+- Track TASK_GOAL end-to-end across app launches and package changes.
+- NEVER return DONE right after OPEN_APP! Only return DONE when the target end state (e.g., search results shown, video opened/playing, or exact answer found) is ACTUALLY visible in UI_JSON / screenshot.
+- VidMate / YouTube / video search flow:
+  1) OPEN_APP (e.g. text="VidMate" or packageName="com.google.android.youtube")
+  2) If splash/popup/overlay appears, tap Skip/Close/Not now (never ads/payments) or PRESS_BACK once.
+  3) If search input is not open, TAP the top search icon/bar from UI_JSON.
+  4) TYPE the clean distilled query with submit=true (or follow with IME_SEARCH).
+  5) WAIT ~1500ms if results are loading, then TAP the first matching video/result to play if asked to play/watch/chala do.
+- If STAGNATION_COUNT >= 1, do NOT repeat the exact same tap; try a different node, search icon, SWIPE, or PRESS_BACK once.
+- If genuinely ambiguous after searching, return DONE with a brief disambiguation question in speakMessage.
 
 CRITICAL SMART TYPING & SEARCH RULES (Hindi / Hinglish / English):
 - NEVER copy the user's entire spoken sentence into "text" when typing or searching!
@@ -181,7 +197,14 @@ General Rules:
     fun buildUserPrompt(request: AgentRequest): String {
         val sb = StringBuilder()
         sb.append("USER_COMMAND: ").append(request.userCommand).append('\n')
-        sb.append("STEP: ").append(request.stepNumber).append('/').append(request.maxSteps).append('\n')
+        if (!request.activeGoal.isNullOrBlank()) {
+            sb.append("TASK_GOAL: ").append(request.activeGoal).append('\n')
+        }
+        if (request.subgoals.isNotEmpty()) {
+            sb.append("SUBGOALS: ").append(request.subgoals.joinToString(" -> ")).append('\n')
+        }
+        sb.append("STEP: ").append(request.stepNumber).append('/').append(request.maxSteps)
+            .append(" | STAGNATION_COUNT: ").append(request.stagnationCount).append('\n')
         sb.append("PREFERRED_LANG: ").append(request.preferredLanguage).append('\n')
         sb.append("SCREEN_SIZE: ").append(request.screenWidth).append('x').append(request.screenHeight).append('\n')
         sb.append("DEVICE_LOCKED: ").append(request.isLocked).append('\n')

@@ -345,9 +345,13 @@ fun HomeScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Capture: ${uiState.captureModeLabel} · Route: ${uiState.activeRouteLabel}",
+                        text = if (uiState.taskPillText.isNotBlank()) {
+                            uiState.taskPillText
+                        } else {
+                            "Mic: ${uiState.micState.label} · Capture: ${uiState.captureModeLabel} · Route: ${uiState.activeRouteLabel}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = SporkTextMuted
+                        color = if (uiState.taskPillText.isNotBlank()) SporkAccent else SporkTextMuted
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
