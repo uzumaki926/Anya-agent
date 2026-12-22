@@ -52,7 +52,8 @@ class AgentForegroundService : Service() {
             context = this,
             onTranscript = { transcript -> app.agentController.handleUserCommand(transcript) },
             onBargeIn = { app.agentController.handleBargeIn() },
-            onVoiceError = { err -> app.agentController.handleVoiceError(err) }
+            onVoiceError = { err -> app.agentController.handleVoiceError(err) },
+            onTranscriptWithAlternatives = { alts -> app.agentController.handleUserCommandAlternatives(alts) }
         )
         app.agentController.attachVoiceManager(voiceManager)
 
@@ -161,6 +162,7 @@ class AgentForegroundService : Service() {
 
         voiceManager.setLanguage(app.keystoreManager.getSpeechLanguage())
         voiceManager.setPreferBluetoothAudio(app.keystoreManager.isPreferBluetoothAudio())
+        voiceManager.setPreferOnlineSpeech(app.keystoreManager.isPreferOnlineSpeech())
 
         if (hasRecordAudioPermission() &&
             !app.agentController.uiState.value.isPaused &&

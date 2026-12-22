@@ -439,8 +439,8 @@ class ScreenCaptureManager(private val context: Context) {
     }
 
     companion object {
-        const val MAX_CAPTURE_WIDTH = 720
-        const val JPEG_QUALITY = 60
+        const val MAX_CAPTURE_WIDTH = 576
+        const val JPEG_QUALITY = 55
         private const val FRAME_CACHE_TTL_MS = 12_000L
 
         private val _isProjectionActive = MutableStateFlow(false)

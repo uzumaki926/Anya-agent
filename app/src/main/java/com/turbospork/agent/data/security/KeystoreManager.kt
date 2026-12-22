@@ -337,10 +337,16 @@ class KeystoreManager(context: Context) {
         prefs.edit().putInt(KEY_MAX_STEPS, steps.coerceIn(1, 15)).apply()
     }
 
-    fun getMaxRequestsPerMinute(): Int = prefs.getInt(KEY_MAX_RPM, 8).coerceIn(2, 30)
+    fun getMaxRequestsPerMinute(): Int = prefs.getInt(KEY_MAX_RPM, 15).coerceIn(2, 30)
 
     fun setMaxRequestsPerMinute(rpm: Int) {
         prefs.edit().putInt(KEY_MAX_RPM, rpm.coerceIn(2, 30)).apply()
+    }
+
+    fun isPreferOnlineSpeech(): Boolean = prefs.getBoolean(KEY_PREFER_ONLINE_SPEECH, true)
+
+    fun setPreferOnlineSpeech(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PREFER_ONLINE_SPEECH, enabled).apply()
     }
 
     fun getSpeechLanguage(): String = prefs.getString(KEY_SPEECH_LANG, "en-IN") ?: "en-IN"
@@ -401,6 +407,7 @@ class KeystoreManager(context: Context) {
         private const val KEY_OVERRIDDEN_PACKAGES = "overridden_packages"
         private const val KEY_MAX_STEPS = "max_steps"
         private const val KEY_MAX_RPM = "max_rpm"
+        private const val KEY_PREFER_ONLINE_SPEECH = "prefer_online_speech"
         private const val KEY_SPEECH_LANG = "speech_language"
         private const val KEY_PREFER_BT_AUDIO = "prefer_bluetooth_audio"
         private const val KEY_CONTINUOUS_LISTEN = "continuous_listen_mode"

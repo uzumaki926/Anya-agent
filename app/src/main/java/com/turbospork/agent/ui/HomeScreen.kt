@@ -159,6 +159,15 @@ fun HomeScreen(
                             color = if (configuredProviderCount > 0) SporkAccent else SporkWarning
                         )
                     }
+                    if (uiState.sessionTokensUsed > 0 || uiState.sessionCallsSaved > 0 || uiState.persistedSessionsCount > 0) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        val cachedSuffix = if (uiState.sessionCachedTokens > 0) " (${uiState.sessionCachedTokens} cached)" else ""
+                        Text(
+                            text = "Tokens: ${uiState.sessionTokensUsed}$cachedSuffix · Saved: ${uiState.sessionCallsSaved} call(s) · Sessions: ${uiState.persistedSessionsCount}/40",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SporkTextMuted
+                        )
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     val configured = uiState.providerHealthList.filter { it.state != ProviderHealthState.NO_KEY }
                     if (configured.isEmpty()) {
@@ -498,6 +507,8 @@ fun HomeScreen(
                     val samples = listOf(
                         "Status",
                         "Time kya hua?",
+                        "Scroll down",
+                        "Display settings",
                         "Test BT",
                         "Kiska message aya?",
                         "Wi-Fi settings",
@@ -542,7 +553,7 @@ fun HomeScreen(
             }
         }
 
-        if (uiState.logs.isEmpty()) {
+        if (uiState.logs.isEmpty() && uiState.recentSessions.isEmpty()) {
             item {
                 Text(
                     text = "No commands yet. Keys, tokens, phone numbers, OTPs & balances are redacted locally before hitting logs or AI.",
@@ -550,6 +561,45 @@ fun HomeScreen(
                     modifier = Modifier.padding(bottom = 24.dp)
                 )
             }
+        } else if (uiState.logs.isEmpty() && uiState.recentSessions.isNotEmpty()) {
+            items(uiState.recentSessions, key = { it.id }) { sess ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SporkSurface),
+                    border = BorderStroke(1.dp, SporkOutline),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${sess.status} · ${sess.steps} step(s) · ${sess.totalTokens} tok",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (sess.status == "DONE") SporkAccent else SporkWarning
+                            )
+                            Text(
+                                text = timeFmt.format(Date(sess.startedAtMs)),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "${sess.goal}${if (sess.provider.isNotBlank()) " [${sess.provider}]" else ""}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (sess.errorSummary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = sess.errorSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SporkDanger
+                            )
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(20.dp)) }
         } else {
             items(uiState.logs, key = { it.id }) { entry ->
                 Card(

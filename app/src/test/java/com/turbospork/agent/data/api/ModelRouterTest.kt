@@ -146,4 +146,49 @@ class ModelRouterTest {
         assertTrue(res is LlmResult.Success)
         assertEquals(listOf("gemini-dead-model", "gemini-3.1-flash-lite"), triedModels)
     }
+
+    @Test
+    fun proactivelyShiftsAwayFromProviderAt80PercentTokenBudget() = runTest {
+        val now = 2_000_000L
+        val store = InMemoryStore(
+            keys = mapOf(
+                LlmProviderType.GROQ to "gsk_valid_key_12345",
+                LlmProviderType.GEMINI to "AIzaFakeKey1234567890"
+            ),
+            priority = listOf(LlmProviderType.GROQ, LlmProviderType.GEMINI)
+        )
+        val tracker = TokenBudgetTracker(clockMs = { now })
+        // Groq conservative budget is 12,000 TPM -> 9,400 used + ~950 est > 9,600 (80% threshold!)
+        tracker.recordUsage(
+            LlmProviderType.GROQ,
+            TokenUsage(promptTokens = 9000, completionTokens = 400, totalTokens = 9400, cachedTokens = 1200)
+        )
+
+        val router = ModelRouter(
+            store = store,
+            clockMs = { now },
+            tokenBudgetTracker = tracker,
+            providerExecutor = { provider ->
+                object : LlmProvider {
+                    override suspend fun nextAction(config: ProviderConfig, request: AgentRequest): LlmResult {
+                        return LlmResult.Success(
+                            rawResponse = "{}",
+                            action = AgentAction("ok", AgentActionType.DONE, speakMessage = "OK"),
+                            usedProvider = provider,
+                            usedModel = config.model,
+                            usage = TokenUsage(promptTokens = 520, completionTokens = 60, totalTokens = 580, cachedTokens = 300)
+                        )
+                    }
+                    override suspend fun listModels(config: ProviderConfig) = Result.success(emptyList<DiscoveredModel>())
+                    override suspend fun testConnection(config: ProviderConfig) = Result.success("OK")
+                }
+            }
+        )
+
+        val res = router.executeWithFailover(fakeRequest(), requireVision = false)
+        assertTrue(res is LlmResult.Success)
+        assertEquals(LlmProviderType.GEMINI, (res as LlmResult.Success).usedProvider)
+        assertEquals(9980, tracker.sessionTotals().totalTokens)
+        assertEquals(1500, tracker.sessionTotals().cachedTokens)
+    }
 }

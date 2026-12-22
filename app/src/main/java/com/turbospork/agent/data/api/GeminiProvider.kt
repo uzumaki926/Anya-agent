@@ -244,8 +244,9 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
                     }
                     else -> {
                         val text = extractText(body)
+                        val usage = extractUsage(body)
                         ActionParser.parse(text, screenWidth, screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GEMINI, model) },
+                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GEMINI, model, usage) },
                             onFailure = {
                                 LlmResult.Error(
                                     code = 422,
@@ -263,6 +264,20 @@ class GeminiProvider(private val client: OkHttpClient) : LlmProvider {
             LlmResult.ServerSpike(0, LlmClient.sanitizeError("Network timeout/drop: ${e.message}", apiKey))
         } catch (e: Exception) {
             LlmResult.Error(-1, LlmClient.sanitizeError("Gemini error: ${e.message}", apiKey), recoverable = false)
+        }
+    }
+
+    private fun extractUsage(body: String): TokenUsage {
+        return try {
+            val meta = JSONObject(body).optJSONObject("usageMetadata") ?: return TokenUsage()
+            TokenUsage(
+                promptTokens = meta.optInt("promptTokenCount", 0),
+                completionTokens = meta.optInt("candidatesTokenCount", 0),
+                totalTokens = meta.optInt("totalTokenCount", 0),
+                cachedTokens = meta.optInt("cachedContentTokenCount", 0)
+            )
+        } catch (_: Exception) {
+            TokenUsage()
         }
     }
 

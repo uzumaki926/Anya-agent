@@ -151,4 +151,72 @@ class PrivacySanitizerTest {
         assertTrue(full.startsWith("["))
         assertTrue(full.contains("\"A\""))
     }
+
+    @Test
+    fun compactScreenLinesKeepViewIdHintAndTolerateSmallScroll() {
+        val raw = listOf(
+            PrivacySanitizer.RawUiNode(
+                className = "android.widget.ImageButton",
+                viewId = "com.nemo.vidmate:id/search_btn",
+                text = null,
+                contentDescription = "Search",
+                hintText = null,
+                isPassword = false,
+                inputType = 0,
+                isClickable = true,
+                isEditable = false,
+                isFocused = false,
+                left = 900,
+                top = 100,
+                right = 996,
+                bottom = 196
+            ),
+            PrivacySanitizer.RawUiNode(
+                className = "android.widget.EditText",
+                viewId = "com.nemo.vidmate:id/search_input",
+                text = null,
+                contentDescription = null,
+                hintText = "Search videos",
+                isPassword = false,
+                inputType = 1,
+                isClickable = true,
+                isEditable = true,
+                isFocused = true,
+                left = 40,
+                top = 100,
+                right = 880,
+                bottom = 196
+            )
+        )
+        val (sanitized, _) = PrivacySanitizer.sanitizeNodes(raw)
+        val lines = PrivacySanitizer.toCompactScreenLines(sanitized, includeBounds = false)
+        assertTrue(lines.contains("0|ibtn|id:search_btn|d:\"Search\""))
+        assertTrue(lines.contains("1|inp|id:search_input|h:\"Search videos\"|foc"))
+        assertFalse(lines.contains("@"))
+
+        // 20px vertical shift within same 80px row bucket -> UI_UNCHANGED!
+        val shifted = sanitized.map { it.copy(top = it.top + 20) }
+        assertTrue(PrivacySanitizer.diffUiNodesLines(sanitized, shifted) == "UI_UNCHANGED")
+
+        // Unlabeled icon ratio detects custom icon-only bars
+        val blankClickables = (0..3).map { idx ->
+            PrivacySanitizer.SanitizedUiNode(
+                index = idx,
+                shortClass = "ImageView",
+                viewId = null,
+                text = null,
+                desc = null,
+                hint = null,
+                left = idx * 100,
+                top = 200,
+                width = 80,
+                height = 80,
+                clickable = true,
+                editable = false,
+                focused = false,
+                wasRedacted = false
+            )
+        }
+        assertTrue(PrivacySanitizer.unlabeledClickableRatio(blankClickables) >= 0.99f)
+    }
 }

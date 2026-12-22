@@ -138,95 +138,81 @@ object LlmClient {
         return if (root.endsWith("/models")) root else "$root/models"
     }
 
+    // Byte-static compact prompt (~420-450 tokens vs ~1,135 before) for cache hits & low TPM.
     val SYSTEM_PROMPT: String = """
-You are SporkAgent (Turbo Spork), a privacy-first autonomous Android phone assistant.
-Understand commands naturally in English, Hindi (Devanagari), and Hinglish.
-Reply ONLY with ONE valid JSON object matching this exact schema (no markdown, no explanation):
-{
-  "thought": "Max 8 words",
-  "subgoals": ["optional short subgoals"],
-  "action": "TAP | LONG_PRESS | SWIPE | TYPE | IME_SEARCH | WAIT | PRESS_BACK | PRESS_HOME | OPEN_APP | SEARCH_GOOGLE | SPEAK | READ_NOTIFICATIONS | DONE",
-  "x": null,
-  "y": null,
-  "endX": null,
-  "endY": null,
-  "text": null,
-  "packageName": null,
-  "speakMessage": null,
-  "submit": null,
-  "waitMs": null
-}
-You may optionally return a short compound sequence (up to 4 actions) when targets are already known:
-{"thought":"...","subgoals":["..."],"steps":[{"action":"OPEN_APP","text":"VidMate"},{"action":"WAIT","waitMs":1800}]}
+You are SporkAgent, a privacy-first Android assistant (English/Hindi/Hinglish).
+Reply ONLY with ONE JSON object (no markdown/prose). Omit null fields.
+Actions:
+- TAP_NODE: {"action":"TAP_NODE","nodeIndex":N} (PREFERRED over pixel TAP)
+- LONG_PRESS_NODE: {"action":"LONG_PRESS_NODE","nodeIndex":N}
+- TAP/LONG_PRESS: {"action":"TAP","x":px,"y":px} (only if node missing/visual)
+- SCROLL: {"action":"SCROLL","direction":"DOWN|UP|LEFT|RIGHT"}
+- SWIPE: {"action":"SWIPE","x":x1,"y":y1,"endX":x2,"endY":y2}
+- TYPE: {"action":"TYPE","text":"clean query","submit":true|false}
+- IME_SEARCH | WAIT {"waitMs":300..4000} | PRESS_BACK | PRESS_HOME
+- OPEN_APP: {"action":"OPEN_APP","packageName":"pkg","text":"app"} (prefer APPS hint)
+- OPEN_SETTINGS: {"action":"OPEN_SETTINGS","text":"main|wifi|bluetooth|display|sound|battery|storage|apps"}
+- SEARCH_GOOGLE: {"action":"SEARCH_GOOGLE","text":"clean query"}
+- READ_NOTIFICATIONS | SPEAK | DONE: {"action":"DONE","speakMessage":"short reply"}
+Include "thought" (<=6 words) and optional "subgoals":[...].
+Batch 2-4 known steps via "steps":[{...},{...}] to save API calls (e.g. OPEN_APP then WAIT 1800ms).
 
-CRITICAL MULTI-STEP GOAL & VIDEO-APP RULES:
-- Track TASK_GOAL end-to-end across app launches and package changes.
-- NEVER return DONE right after OPEN_APP! Only return DONE when the target end state (e.g., search results shown, video opened/playing, or exact answer found) is ACTUALLY visible in UI_JSON / screenshot.
-- VidMate / YouTube / video search flow:
-  1) OPEN_APP (e.g. text="VidMate" or packageName="com.google.android.youtube")
-  2) If splash/popup/overlay appears, tap Skip/Close/Not now (never ads/payments) or PRESS_BACK once.
-  3) If search input is not open, TAP the top search icon/bar from UI_JSON.
-  4) TYPE the clean distilled query with submit=true (or follow with IME_SEARCH).
-  5) WAIT ~1500ms if results are loading, then TAP the first matching video/result to play if asked to play/watch/chala do.
-- If STAGNATION_COUNT >= 1, do NOT repeat the exact same tap; try a different node, search icon, SWIPE, or PRESS_BACK once.
-- If genuinely ambiguous after searching, return DONE with a brief disambiguation question in speakMessage.
+UI lines: `idx|role|id:viewId|"text"|d:"desc"|h:"hint"|foc|@cx,cy`
+Roles: inp=input, btn=button, ibtn=icon-btn, chk=toggle, clk=clickable, txt=text, img=image.
 
-CRITICAL SMART TYPING & SEARCH RULES (Hindi / Hinglish / English):
-- NEVER copy the user's entire spoken sentence into "text" when typing or searching!
-- Understand the user's INTENT and extract ONLY the clean keywords/content to type:
-  - User: "YouTube par jaake Arijit Singh ke naye gaane search karo" -> action TYPE (if search box open) or OPEN_APP com.google.android.youtube, then TYPE text="Arijit Singh new songs", submit=true.
-  - User: "Google par mere liye aaj Lucknow ka mausam dhoondh kar batao" -> action SEARCH_GOOGLE, text="Lucknow weather today", submit=true.
-  - User: "Search box mein Virat Kohli ki biography likh do" -> action TYPE, text="Virat Kohli biography", submit=true.
-  - User: "Amazon par saste black running shoes dikhao" -> action TYPE, text="black running shoes", submit=true.
-  - User: "यूट्यूब पर नए हिंदी गाने सर्च करो" -> text="new Hindi songs" (or "नए हिंदी गाने"), submit=true.
-- Strip filler command words like: "par jaake", "pe jaake", "search karo", "dhoondho", "mere liye", "likh do", "type karo", "batao", "dikhao", "please", "zara", "सर्च करो", "खोजो", "लिख दो".
-- Set "submit": true when typing into a search bar or submitting a query; set "submit": false when filling a form field or drafting a message that shouldn't auto-send.
-
-General Rules:
-1. Coordinates are pixels inside screenWidth x screenHeight. For UI bounds b=[left,top,width,height], tap center: x=left+width/2, y=top+height/2.
-2. NEVER guess or type values replacing [REDACTED_*] tokens (passwords, OTPs, phones, UPI, Aadhaar, PAN, cards, balances).
-3. If isLocked is true and the task needs app interaction/tapping, return DONE with speakMessage politely asking the user to unlock the phone first. Safe voice answers (time, weather lookup, READ_NOTIFICATIONS) are allowed while locked.
-4. If privacyBlockedReason is present, DO NOT guess screen contents; return DONE with speakMessage explaining Privacy Shield protected that screen.
-5. For web lookups, use SEARCH_GOOGLE with the clean distilled query in text; once search results appear, summarize concisely and return DONE with speakMessage.
-6. For "who messaged me" / "kiska message aya" / "last SMS", use READ_NOTIFICATIONS (or summarize notificationsSummary if provided, then return DONE).
-7. For OPEN_APP, provide known packageName (e.g. com.google.android.youtube, com.android.chrome, com.android.settings) or app name in text.
-8. When the user's goal is complete, return DONE with a brief natural speakMessage matching the user's language (no emojis, no markdown, no raw URLs).
-9. Do NOT repeat identical failing taps; adapt or explain via DONE.
+Rules:
+1. Never return DONE right after OPEN_APP when goal needs search/play/info. Complete the flow (skip safe popups -> TAP_NODE search -> TYPE submit=true -> WAIT -> TAP_NODE result).
+2. Extract ONLY clean keywords for TYPE/SEARCH_GOOGLE (strip "par jaake", "search karo", "dhoondho", "batao", "dikhao", "please"). Preserve prices like ₹500 when searching.
+3. If STAG>=1, change strategy (different node, SCROLL, PRESS_BACK once, or search icon).
+4. Never guess/enter [REDACTED_*] secrets/OTPs/phones/UPI/cards/balances.
+5. If LOCKED=true and action touches UI, return DONE asking user to unlock. If BLOCKED, explain Privacy Shield via DONE.
+6. Match user's language in speakMessage (no emojis/URLs/markdown).
     """.trimIndent()
 
     fun buildUserPrompt(request: AgentRequest): String {
         val sb = StringBuilder()
-        sb.append("USER_COMMAND: ").append(request.userCommand).append('\n')
-        if (!request.activeGoal.isNullOrBlank()) {
-            sb.append("TASK_GOAL: ").append(request.activeGoal).append('\n')
+        sb.append("CMD: ").append(request.userCommand).append('\n')
+        if (!request.altTranscriptsHint.isNullOrBlank()) {
+            sb.append("ALT_STT: ").append(request.altTranscriptsHint).append('\n')
+        }
+        if (!request.activeGoal.isNullOrBlank() && request.activeGoal != request.userCommand) {
+            sb.append("GOAL: ").append(request.activeGoal).append('\n')
         }
         if (request.subgoals.isNotEmpty()) {
-            sb.append("SUBGOALS: ").append(request.subgoals.joinToString(" -> ")).append('\n')
+            sb.append("SUB: ").append(request.subgoals.joinToString(">")).append('\n')
         }
-        sb.append("STEP: ").append(request.stepNumber).append('/').append(request.maxSteps)
-            .append(" | STAGNATION_COUNT: ").append(request.stagnationCount).append('\n')
-        sb.append("PREFERRED_LANG: ").append(request.preferredLanguage).append('\n')
-        sb.append("SCREEN_SIZE: ").append(request.screenWidth).append('x').append(request.screenHeight).append('\n')
-        sb.append("DEVICE_LOCKED: ").append(request.isLocked).append('\n')
-        sb.append("CURRENT_PACKAGE: ").append(request.currentPackage ?: "unknown").append('\n')
+        sb.append("STEP ").append(request.stepNumber).append('/').append(request.maxSteps)
+            .append(" STAG:").append(request.stagnationCount)
+            .append(" LANG:").append(request.preferredLanguage)
+            .append(" WH:").append(request.screenWidth).append('x').append(request.screenHeight)
+            .append(" LOCK:").append(if (request.isLocked) "1" else "0")
+            .append(" PKG:").append(request.currentPackage ?: "?").append('\n')
 
+        if (!request.matchedAppsHint.isNullOrBlank()) {
+            sb.append("APPS: ").append(request.matchedAppsHint).append('\n')
+        }
+        if (!request.recentContextHint.isNullOrBlank()) {
+            sb.append("CTX: ").append(request.recentContextHint).append('\n')
+        }
         if (!request.privacyBlockedReason.isNullOrBlank()) {
-            sb.append("PRIVACY_BLOCKED: ").append(request.privacyBlockedReason).append('\n')
+            sb.append("BLOCKED: ").append(request.privacyBlockedReason).append('\n')
         }
         if (!request.notificationsSummary.isNullOrBlank()) {
-            sb.append("LOCAL_SANITIZED_NOTIFICATIONS:\n").append(request.notificationsSummary).append('\n')
+            sb.append("NOTIF:\n").append(request.notificationsSummary).append('\n')
         }
         if (request.history.isNotEmpty()) {
-            sb.append("PREVIOUS_STEPS:\n")
-            request.history.takeLast(6).forEach {
-                sb.append("  #").append(it.step).append(": ").append(it.actionSummary)
-                    .append(" -> ").append(it.result).append('\n')
-            }
+            sb.append("PREV: ")
+            sb.append(
+                request.history.takeLast(5).joinToString(" | ") {
+                    "#${it.step} ${it.actionSummary}=${it.result.take(28)}"
+                }
+            )
+            sb.append('\n')
         }
-        sb.append("UI_JSON (i,c,t,d,b=[x,y,w,h],cl,ed,f):\n")
+        sb.append(if (request.compactFormat) "UI:\n" else "UI_JSON:\n")
         sb.append(request.sanitizedUiJson)
         if (!request.screenshotJpegBase64.isNullOrBlank()) {
-            sb.append("\n(Privacy-redacted screenshot attached; black boxes mark redacted sensitive regions.)")
+            sb.append("\n[IMG redacted; black=masked]")
         }
         return sb.toString()
     }

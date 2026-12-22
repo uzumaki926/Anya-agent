@@ -139,23 +139,36 @@ data class ProviderHealthSnapshot(
 
 enum class AgentActionType {
     TAP,
+    TAP_NODE,
     LONG_PRESS,
+    LONG_PRESS_NODE,
     SWIPE,
+    SCROLL,
     TYPE,
     IME_SEARCH,
     WAIT,
     PRESS_BACK,
     PRESS_HOME,
     OPEN_APP,
+    OPEN_SETTINGS,
     SEARCH_GOOGLE,
     SPEAK,
     READ_NOTIFICATIONS,
     DONE
 }
 
+data class TokenUsage(
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val totalTokens: Int = 0,
+    val cachedTokens: Int = 0
+)
+
 data class AgentAction(
     val thought: String,
     val action: AgentActionType,
+    val nodeIndex: Int? = null,
+    val direction: String? = null,
     val x: Int? = null,
     val y: Int? = null,
     val endX: Int? = null,
@@ -191,7 +204,11 @@ data class AgentRequest(
     val preferredLanguage: String = "en-IN",
     val activeGoal: String? = null,
     val subgoals: List<String> = emptyList(),
-    val stagnationCount: Int = 0
+    val stagnationCount: Int = 0,
+    val matchedAppsHint: String? = null,
+    val recentContextHint: String? = null,
+    val altTranscriptsHint: String? = null,
+    val compactFormat: Boolean = true
 )
 
 sealed class LlmResult {
@@ -199,7 +216,8 @@ sealed class LlmResult {
         val rawResponse: String,
         val action: AgentAction,
         val usedProvider: LlmProviderType? = null,
-        val usedModel: String? = null
+        val usedModel: String? = null,
+        val usage: TokenUsage = TokenUsage()
     ) : LlmResult()
 
     data class RateLimited(val retryAfterSeconds: Long, val message: String) : LlmResult()

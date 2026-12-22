@@ -60,6 +60,33 @@ object IntentNormalizer {
         Regex("""(?i)\bspoti\s+fy\b""") to "Spotify",
         Regex("""(?i)\bflip\s+kart\b""") to "Flipkart",
         Regex("""(?i)\bmx\s+player\b""") to "MX Player",
+        Regex("""(?i)\bjio\s*cinema\b""") to "JioCinema",
+        Regex("""(?i)\bmee\s*sho\b""") to "Meesho",
+        Regex("""(?i)\bzo\s*mato\b""") to "Zomato",
+        Regex("""(?i)\bswig\s*gy\b""") to "Swiggy",
+        Regex("""(?i)\bmynt\s*ra\b""") to "Myntra",
+        Regex("""(?i)\bblin\s*kit\b""") to "Blinkit",
+        Regex("""(?i)\bzep\s*to\b""") to "Zepto",
+        Regex("""(?i)\bama\s+zon\b""") to "Amazon",
+        // Devanagari app names -> canonical launcher label for fuzzy match
+        Regex("""विडमेट|विड\s*मेट""") to "VidMate",
+        Regex("""यूट्यूब|यू\s*ट्यूब""") to "YouTube",
+        Regex("""व्हाट्सएप|व्हाट्स\s*एप""") to "WhatsApp",
+        Regex("""इंस्टाग्राम""") to "Instagram",
+        Regex("""फेसबुक""") to "Facebook",
+        Regex("""गूगल""") to "Google",
+        Regex("""क्रोम""") to "Chrome",
+        Regex("""अमेज़न|अमेजन""") to "Amazon",
+        Regex("""फ्लिपकार्ट""") to "Flipkart",
+        Regex("""मीशो""") to "Meesho",
+        Regex("""ज़ोमैटो|जोमैटो""") to "Zomato",
+        Regex("""स्विगी""") to "Swiggy",
+        Regex("""जियो\s*सिनेमा|जिओ\s*सिनेमा""") to "JioCinema",
+        Regex("""हॉटस्टार""") to "Hotstar",
+        Regex("""स्पॉटिफाई""") to "Spotify",
+        Regex("""टेलीग्राम""") to "Telegram",
+        Regex("""प्ले\s*स्टोर""") to "Play Store",
+        Regex("""सेटिंग्स|सेटिंग""") to "Settings",
         // Common academic / Hindi-English ASR spelling slips
         Regex("""(?i)\bdiff(?:er|r)?e?nt(?:ia|a|e)l\b""") to "differential",
         Regex("""(?i)\bdifferencial\b""") to "differential",
@@ -133,5 +160,32 @@ object IntentNormalizer {
     fun compactGoalLabel(goal: String, maxLen: Int = 28): String {
         val clean = goal.trim().replace(Regex("""\s+"""), " ")
         return if (clean.length <= maxLen) clean else clean.take(maxLen - 1).trimEnd() + "…"
+    }
+
+    /**
+     * Picks the best transcript from top-N SpeechRecognizer alternatives by favoring normalized
+     * candidates that match known installed apps or clear action markers.
+     */
+    fun pickBestTranscript(
+        alternatives: List<String>,
+        matchesKnownApp: (String) -> Boolean = { false }
+    ): Pair<String, List<String>> {
+        val cleaned = alternatives
+            .map { normalizeTranscript(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+        if (cleaned.isEmpty()) return "" to emptyList()
+        if (cleaned.size == 1) return cleaned.first() to emptyList()
+
+        val scored = cleaned.mapIndexed { idx, candidate ->
+            var score = (cleaned.size - idx) * 2
+            if (matchesKnownApp(candidate)) score += 12
+            if (requiresPostOpenAction(candidate)) score += 3
+            candidate to score
+        }.sortedByDescending { it.second }
+
+        val best = scored.first().first
+        val alts = scored.drop(1).map { it.first }.take(2)
+        return best to alts
     }
 }

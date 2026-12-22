@@ -165,8 +165,9 @@ class GroqProvider(private val client: OkHttpClient) : LlmProvider {
                     }
                     else -> {
                         val text = extractContent(body)
+                        val usage = OpenAICompatProvider.extractOpenAiUsage(body)
                         ActionParser.parse(text, request.screenWidth, request.screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GROQ, model) },
+                            onSuccess = { LlmResult.Success(text, it, LlmProviderType.GROQ, model, usage) },
                             onFailure = {
                                 LlmResult.Error(
                                     422,

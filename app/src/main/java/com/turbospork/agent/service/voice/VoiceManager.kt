@@ -49,7 +49,8 @@ class VoiceManager(
     private val context: Context,
     private val onTranscript: (String) -> Unit,
     private val onBargeIn: () -> Unit = {},
-    private val onVoiceError: (String) -> Unit = {}
+    private val onVoiceError: (String) -> Unit = {},
+    private val onTranscriptWithAlternatives: ((List<String>) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -82,6 +83,9 @@ class VoiceManager(
 
     @Volatile
     private var preferBluetoothAudio = true
+
+    @Volatile
+    private var preferOnlineSpeech = true
 
     @Volatile
     private var continuousEnabled = false
@@ -266,6 +270,17 @@ class VoiceManager(
     fun setLanguage(langTag: String) {
         currentLanguageTag = langTag.ifBlank { "en-IN" }
         ttsManager.setLanguage(currentLanguageTag)
+    }
+
+    fun setPreferOnlineSpeech(enabled: Boolean) {
+        if (preferOnlineSpeech != enabled) {
+            preferOnlineSpeech = enabled
+            mainHandler.post {
+                if (!isCurrentlyListening) {
+                    destroyRecognizer()
+                }
+            }
+        }
     }
 
     fun setPreferBluetoothAudio(enabled: Boolean) {
@@ -692,11 +707,11 @@ class VoiceManager(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, currentLanguageTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, currentLanguageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, usingOnDevice)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
         }
 
         try {
@@ -722,8 +737,11 @@ class VoiceManager(
 
     private fun createRecognizer() {
         try {
-            val useOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+            // Online speech recognition gives far better Hinglish/code-mixed accuracy when enabled.
+            // Falls back cleanly to on-device if offline or if network/server errors occur.
+            val useOnDevice = !preferOnlineSpeech && onDeviceAvailable
             usingOnDevice = useOnDevice
             speechRecognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
@@ -804,6 +822,26 @@ class VoiceManager(
                     return
                 }
 
+                // Online Hinglish recognizer fallback -> on-device when offline/network error
+                if (!usingOnDevice &&
+                    preferOnlineSpeech &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext) &&
+                    (error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_SERVER)
+                ) {
+                    usingOnDevice = true
+                    try {
+                        destroyRecognizer()
+                        speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+                    } catch (_: Exception) {
+                        usingOnDevice = false
+                    }
+                    scheduleRestart(nextNoMatchBackoffMs())
+                    return
+                }
+
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -851,10 +889,11 @@ class VoiceManager(
                 _partialText.value = ""
                 consecutiveErrors = 0
 
-                val transcript = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
+                val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?.take(3)
                     .orEmpty()
+                val transcript = alternatives.firstOrNull().orEmpty()
 
                 if (testModeActive) {
                     testModeActive = false
@@ -879,8 +918,13 @@ class VoiceManager(
                     if (_micState.value == MicState.SPEAKING_TTS && ttsManager.isSpeaking.value) {
                         triggerBargeInInternal(notifyController = true)
                     }
-                    // Dispatch command; AgentController will immediately transition to EXECUTING_TASK
-                    onTranscript(transcript)
+                    // Dispatch top-3 alternatives so IntentNormalizer + AppDirectory pick best match
+                    val altCb = onTranscriptWithAlternatives
+                    if (altCb != null && alternatives.size > 1) {
+                        altCb(alternatives)
+                    } else {
+                        onTranscript(transcript)
+                    }
                 } else if (continuousEnabled && !isPausedByUser && _micState.value != MicState.EXECUTING_TASK) {
                     scheduleRestart(nextNoMatchBackoffMs())
                 }

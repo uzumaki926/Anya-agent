@@ -82,6 +82,15 @@ class AgentController(
     @Volatile
     private var voiceManager: VoiceManager? = null
 
+    private val appDirectory = AppDirectory(context)
+    private val sessionLogStore = SessionLogStore(context)
+    private val recentTurns = ArrayDeque<TurnMemory>()
+    private var lastLocalFastAction: LocalFastAction? = null
+    private var pendingAltTranscripts: List<String> = emptyList()
+    private var lastVisibleNodes: List<PrivacySanitizer.SanitizedUiNode> = emptyList()
+    private var lastVisibleScreenHeight: Int = 1920
+    private var openAppFailedInSession: Boolean = false
+
     // Per-task delta state (flushed ONLY on clearTaskSession() or privacy block)
     private var prevSanitizedNodes: List<PrivacySanitizer.SanitizedUiNode>? = null
     private var prevPackageName: String? = null
@@ -97,7 +106,9 @@ class AgentController(
             providerHealthList = modelRouter.healthSnapshots.value,
             activeRouteLabel = modelRouter.activeRouteLabel.value,
             captureModeLabel = screenCaptureManager.captureMode.value.label,
-            captureBlockedBanner = screenCaptureManager.blockedBanner.value
+            captureBlockedBanner = screenCaptureManager.blockedBanner.value,
+            persistedSessionsCount = sessionLogStore.count(),
+            recentSessions = sessionLogStore.loadRecent(10)
         )
     )
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
@@ -129,6 +140,7 @@ class AgentController(
         voiceManager = manager
         manager.setLanguage(keystoreManager.getSpeechLanguage())
         manager.setPreferBluetoothAudio(keystoreManager.isPreferBluetoothAudio())
+        manager.setPreferOnlineSpeech(keystoreManager.isPreferOnlineSpeech())
         _uiState.update {
             it.copy(
                 btDiagnostics = manager.refreshDiagnostics(),
@@ -165,6 +177,8 @@ class AgentController(
         modelRouter.refreshHealthSnapshots()
         voiceManager?.setLanguage(keystoreManager.getSpeechLanguage())
         voiceManager?.setPreferBluetoothAudio(keystoreManager.isPreferBluetoothAudio())
+        voiceManager?.setPreferOnlineSpeech(keystoreManager.isPreferOnlineSpeech())
+        syncTokenStats()
         _uiState.update {
             it.copy(
                 maxSteps = keystoreManager.getMaxSteps(),
@@ -319,6 +333,10 @@ class AgentController(
 
     fun emergencyStop() {
         cancelActiveLoopAndClearSession("explicit_stop")
+        recentTurns.clear()
+        lastLocalFastAction = null
+        lastVisibleNodes = emptyList()
+        pendingAltTranscripts = emptyList()
         voiceManager?.stopSpeaking()
         unlockMicAfterTask()
         _uiState.update {
@@ -345,6 +363,7 @@ class AgentController(
         lastActionHash = 0
         forceFullUiDumpNextStep = false
         forceScreenshotNextStep = false
+        openAppFailedInSession = false
         FloatingOverlayService.hideConfirmDialog()
         FloatingOverlayService.hideTapIndicator()
         _uiState.update {
@@ -403,16 +422,41 @@ class AgentController(
     }
 
     fun clearLogs() {
-        _uiState.update { it.copy(logs = emptyList(), lastError = null) }
+        sessionLogStore.clear()
+        _uiState.update {
+            it.copy(
+                logs = emptyList(),
+                lastError = null,
+                persistedSessionsCount = 0,
+                recentSessions = emptyList()
+            )
+        }
+    }
+
+    fun handleUserCommandAlternatives(rawAlternatives: List<String>) {
+        val sanitizedAlts = rawAlternatives.map {
+            PrivacySanitizer.sanitizeText(it.trim(), maskCurrencyAmounts = false)
+        }.filter { it.isNotBlank() }
+        if (sanitizedAlts.isEmpty()) return
+
+        val (best, alts) = IntentNormalizer.pickBestTranscript(sanitizedAlts) { candidate ->
+            appDirectory.matchTopApps(candidate, limit = 1).isNotEmpty()
+        }
+        pendingAltTranscripts = alts
+        handleUserCommand(best)
     }
 
     fun handleUserCommand(rawCommand: String) {
         val rawTrimmed = rawCommand.trim()
         if (rawTrimmed.isEmpty()) return
 
-        val sanitizedRaw = PrivacySanitizer.sanitizeText(rawTrimmed, maskCurrencyAmounts = true)
+        // Preserve user-spoken prices like "₹500 ke under shoes" while STILL redacting OTPs,
+        // passwords, API keys, cards, CVV, PIN, UPI IDs, PAN, IFSC, Aadhaar, accounts & phones!
+        val sanitizedRaw = PrivacySanitizer.sanitizeText(rawTrimmed, maskCurrencyAmounts = false)
         val normalized = IntentNormalizer.normalizeTranscript(sanitizedRaw)
         val lower = normalized.lowercase(Locale.ROOT)
+        val capturedAlts = pendingAltTranscripts
+        pendingAltTranscripts = emptyList()
 
         if (_uiState.value.pendingConfirmation != null) {
             if (isAffirmative(lower)) {
@@ -446,7 +490,7 @@ class AgentController(
         _uiState.update { it.copy(lastTranscript = cleanDisplay, lastError = null) }
         addLog("Goal", cleanDisplay, AgentStatus.THINKING)
 
-        // Brand-new command replaces any prior TaskSession & HARD-LOCKS mic during execution
+        // Brand-new command replaces active TaskSession & HARD-LOCKS mic during execution
         cancelActiveLoopAndClearSession("new_command")
         voiceManager?.stopSpeaking()
         voiceManager?.setMicState(MicState.EXECUTING_TASK)
@@ -465,20 +509,22 @@ class AgentController(
         activeTaskJob = scope.launch {
             var speakingFinalReply = false
             try {
-                if (tryHandleOfflineShortcut(lower)) {
+                if (tryHandleOfflineShortcut(normalized, lower)) {
                     speakingFinalReply = true
                     return@launch
                 }
-                speakingFinalReply = runAutonomousLoop(newSession)
+                speakingFinalReply = runAutonomousLoop(newSession, capturedAlts)
             } catch (_: CancellationException) {
                 safeLogTask("CANCELLED goal=\"$normalized\"")
             } catch (e: Exception) {
                 val msg = redactSafe(e.message ?: "Unexpected agent error")
                 _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = msg, currentThought = msg) }
                 addLog("Error", msg, AgentStatus.ERROR)
+                persistSession(newSession, "ERROR", 0, 0, "", "", msg)
                 speakingFinalReply = true
                 speakAndResume("Error: ${msg.take(100)}")
             } finally {
+                syncTokenStats()
                 if (!speakingFinalReply) {
                     unlockMicAfterTask()
                 }
@@ -487,139 +533,214 @@ class AgentController(
     }
 
     /**
-     * Zero-API offline shortcuts (<5ms local execution).
+     * Zero-API, zero-token chained local fast-path (<150ms):
+     * Handles single & chained (`then` / `aur phir`) commands, scrolling, follow-ups (`thoda aur`),
+     * settings sections, numbered taps (`tap 7`), ordinals (`doosra wala`), and pure app launches.
      */
-    private suspend fun tryHandleOfflineShortcut(lower: String): Boolean {
+    private suspend fun tryHandleOfflineShortcut(normalized: String, lower: String): Boolean {
+        val actions = LocalCommandRouter.parseChained(normalized, lastLocalFastAction)
+        if (actions.isEmpty()) return false
+
+        // Validate pure OpenAppByName matches locally before claiming fast-path (else let LLM handle)
+        if (actions.any { it is LocalFastAction.OpenAppByName && appDirectory.findConfidentMatch(it.appName) == null }) {
+            return false
+        }
+
         val a11y = ScreenControlAccessibilityService.instance
+        val spokenSummaries = mutableListOf<String>()
 
-        if (lower == "status" || lower.contains("agent status") || lower.contains("kya chal raha") ||
-            lower.contains("what's your status") || lower.contains("what is your status")
-        ) {
-            val s = _uiState.value
-            val bt = if (s.btDiagnostics.btMicRouteActive) "Bluetooth mic active" else "Fallback mic"
-            val mode = s.captureModeLabel
-            val route = s.activeRouteLabel
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            finishWithSpeech("Ready. $bt, $mode mode. Route: $route.")
-            return true
-        }
-
-        if (lower == "test bt" || lower.contains("bluetooth test") || lower.contains("test bluetooth") ||
-            lower.contains("bt test")
-        ) {
-            clearSessionOnly("bt_test")
-            activeTaskJob = null
-            if (voiceManager == null) {
-                finishWithSpeech("Start Agent Service first to run Bluetooth audio test.")
-            } else {
-                addLog("BT Test", "Running Bluetooth mic & speaker test", AgentStatus.SPEAKING)
-                voiceManager?.runBluetoothAudioTest()
+        for ((idx, act) in actions.withIndex()) {
+            when (act) {
+                is LocalFastAction.Status -> {
+                    val s = _uiState.value
+                    val bt = if (s.btDiagnostics.btMicRouteActive) "Bluetooth mic active" else "Fallback mic"
+                    spokenSummaries.add("Ready. $bt, ${s.captureModeLabel}. Route: ${s.activeRouteLabel}.")
+                }
+                is LocalFastAction.TestBluetooth -> {
+                    clearSessionOnly("bt_test")
+                    activeTaskJob = null
+                    modelRouter.tokenBudgetTracker.recordLocalCallSaved(1)
+                    if (voiceManager == null) {
+                        finishWithSpeech("Start Agent Service first to run Bluetooth audio test.")
+                    } else {
+                        addLog("BT Test", "Running Bluetooth mic & speaker test", AgentStatus.SPEAKING)
+                        voiceManager?.runBluetoothAudioTest()
+                    }
+                    return true
+                }
+                is LocalFastAction.Time -> {
+                    val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                    spokenSummaries.add("Abhi $timeStr hua hai.")
+                }
+                is LocalFastAction.AdjustVolume -> {
+                    val amDir = when {
+                        act.direction > 0 -> AudioManager.ADJUST_RAISE
+                        act.direction < 0 -> AudioManager.ADJUST_LOWER
+                        else -> AudioManager.ADJUST_TOGGLE_MUTE
+                    }
+                    adjustVolume(amDir)
+                    spokenSummaries.add(
+                        when {
+                            act.direction > 0 -> "Volume badha diya."
+                            act.direction < 0 -> "Volume kam kar diya."
+                            else -> "Mute toggle kar diya."
+                        }
+                    )
+                }
+                is LocalFastAction.OpenSettings -> {
+                    openSettingsSection(act.section)
+                    spokenSummaries.add("${act.section.replaceFirstChar { it.uppercase() }} settings khol di.")
+                }
+                is LocalFastAction.GoHome -> {
+                    if (isDeviceLocked()) {
+                        clearSessionOnly("locked")
+                        activeTaskJob = null
+                        finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
+                        return true
+                    }
+                    if (a11y == null) return false
+                    a11y.performHome()
+                    spokenSummaries.add("Home screen par aa gaye.")
+                }
+                is LocalFastAction.GoBack -> {
+                    if (isDeviceLocked()) {
+                        clearSessionOnly("locked")
+                        activeTaskJob = null
+                        finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
+                        return true
+                    }
+                    if (a11y == null) return false
+                    a11y.performBack()
+                    spokenSummaries.add("Back kar diya.")
+                }
+                is LocalFastAction.Scroll -> {
+                    if (isDeviceLocked()) {
+                        clearSessionOnly("locked")
+                        activeTaskJob = null
+                        finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
+                        return true
+                    }
+                    if (a11y == null) return false
+                    val ok = a11y.performScroll(act.direction)
+                    if (!ok) return false
+                    spokenSummaries.add("Scroll ${act.direction.lowercase(Locale.ROOT)} kar diya.")
+                }
+                is LocalFastAction.OpenAppByName -> {
+                    if (isDeviceLocked()) {
+                        clearSessionOnly("locked")
+                        activeTaskJob = null
+                        finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
+                        return true
+                    }
+                    val entry = appDirectory.findConfidentMatch(act.appName) ?: return false
+                    val launched = launchApp(entry.packageName, entry.label)
+                    if (!launched) return false
+                    spokenSummaries.add("${entry.label} khol diya.")
+                }
+                is LocalFastAction.TapNodeIndex -> {
+                    if (isDeviceLocked() || a11y == null) return false
+                    val target = lastVisibleNodes.firstOrNull { it.index == act.nodeIndex }
+                    if (target == null) {
+                        clearSessionOnly("node_missing")
+                        activeTaskJob = null
+                        finishWithSpeech("Item number ${act.nodeIndex} ab screen par nahi mila.")
+                        return true
+                    }
+                    val label = listOfNotNull(target.text, target.desc, target.viewId).joinToString(" ")
+                    val keyword = AppBlocklist.findDestructiveKeyword(label)
+                    if (keyword != null) {
+                        val dummy = AgentAction("Tap #${act.nodeIndex}", AgentActionType.TAP_NODE, nodeIndex = act.nodeIndex)
+                        if (!requestUserConfirmation(dummy, label, keyword)) {
+                            clearSessionOnly("cancelled")
+                            activeTaskJob = null
+                            finishWithSpeech("Action cancel kar diya gaya.")
+                            return true
+                        }
+                    }
+                    FloatingOverlayService.showTapIndicator(target.centerX, target.centerY)
+                    delay(140L)
+                    a11y.performNodeClick(target, longPress = false)
+                    FloatingOverlayService.hideTapIndicator()
+                    spokenSummaries.add("Item ${act.nodeIndex} tap kar diya.")
+                }
+                is LocalFastAction.TapOrdinal -> {
+                    if (isDeviceLocked() || a11y == null) return false
+                    if (lastVisibleNodes.isEmpty()) {
+                        val snap = a11y.extractUiSnapshot(
+                            keystoreManager.isStrictPrivacyMode(),
+                            keystoreManager.isAllowReadMessages(),
+                            keystoreManager.getCustomBlockedPackages(),
+                            keystoreManager.getOverriddenPackages()
+                        )
+                        if (snap.privacyBlockedReason == null) {
+                            lastVisibleNodes = snap.sanitizedNodes
+                            lastVisibleScreenHeight = snap.screenHeight
+                        }
+                    }
+                    val target = LocalCommandRouter.pickOrdinalNode(lastVisibleNodes, act.ordinalIndex, lastVisibleScreenHeight)
+                        ?: return false
+                    val label = listOfNotNull(target.text, target.desc, target.viewId).joinToString(" ")
+                    val keyword = AppBlocklist.findDestructiveKeyword(label)
+                    if (keyword != null) {
+                        val dummy = AgentAction("Tap item ${act.ordinalIndex + 1}", AgentActionType.TAP_NODE, nodeIndex = target.index)
+                        if (!requestUserConfirmation(dummy, label, keyword)) {
+                            clearSessionOnly("cancelled")
+                            activeTaskJob = null
+                            finishWithSpeech("Action cancel kar diya gaya.")
+                            return true
+                        }
+                    }
+                    FloatingOverlayService.showTapIndicator(target.centerX, target.centerY)
+                    delay(140L)
+                    a11y.performNodeClick(target, longPress = false)
+                    FloatingOverlayService.hideTapIndicator()
+                    spokenSummaries.add("${(target.text ?: target.desc ?: "Item").take(28)} khol diya.")
+                }
+                is LocalFastAction.ReadNotifications -> {
+                    clearSessionOnly("offline_done")
+                    activeTaskJob = null
+                    modelRouter.tokenBudgetTracker.recordLocalCallSaved(1)
+                    if (!keystoreManager.isAllowReadMessages()) {
+                        finishWithSpeech("Privacy Shield on hai. Messages padhne ke liye Privacy Settings mein Allow Reading Messages on kijiye.")
+                        return true
+                    }
+                    if (!SmartNotificationListener.isNotificationAccessEnabled(context)) {
+                        finishWithSpeech("Notification Access enable nahi hai. Setup tab se ise on kijiye.")
+                        return true
+                    }
+                    finishWithSpeech(SmartNotificationListener.formatSpokenSummary(limit = 4, filterSmsOnly = act.smsOnly))
+                    return true
+                }
             }
-            return true
+            lastLocalFastAction = act
+            if (idx < actions.lastIndex) delay(450L)
         }
 
-        if (lower.contains("volume up") || lower.contains("awaaz badhao") || lower.contains("awaj badhao") ||
-            lower.contains("sound badhao")
-        ) {
-            adjustVolume(AudioManager.ADJUST_RAISE)
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            finishWithSpeech("Volume badha diya.")
-            return true
-        }
-        if (lower.contains("volume down") || lower.contains("awaaz kam") || lower.contains("awaj kam") ||
-            lower.contains("sound kam")
-        ) {
-            adjustVolume(AudioManager.ADJUST_LOWER)
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            finishWithSpeech("Volume kam kar diya.")
-            return true
-        }
-
-        if (lower.contains("wifi setting") || lower.contains("wi-fi setting") || lower == "wifi" || lower == "wi-fi") {
-            openSettingsSafe(Settings.ACTION_WIFI_SETTINGS)
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            finishWithSpeech("Wi-Fi settings khol di.")
-            return true
-        }
-        if (lower.contains("bluetooth setting") || lower == "bluetooth") {
-            openSettingsSafe(Settings.ACTION_BLUETOOTH_SETTINGS)
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            finishWithSpeech("Bluetooth settings khol di.")
-            return true
-        }
-
-        if (lower.contains("time kya") || lower.contains("what time") || lower == "time" ||
-            lower.contains("kitne baje") || lower.contains("samay kya")
-        ) {
-            val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            finishWithSpeech("Abhi $timeStr hua hai.")
-            return true
-        }
-
-        if (lower in setOf("go home", "home jao", "home screen", "home")) {
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            if (isDeviceLocked()) {
-                finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
-                return true
-            }
-            if (a11y != null) {
-                a11y.performHome()
-                finishWithSpeech("Home screen par aa gaye.")
-                return true
-            }
-        }
-        if (lower in setOf("go back", "back jao", "peeche jao", "back")) {
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            if (isDeviceLocked()) {
-                finishWithSpeech("Phone lock hai. Pehle unlock kijiye.")
-                return true
-            }
-            if (a11y != null) {
-                a11y.performBack()
-                finishWithSpeech("Back kar diya.")
-                return true
-            }
-        }
-
-        if (isNotificationQuery(lower)) {
-            clearSessionOnly("offline_done")
-            activeTaskJob = null
-            if (!keystoreManager.isAllowReadMessages()) {
-                finishWithSpeech("Privacy Shield on hai. Messages padhne ke liye Privacy Settings mein Allow Reading Messages on kijiye.")
-                return true
-            }
-            if (!SmartNotificationListener.isNotificationAccessEnabled(context)) {
-                finishWithSpeech("Notification Access enable nahi hai. Setup tab se ise on kijiye.")
-                return true
-            }
-            val filterSms = lower.contains("sms") || lower.contains("otp")
-            finishWithSpeech(SmartNotificationListener.formatSpokenSummary(limit = 4, filterSmsOnly = filterSms))
-            return true
-        }
-
-        return false
+        modelRouter.tokenBudgetTracker.recordLocalCallSaved(actions.size)
+        recordTurnMemory(normalized, actions.last().javaClass.simpleName, a11y?.getCurrentRootPackage())
+        clearSessionOnly("offline_done")
+        activeTaskJob = null
+        val reply = spokenSummaries.lastOrNull() ?: "Done."
+        addLog("Local Fast-Path (0 tokens)", "${actions.size} step(s): $reply", AgentStatus.SPEAKING)
+        finishWithSpeech(reply)
+        return true
     }
 
     /**
      * Persistent multi-step autonomous loop. Returns true if final TTS reply is now speaking
      * (so VoiceManager transitions SPEAKING_TTS -> LISTENING_FOR_COMMAND on finish).
      */
-    private suspend fun runAutonomousLoop(initialSession: TaskSession): Boolean {
+    private suspend fun runAutonomousLoop(
+        initialSession: TaskSession,
+        altTranscripts: List<String> = emptyList()
+    ): Boolean {
         if (keystoreManager.getConfiguredProvidersInPriorityOrder().isEmpty()) {
             val msg = "Koi API key configured nahi hai. API tab mein Gemini, Groq, ya OpenRouter ki key add kijiye."
             clearSessionOnly("no_api_key")
             activeTaskJob = null
             _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = msg, currentThought = msg) }
             addLog("Missing Key", msg, AgentStatus.ERROR)
+            persistSession(initialSession, "NO_KEY", 0, 0, "", "", msg)
             speakAndResume(msg)
             return true
         }
@@ -629,6 +750,20 @@ class AgentController(
         val lowerCmd = session.normalizedGoal.lowercase(Locale.ROOT)
         val isVisualQuestion = isVisualQuery(lowerCmd)
         val includeNotifContext = isNotificationQuery(lowerCmd) && keystoreManager.isAllowReadMessages()
+        val startTotals = modelRouter.tokenBudgetTracker.sessionTotals()
+        var lastUsedProviderLabel = ""
+        val altSttHint = if (altTranscripts.isNotEmpty()) {
+            altTranscripts.take(2).joinToString(" | ") { it.take(60) }
+        } else {
+            null
+        }
+        val includeRecentCtx = LocalCommandRouter.isLikelyFollowUp(session.normalizedGoal) ||
+            (recentTurns.lastOrNull()?.let { System.currentTimeMillis() - it.timestampMs <= LocalCommandRouter.FOLLOW_UP_WINDOW_MS } == true)
+        val recentCtxHint = if (includeRecentCtx) {
+            LocalCommandRouter.formatRecentContextHint(recentTurns.toList())
+        } else {
+            null
+        }
 
         var step = 1
         while (step <= session.maxSteps) {
@@ -658,6 +793,14 @@ class AgentController(
             val screenW = snapshot?.screenWidth ?: context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
             val screenH = snapshot?.screenHeight ?: context.resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
+            // Keep latest sanitized nodes for fast-path `tap 7` / `doosra wala` and `TAP_NODE`
+            if (snapshot != null && snapshot.privacyBlockedReason == null) {
+                lastVisibleNodes = snapshot.sanitizedNodes
+                lastVisibleScreenHeight = screenH
+            } else if (snapshot?.privacyBlockedReason != null) {
+                lastVisibleNodes = emptyList()
+            }
+
             // Update lastPackage WITHOUT clearing TaskSession!
             val pkgChanged = snapshot?.packageName != null && snapshot.packageName != session.lastPackage
             if (pkgChanged) {
@@ -682,31 +825,20 @@ class AgentController(
             if (queuedAction != null) {
                 actionToRun = queuedAction
                 viaLabel = "queued"
+                modelRouter.tokenBudgetTracker.recordLocalCallSaved(1)
             } else {
                 enforceSlidingWindowRpm(keystoreManager.getMaxRequestsPerMinute())
 
-                val uiPayload = when {
-                    snapshot == null -> "[]"
-                    snapshot.privacyBlockedReason != null -> "[]"
-                    step == 1 || forceFullUiDumpNextStep || snapshot.packageName != prevPackageName ->
-                        snapshot.sanitizedUiJson
-                    else -> PrivacySanitizer.diffUiNodesJson(prevSanitizedNodes, snapshot.sanitizedNodes, maxChars = 3000)
-                }
-                forceFullUiDumpNextStep = false
-
-                if (snapshot != null && snapshot.privacyBlockedReason == null) {
-                    prevSanitizedNodes = snapshot.sanitizedNodes
-                    prevPackageName = snapshot.packageName
-                } else if (snapshot?.privacyBlockedReason != null) {
-                    prevSanitizedNodes = null
-                    prevPackageName = null
-                }
-
-                // Tiered Vision Guard: UI-tree primary; cached 720px/60% cascade on visual Q, sparse UI, OR stagnation recovery!
+                // Adaptive Screenshot Gating (576px, q55):
+                // Visual question OR sparse UI OR icon-only/unlabeled clickables (>=50%) OR stagnation >= 1
+                val iconBlind = (snapshot?.unlabeledClickableRatio ?: 0f) >= 0.5f
                 val needScreenshot = keystoreManager.isVisualFallbackEnabled() &&
                     snapshot?.privacyBlockedReason == null &&
                     !locked &&
-                    (forceScreenshotNextStep || isVisualQuestion || (snapshot?.meaningfulNodeCount ?: 0) <= 3)
+                    (forceScreenshotNextStep || isVisualQuestion ||
+                        (snapshot?.meaningfulNodeCount ?: 0) <= 3 ||
+                        iconBlind ||
+                        session.stagnationCount >= 1)
                 forceScreenshotNextStep = false
 
                 val screenshotBase64 = if (needScreenshot && snapshot != null) {
@@ -726,8 +858,40 @@ class AgentController(
                     null
                 }
 
+                // Ultra-compact line UI format (~55% fewer tokens than JSON) with viewId + hint!
+                // Append @cx,cy ONLY when a screenshot is attached (for visual coordinate grounding).
+                val includeCenters = screenshotBase64 != null
+                val uiPayload = when {
+                    snapshot == null -> "EMPTY"
+                    snapshot.privacyBlockedReason != null -> "BLOCKED"
+                    step == 1 || forceFullUiDumpNextStep || includeCenters || snapshot.packageName != prevPackageName ->
+                        PrivacySanitizer.toCompactScreenLines(snapshot.sanitizedNodes, includeBounds = includeCenters, maxChars = 2600)
+                    else ->
+                        PrivacySanitizer.diffUiNodesLines(prevSanitizedNodes, snapshot.sanitizedNodes, includeBounds = false, maxChars = 2600)
+                }
+                if (uiPayload == "UI_UNCHANGED") {
+                    modelRouter.tokenBudgetTracker.recordLocalCallSaved(0)
+                }
+                forceFullUiDumpNextStep = false
+
+                if (snapshot != null && snapshot.privacyBlockedReason == null) {
+                    prevSanitizedNodes = snapshot.sanitizedNodes
+                    prevPackageName = snapshot.packageName
+                } else if (snapshot?.privacyBlockedReason != null) {
+                    prevSanitizedNodes = null
+                    prevPackageName = null
+                }
+
                 val notificationsText = if (includeNotifContext && SmartNotificationListener.isNotificationAccessEnabled(context)) {
-                    SmartNotificationListener.formatForPrompt(limit = 6)
+                    SmartNotificationListener.formatForPrompt(limit = 5)
+                } else {
+                    null
+                }
+
+                // On-demand local app match (~30 tokens instead of dumping 100+ installed apps!)
+                val matchedAppsHint = if (step == 1 || openAppFailedInSession) {
+                    val limit = if (openAppFailedInSession) 8 else 5
+                    appDirectory.formatCompactHint(appDirectory.matchTopApps(session.normalizedGoal, limit = limit))
                 } else {
                     null
                 }
@@ -748,7 +912,11 @@ class AgentController(
                     preferredLanguage = keystoreManager.getSpeechLanguage(),
                     activeGoal = session.normalizedGoal,
                     subgoals = session.subgoals,
-                    stagnationCount = session.stagnationCount
+                    stagnationCount = session.stagnationCount,
+                    matchedAppsHint = matchedAppsHint,
+                    recentContextHint = if (step == 1) recentCtxHint else null,
+                    altTranscriptsHint = if (step == 1) altSttHint else null,
+                    compactFormat = true
                 )
 
                 recordApiTimestamp()
@@ -759,10 +927,18 @@ class AgentController(
                         _uiState.update { it.copy(currentThought = "Step $step via $routeLabel...") }
                     }
                 )
+                syncTokenStats()
 
                 when (result) {
                     is LlmResult.RateLimited -> {
                         val msg = redactSafe(result.message)
+                        val endTotals = modelRouter.tokenBudgetTracker.sessionTotals()
+                        persistSession(
+                            session, "RATE_LIMITED",
+                            endTotals.totalTokens - startTotals.totalTokens,
+                            endTotals.cachedTokens - startTotals.cachedTokens,
+                            lastUsedProviderLabel, snapshot?.packageName.orEmpty(), msg
+                        )
                         clearSessionOnly("rate_limited")
                         activeTaskJob = null
                         _uiState.update {
@@ -786,6 +962,13 @@ class AgentController(
                             else -> "Unknown provider error"
                         }
                         val safeMsg = redactSafe(rawMsg)
+                        val endTotals = modelRouter.tokenBudgetTracker.sessionTotals()
+                        persistSession(
+                            session, "ERROR",
+                            endTotals.totalTokens - startTotals.totalTokens,
+                            endTotals.cachedTokens - startTotals.cachedTokens,
+                            lastUsedProviderLabel, snapshot?.packageName.orEmpty(), safeMsg
+                        )
                         clearSessionOnly("llm_error")
                         activeTaskJob = null
                         _uiState.update { it.copy(status = AgentStatus.ERROR, lastError = safeMsg, currentThought = safeMsg) }
@@ -796,6 +979,7 @@ class AgentController(
                     is LlmResult.Success -> {
                         actionToRun = result.action
                         viaLabel = result.usedProvider?.shortName ?: "AI"
+                        lastUsedProviderLabel = "${result.usedProvider?.shortName ?: "AI"}/${result.usedModel.orEmpty()}"
                         if (actionToRun.subgoals.isNotEmpty()) {
                             session = session.copy(subgoals = actionToRun.subgoals)
                         }
@@ -857,12 +1041,30 @@ class AgentController(
             syncSessionToUi(session, MicState.EXECUTING_TASK)
 
             if (execOutcome.finishedWithSpeech != null) {
+                val endTotals = modelRouter.tokenBudgetTracker.sessionTotals()
+                recordTurnMemory(session.normalizedGoal, actionToRun.action.name, snapshot?.packageName)
+                persistSession(
+                    session,
+                    if (execOutcome.stepSucceeded) "DONE" else "HALTED",
+                    endTotals.totalTokens - startTotals.totalTokens,
+                    endTotals.cachedTokens - startTotals.cachedTokens,
+                    lastUsedProviderLabel,
+                    snapshot?.packageName.orEmpty()
+                )
                 clearSessionOnly("done")
                 activeTaskJob = null
                 finishWithSpeech(execOutcome.finishedWithSpeech)
                 return true
             }
             if (!execOutcome.continueLoop) {
+                val endTotals = modelRouter.tokenBudgetTracker.sessionTotals()
+                persistSession(
+                    session, "HALTED",
+                    endTotals.totalTokens - startTotals.totalTokens,
+                    endTotals.cachedTokens - startTotals.cachedTokens,
+                    lastUsedProviderLabel,
+                    snapshot?.packageName.orEmpty()
+                )
                 clearSessionOnly("halted")
                 activeTaskJob = null
                 return false
@@ -905,8 +1107,10 @@ class AgentController(
                     // Already slept inside executeAction
                     forceFullUiDumpNextStep = true
                 }
-                AgentActionType.TAP, AgentActionType.LONG_PRESS, AgentActionType.TYPE,
-                AgentActionType.IME_SEARCH, AgentActionType.SWIPE -> {
+                AgentActionType.TAP, AgentActionType.TAP_NODE,
+                AgentActionType.LONG_PRESS, AgentActionType.LONG_PRESS_NODE,
+                AgentActionType.TYPE, AgentActionType.IME_SEARCH,
+                AgentActionType.SWIPE, AgentActionType.SCROLL -> {
                     val changed = waitForScreenTransition(lastActionHash, maxWaitMs = 650L)
                     if (!changed && lastActionHash != 0) {
                         session = session.copy(stagnationCount = session.stagnationCount + 1)
@@ -932,6 +1136,15 @@ class AgentController(
         }
 
         val limitMsg = "Max step limit (${session.maxSteps}) reached for \"${IntentNormalizer.compactGoalLabel(session.normalizedGoal, 30)}\"."
+        val endTotals = modelRouter.tokenBudgetTracker.sessionTotals()
+        persistSession(
+            session, "MAX_STEPS",
+            endTotals.totalTokens - startTotals.totalTokens,
+            endTotals.cachedTokens - startTotals.cachedTokens,
+            lastUsedProviderLabel,
+            session.lastPackage.orEmpty(),
+            limitMsg
+        )
         clearSessionOnly("max_steps")
         activeTaskJob = null
         _uiState.update { it.copy(status = AgentStatus.IDLE, currentThought = limitMsg, currentStep = 0) }
@@ -1089,13 +1302,17 @@ class AgentController(
 
         val requiresUnlock = action.action in setOf(
             AgentActionType.TAP,
+            AgentActionType.TAP_NODE,
             AgentActionType.LONG_PRESS,
+            AgentActionType.LONG_PRESS_NODE,
             AgentActionType.SWIPE,
+            AgentActionType.SCROLL,
             AgentActionType.TYPE,
             AgentActionType.IME_SEARCH,
             AgentActionType.PRESS_BACK,
             AgentActionType.PRESS_HOME,
-            AgentActionType.OPEN_APP
+            AgentActionType.OPEN_APP,
+            AgentActionType.OPEN_SETTINGS
         )
         if (isLocked && requiresUnlock) {
             return ExecOutcome(false, false, session, "Phone lock hai. Is action ke liye pehle screen unlock kijiye.")
@@ -1140,10 +1357,12 @@ class AgentController(
                 val targetName = IntentNormalizer.normalizeTranscript(action.text.orEmpty()).ifBlank { action.packageName.orEmpty() }
                 val launched = launchApp(action.packageName, targetName)
                 if (!launched) {
+                    openAppFailedInSession = true
                     val target = action.packageName ?: targetName.ifBlank { "app" }
                     history.add(StepMemory(step, "OPEN_APP($target)", "Failed - not found"))
-                    ExecOutcome(false, false, session, "$target app nahi mila.")
+                    ExecOutcome(true, false, session)
                 } else {
+                    openAppFailedInSession = false
                     history.add(StepMemory(step, "OPEN_APP(${action.packageName ?: targetName})", "Launched — continue toward goal!"))
                     ExecOutcome(
                         continueLoop = true,
@@ -1151,6 +1370,48 @@ class AgentController(
                         updatedSession = session.copy(openedTargetApp = true, backTriedForOverlay = false)
                     )
                 }
+            }
+            AgentActionType.OPEN_SETTINGS -> {
+                val section = action.text?.trim().orEmpty().ifBlank { "main" }
+                openSettingsSection(section)
+                history.add(StepMemory(step, "OPEN_SETTINGS($section)", "opened"))
+                ExecOutcome(true, true, session)
+            }
+            AgentActionType.TAP_NODE, AgentActionType.LONG_PRESS_NODE -> {
+                if (a11y == null) {
+                    return ExecOutcome(false, false, session, "Accessibility Service band hai. Setup tab se enable kijiye.")
+                }
+                val idx = action.nodeIndex ?: return ExecOutcome(true, false, session)
+                val targetSpec = lastVisibleNodes.firstOrNull { it.index == idx }
+                if (targetSpec == null) {
+                    history.add(StepMemory(step, "${action.action.name}($idx)", "node not found"))
+                    forceFullUiDumpNextStep = true
+                    return ExecOutcome(true, false, session)
+                }
+                val targetLabel = listOfNotNull(targetSpec.text, targetSpec.desc, targetSpec.viewId)
+                    .joinToString(" ")
+                val keyword = AppBlocklist.findDestructiveKeyword(targetLabel)
+                    ?: AppBlocklist.findDestructiveKeyword(action.thought)
+                if (keyword != null) {
+                    val approved = requestUserConfirmation(action, targetLabel.ifBlank { action.thought }, keyword)
+                    if (!approved) {
+                        return ExecOutcome(false, false, session, "Action cancel kar diya gaya.")
+                    }
+                }
+                val longPress = action.action == AgentActionType.LONG_PRESS_NODE
+                FloatingOverlayService.showTapIndicator(targetSpec.centerX, targetSpec.centerY)
+                delay(150L)
+                val ok = a11y.performNodeClick(targetSpec, longPress = longPress)
+                FloatingOverlayService.hideTapIndicator()
+                history.add(StepMemory(step, "${action.action.name}($idx)", if (ok) "ok" else "failed"))
+                ExecOutcome(true, ok, session)
+            }
+            AgentActionType.SCROLL -> {
+                if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
+                val dir = action.direction?.ifBlank { "DOWN" } ?: "DOWN"
+                val ok = a11y.performScroll(dir)
+                history.add(StepMemory(step, "SCROLL($dir)", if (ok) "ok" else "failed"))
+                ExecOutcome(true, ok, session)
             }
             AgentActionType.PRESS_BACK -> {
                 if (a11y == null) return ExecOutcome(false, false, session, "Accessibility Service band hai.")
@@ -1296,6 +1557,76 @@ class AgentController(
         try {
             context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
+        }
+    }
+
+    private fun openSettingsSection(section: String) {
+        val action = when (section.lowercase(Locale.ROOT)) {
+            "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth", "bt" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "display", "brightness", "screen" -> Settings.ACTION_DISPLAY_SETTINGS
+            "sound", "audio" -> Settings.ACTION_SOUND_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "apps", "app" -> Settings.ACTION_APPLICATION_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        openSettingsSafe(action)
+    }
+
+    private fun recordTurnMemory(goal: String, lastAction: String, pkg: String?) {
+        val now = System.currentTimeMillis()
+        while (recentTurns.isNotEmpty() && now - recentTurns.first().timestampMs > LocalCommandRouter.FOLLOW_UP_WINDOW_MS) {
+            recentTurns.removeFirst()
+        }
+        recentTurns.addLast(TurnMemory(goal.take(60), lastAction.take(36), pkg, now))
+        while (recentTurns.size > 3) {
+            recentTurns.removeFirst()
+        }
+    }
+
+    private fun syncTokenStats() {
+        val totals = modelRouter.tokenBudgetTracker.sessionTotals()
+        _uiState.update {
+            it.copy(
+                sessionTokensUsed = totals.totalTokens,
+                sessionCachedTokens = totals.cachedTokens,
+                sessionCallsSaved = totals.localCallsSaved
+            )
+        }
+    }
+
+    private fun persistSession(
+        session: TaskSession,
+        status: String,
+        tokensUsed: Int,
+        cachedTokens: Int,
+        providerLabel: String,
+        lastPackage: String,
+        errorSummary: String = ""
+    ) {
+        val totals = modelRouter.tokenBudgetTracker.sessionTotals()
+        sessionLogStore.append(
+            PersistedSessionRecord(
+                id = System.currentTimeMillis(),
+                startedAtMs = session.startedAtMs,
+                goal = session.normalizedGoal,
+                status = status,
+                steps = session.stepCount,
+                totalTokens = tokensUsed.coerceAtLeast(0),
+                cachedTokens = cachedTokens.coerceAtLeast(0),
+                localCallsSaved = totals.localCallsSaved,
+                provider = providerLabel,
+                lastPackage = lastPackage,
+                errorSummary = errorSummary
+            ),
+            knownSecrets = keystoreManager.getAllConfiguredKeysForRedaction()
+        )
+        _uiState.update {
+            it.copy(
+                persistedSessionsCount = sessionLogStore.count(),
+                recentSessions = sessionLogStore.loadRecent(10)
+            )
         }
     }
 

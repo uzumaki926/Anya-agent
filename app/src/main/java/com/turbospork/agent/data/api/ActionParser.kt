@@ -107,6 +107,10 @@ object ActionParser {
         val y = obj.optIntOrNull("y")?.coerceIn(0, maxH)
         val endX = obj.optIntOrNull("endX")?.coerceIn(0, maxW)
         val endY = obj.optIntOrNull("endY")?.coerceIn(0, maxH)
+        val nodeIndex = obj.optIntOrNull("nodeIndex")
+            ?: obj.optIntOrNull("idx")
+            ?: obj.optIntOrNull("node")
+        val direction = obj.optStringOrNull("direction")?.uppercase()?.take(10)
 
         val thought = SecretRedactor.redact(obj.optString("thought", fallbackThought).trim()).take(240)
         val text = obj.optStringOrNull("text")?.take(500)
@@ -128,6 +132,38 @@ object ActionParser {
             ?: if (actionType == AgentActionType.WAIT) 1500L else null
 
         when (actionType) {
+            AgentActionType.TAP_NODE, AgentActionType.LONG_PRESS_NODE -> {
+                if (nodeIndex == null || nodeIndex < 0) {
+                    return Result.failure(IllegalArgumentException("$actionType requires non-negative nodeIndex"))
+                }
+            }
+            AgentActionType.SCROLL -> {
+                val validDir = direction in setOf("DOWN", "UP", "LEFT", "RIGHT")
+                if (!validDir) {
+                    // Default safely to DOWN if omitted on SCROLL
+                    return Result.success(
+                        AgentAction(
+                            thought = thought,
+                            action = actionType,
+                            direction = "DOWN",
+                            text = text,
+                            speakMessage = speakMessage
+                        )
+                    )
+                }
+            }
+            AgentActionType.OPEN_SETTINGS -> {
+                if (text.isNullOrBlank()) {
+                    return Result.success(
+                        AgentAction(
+                            thought = thought,
+                            action = actionType,
+                            text = "main",
+                            speakMessage = speakMessage
+                        )
+                    )
+                }
+            }
             AgentActionType.TAP, AgentActionType.LONG_PRESS -> {
                 if (x == null || y == null) {
                     return Result.failure(IllegalArgumentException("$actionType requires numeric x and y"))
@@ -170,6 +206,8 @@ object ActionParser {
             AgentAction(
                 thought = thought,
                 action = actionType,
+                nodeIndex = nodeIndex,
+                direction = direction,
                 x = x,
                 y = y,
                 endX = endX,

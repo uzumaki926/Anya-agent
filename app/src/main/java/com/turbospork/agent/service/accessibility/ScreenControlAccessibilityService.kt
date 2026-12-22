@@ -32,8 +32,10 @@ data class UiSnapshot(
     val packageName: String?,
     val windowClassName: String?,
     val sanitizedUiJson: String,
+    val compactLines: String = "",
     val sanitizedNodes: List<PrivacySanitizer.SanitizedUiNode> = emptyList(),
     val meaningfulNodeCount: Int,
+    val unlabeledClickableRatio: Float = 0f,
     val sensitiveBounds: List<Rect>,
     val privacyBlockedReason: String?,
     val screenWidth: Int,
@@ -163,27 +165,31 @@ class ScreenControlAccessibilityService : AccessibilityService() {
 
         val rawNodes = mutableListOf<PrivacySanitizer.RawUiNode>()
         try {
-            collectNodes(activeRoot, rawNodes, maxNodes = 70, screenW = screenW, screenH = screenH)
+            collectNodes(activeRoot, rawNodes, maxNodes = 120, screenW = screenW, screenH = screenH)
         } finally {
             safeRecycle(activeRoot)
         }
 
         val isFinancial = AppBlocklist.isSensitiveFinancialPackage(activePkg)
         val (sanitized, sensitiveBoxes) = PrivacySanitizer.sanitizeNodes(rawNodes, isFinancial)
-        val compactJson = PrivacySanitizer.toCompactJson(sanitized, maxChars = 3000)
+        val compactLines = PrivacySanitizer.toCompactScreenLines(sanitized, includeBounds = false, maxChars = 2600)
+        val compactJson = PrivacySanitizer.toCompactJson(sanitized, maxChars = 2400)
+        val unlabeledRatio = PrivacySanitizer.unlabeledClickableRatio(sanitized)
         val rects = sensitiveBoxes.map { Rect(it.left, it.top, it.right, it.bottom) }
 
         return UiSnapshot(
             packageName = activePkg,
             windowClassName = windowClass,
             sanitizedUiJson = compactJson,
+            compactLines = compactLines,
             sanitizedNodes = sanitized,
             meaningfulNodeCount = sanitized.size,
+            unlabeledClickableRatio = unlabeledRatio,
             sensitiveBounds = rects,
             privacyBlockedReason = null,
             screenWidth = screenW,
             screenHeight = screenH,
-            uiHash = (activePkg.orEmpty() + "|" + compactJson).hashCode()
+            uiHash = (activePkg.orEmpty() + "|" + compactLines).hashCode()
         )
     }
 
@@ -551,6 +557,176 @@ class ScreenControlAccessibilityService : AccessibilityService() {
         val path = Path().apply { moveTo(fx, fy) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(40L, 120L))
         return dispatchGestureSuspend(GestureDescription.Builder().addStroke(stroke).build())
+    }
+
+    /**
+     * Node-first click/long-click (`ACTION_CLICK` / `ACTION_LONG_CLICK`) re-locating the live node
+     * cleanly (zero retained AccessibilityNodeInfo leaks!) with gesture fallback at center bounds.
+     */
+    suspend fun performNodeClick(
+        targetSpec: PrivacySanitizer.SanitizedUiNode,
+        longPress: Boolean = false
+    ): Boolean {
+        val root = findBestActiveRoot()
+        var nodeActionSucceeded = false
+        if (root != null) {
+            try {
+                val activePkg = root.packageName?.toString()
+                if (AppBlocklist.isSensitiveFinancialPackage(activePkg)) return false
+                val match = findMatchingLiveNode(root, targetSpec, depth = 0)
+                if (match != null) {
+                    try {
+                        val actionId = if (longPress) {
+                            AccessibilityNodeInfo.ACTION_LONG_CLICK
+                        } else {
+                            AccessibilityNodeInfo.ACTION_CLICK
+                        }
+                        nodeActionSucceeded = match.performAction(actionId)
+                        if (!nodeActionSucceeded && !longPress) {
+                            var parent = match.parent
+                            var hops = 0
+                            while (parent != null && hops < 3 && !nodeActionSucceeded) {
+                                val nextParent = parent.parent
+                                try {
+                                    if (parent.isClickable) {
+                                        nodeActionSucceeded = parent.performAction(actionId)
+                                    }
+                                } finally {
+                                    safeRecycle(parent)
+                                }
+                                parent = nextParent
+                                hops++
+                            }
+                            if (parent != null) safeRecycle(parent)
+                        }
+                    } finally {
+                        if (match !== root) safeRecycle(match)
+                    }
+                }
+            } finally {
+                safeRecycle(root)
+            }
+        }
+        if (nodeActionSucceeded) return true
+        return if (longPress) {
+            performLongPress(targetSpec.centerX, targetSpec.centerY)
+        } else {
+            performTap(targetSpec.centerX, targetSpec.centerY)
+        }
+    }
+
+    /**
+     * Scrolls using native `ACTION_SCROLL_FORWARD` / `ACTION_SCROLL_BACKWARD` on the largest
+     * visible scrollable container first, falling back to a clean swipe gesture.
+     */
+    suspend fun performScroll(direction: String): Boolean {
+        val dir = direction.uppercase(Locale.ROOT)
+        val (w, h) = getScreenDimensions()
+        if (dir == "DOWN" || dir == "UP") {
+            val root = findBestActiveRoot()
+            if (root != null) {
+                var scrolled = false
+                try {
+                    val scrollable = findBestScrollableNode(root, depth = 0)
+                    if (scrollable != null) {
+                        try {
+                            val actionId = if (dir == "DOWN") {
+                                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                            } else {
+                                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                            }
+                            scrolled = scrollable.performAction(actionId)
+                        } finally {
+                            if (scrollable !== root) safeRecycle(scrollable)
+                        }
+                    }
+                } finally {
+                    safeRecycle(root)
+                }
+                if (scrolled) return true
+            }
+        }
+        return when (dir) {
+            "UP" -> performSwipe(w / 2, (h * 0.30f).toInt(), w / 2, (h * 0.74f).toInt())
+            "LEFT" -> performSwipe((w * 0.80f).toInt(), h / 2, (w * 0.20f).toInt(), h / 2)
+            "RIGHT" -> performSwipe((w * 0.20f).toInt(), h / 2, (w * 0.80f).toInt(), h / 2)
+            else -> performSwipe(w / 2, (h * 0.74f).toInt(), w / 2, (h * 0.28f).toInt())
+        }
+    }
+
+    private fun findMatchingLiveNode(
+        node: AccessibilityNodeInfo,
+        spec: PrivacySanitizer.SanitizedUiNode,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (depth > 22) return null
+        if (node.isVisibleToUser) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            val dx = kotlin.math.abs(r.centerX() - spec.centerX)
+            val dy = kotlin.math.abs(r.centerY() - spec.centerY)
+            val fullId = node.viewIdResourceName
+            val rawViewId = fullId?.substringAfter(":id/", fullId.substringAfterLast('/'))
+            val idMatch = !spec.viewId.isNullOrBlank() && rawViewId == spec.viewId
+            val textMatch = !spec.text.isNullOrBlank() &&
+                spec.text != "[REDACTED_FIELD]" &&
+                node.text?.toString()?.trim()?.equals(spec.text, ignoreCase = true) == true
+            val descMatch = !spec.desc.isNullOrBlank() &&
+                node.contentDescription?.toString()?.trim()?.equals(spec.desc, ignoreCase = true) == true
+            val closeCenter = dx <= 40 && dy <= 40
+            if (closeCenter && (idMatch || textMatch || descMatch || (node.isClickable && dx <= 16 && dy <= 16))) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findMatchingLiveNode(child, spec, depth + 1)
+            if (found != null) {
+                if (found !== child) safeRecycle(child)
+                return found
+            }
+            safeRecycle(child)
+        }
+        return null
+    }
+
+    private fun findBestScrollableNode(
+        node: AccessibilityNodeInfo,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (depth > 18 || !node.isVisibleToUser) return null
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0
+        if (node.isScrollable) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            val area = r.width().coerceAtLeast(0) * r.height().coerceAtLeast(0)
+            if (area > bestArea) {
+                bestArea = area
+                best = node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val candidate = findBestScrollableNode(child, depth + 1)
+            if (candidate != null) {
+                val r = Rect()
+                candidate.getBoundsInScreen(r)
+                val area = r.width().coerceAtLeast(0) * r.height().coerceAtLeast(0)
+                if (area > bestArea) {
+                    if (best != null && best !== node) safeRecycle(best)
+                    best = candidate
+                    bestArea = area
+                    if (candidate !== child) safeRecycle(child)
+                } else {
+                    if (candidate !== child) safeRecycle(candidate)
+                    safeRecycle(child)
+                }
+            } else {
+                safeRecycle(child)
+            }
+        }
+        return best
     }
 
     suspend fun performLongPress(x: Int, y: Int, durationMs: Long = 650L): Boolean {

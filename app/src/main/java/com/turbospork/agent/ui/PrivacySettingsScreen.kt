@@ -56,6 +56,7 @@ fun PrivacySettingsScreen(
     var strictPrivacy by remember { mutableStateOf(keystoreManager.isStrictPrivacyMode()) }
     var allowMessages by remember { mutableStateOf(keystoreManager.isAllowReadMessages()) }
     var visualFallback by remember { mutableStateOf(keystoreManager.isVisualFallbackEnabled()) }
+    var onlineSpeech by remember { mutableStateOf(keystoreManager.isPreferOnlineSpeech()) }
     var dryRunPreview by remember { mutableStateOf(keystoreManager.isDryRunPreviewEnabled()) }
     var clearClipboard by remember { mutableStateOf(keystoreManager.isClearClipboardAfterPaste()) }
     var customBlocked by remember { mutableStateOf(keystoreManager.getCustomBlockedPackages().sorted()) }
@@ -171,8 +172,21 @@ fun PrivacySettingsScreen(
 
         item {
             PrivacyToggleCard(
+                title = "Online Hinglish Speech Mode",
+                subtitle = "Uses online SpeechRecognizer (top-3 alternatives) for much better Hindi-English mixing. Auto-falls back offline if network drops.",
+                checked = onlineSpeech,
+                onCheckedChange = {
+                    onlineSpeech = it
+                    keystoreManager.setPreferOnlineSpeech(it)
+                    onSettingsChanged()
+                }
+            )
+        }
+
+        item {
+            PrivacyToggleCard(
                 title = "Hybrid Visual Screenshot Mode",
-                subtitle = "Captures ONE redacted JPEG (black boxes over sensitive fields) ONLY when the UI tree is empty or you ask what's on screen.",
+                subtitle = "Captures ONE redacted 576px JPEG (black boxes over sensitive fields) on visual Qs, sparse/icon-only screens, or stagnation.",
                 checked = visualFallback,
                 onCheckedChange = {
                     visualFallback = it

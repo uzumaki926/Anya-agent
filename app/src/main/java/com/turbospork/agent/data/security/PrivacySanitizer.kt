@@ -43,8 +43,10 @@ object PrivacySanitizer {
     data class SanitizedUiNode(
         val index: Int,
         val shortClass: String,
+        val viewId: String? = null,
         val text: String?,
         val desc: String?,
+        val hint: String? = null,
         val left: Int,
         val top: Int,
         val width: Int,
@@ -53,7 +55,10 @@ object PrivacySanitizer {
         val editable: Boolean,
         val focused: Boolean,
         val wasRedacted: Boolean
-    )
+    ) {
+        val centerX: Int get() = left + (width / 2)
+        val centerY: Int get() = top + (height / 2)
+    }
 
     data class BoundsBox(
         val left: Int,
@@ -267,6 +272,7 @@ object PrivacySanitizer {
             val sensitiveField = isSensitiveInputNode(raw)
             val width = max(0, raw.right - raw.left)
             val height = max(0, raw.bottom - raw.top)
+            val shortViewId = shortenViewId(raw.viewId)
 
             if (sensitiveField) {
                 if (width > 0 && height > 0) {
@@ -276,8 +282,10 @@ object PrivacySanitizer {
                     SanitizedUiNode(
                         index = idx,
                         shortClass = shortenClassName(raw.className),
+                        viewId = shortViewId,
                         text = "[REDACTED_FIELD]",
                         desc = raw.contentDescription?.let { sanitizeText(it, maskCurrencyAmounts = isFinancialApp) },
+                        hint = raw.hintText?.let { sanitizeText(it, maskCurrencyAmounts = isFinancialApp) }?.take(60),
                         left = raw.left,
                         top = raw.top,
                         width = width,
@@ -291,7 +299,10 @@ object PrivacySanitizer {
             } else {
                 val cleanTextRes = raw.text?.let { sanitizeTextWithStats(it, maskCurrencyAmounts = true) }
                 val cleanDescRes = raw.contentDescription?.let { sanitizeTextWithStats(it, maskCurrencyAmounts = true) }
-                val wasRedacted = (cleanTextRes?.redactionCount ?: 0) > 0 || (cleanDescRes?.redactionCount ?: 0) > 0
+                val cleanHintRes = raw.hintText?.let { sanitizeTextWithStats(it, maskCurrencyAmounts = true) }
+                val wasRedacted = (cleanTextRes?.redactionCount ?: 0) > 0 ||
+                    (cleanDescRes?.redactionCount ?: 0) > 0 ||
+                    (cleanHintRes?.redactionCount ?: 0) > 0
 
                 if (wasRedacted && width > 0 && height > 0) {
                     sensitiveBounds.add(BoundsBox(raw.left, raw.top, raw.right, raw.bottom))
@@ -301,8 +312,10 @@ object PrivacySanitizer {
                     SanitizedUiNode(
                         index = idx,
                         shortClass = shortenClassName(raw.className),
-                        text = cleanTextRes?.text?.take(160),
-                        desc = cleanDescRes?.text?.take(120),
+                        viewId = shortViewId,
+                        text = cleanTextRes?.text?.take(140),
+                        desc = cleanDescRes?.text?.take(100),
+                        hint = cleanHintRes?.text?.take(60),
                         left = raw.left,
                         top = raw.top,
                         width = width,
@@ -319,6 +332,92 @@ object PrivacySanitizer {
     }
 
     /**
+     * Converts sanitized nodes into an ultra-compact line format (~55% fewer tokens than JSON)
+     * preserving `viewId` and `hint` while omitting pixel boxes unless `includeBounds=true`.
+     * Example:
+     *   12|btn|id:search_btn|"Search"
+     *   13|inp|id:search_edit|h:"Search videos"|foc
+     */
+    fun toCompactScreenLines(
+        nodes: List<SanitizedUiNode>,
+        includeBounds: Boolean = false,
+        maxChars: Int = 2600
+    ): String {
+        val sb = StringBuilder()
+        for (node in nodes) {
+            val line = StringBuilder()
+            line.append(node.index).append('|').append(shortRoleTag(node))
+            if (!node.viewId.isNullOrBlank()) {
+                line.append("|id:").append(node.viewId)
+            }
+            val cleanText = cleanOneLine(node.text, 90)
+            val cleanDesc = cleanOneLine(node.desc, 64)
+            val cleanHint = cleanOneLine(node.hint, 48)
+            if (cleanText != null) {
+                line.append("|\"").append(cleanText).append('"')
+            }
+            if (cleanDesc != null && !cleanDesc.equals(cleanText, ignoreCase = true)) {
+                line.append("|d:\"").append(cleanDesc).append('"')
+            }
+            if (cleanText == null && cleanDesc == null && cleanHint != null) {
+                line.append("|h:\"").append(cleanHint).append('"')
+            }
+            if (node.focused) line.append("|foc")
+            if (includeBounds) {
+                line.append('|').append('@').append(node.centerX).append(',').append(node.centerY)
+            }
+
+            val extraLen = if (sb.isEmpty()) line.length else line.length + 1
+            if (sb.length + extraLen > maxChars) break
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(line)
+        }
+        return if (sb.isEmpty()) "EMPTY" else sb.toString()
+    }
+
+    /**
+     * Compact line-format delta comparing previous and current UI nodes using scroll-tolerant
+     * semantic signatures (`viewId + text + desc + hint + coarse row bucket`).
+     */
+    fun diffUiNodesLines(
+        previousNodes: List<SanitizedUiNode>?,
+        currentNodes: List<SanitizedUiNode>,
+        includeBounds: Boolean = false,
+        maxChars: Int = 2600
+    ): String {
+        if (previousNodes.isNullOrEmpty() || currentNodes.isEmpty()) {
+            return toCompactScreenLines(currentNodes, includeBounds, maxChars)
+        }
+        val prevKeys = previousNodes.mapTo(HashSet()) { nodeSignature(it) }
+        val currKeys = currentNodes.mapTo(HashSet()) { nodeSignature(it) }
+        if (prevKeys == currKeys) {
+            return "UI_UNCHANGED"
+        }
+        val changed = currentNodes.filter { nodeSignature(it) !in prevKeys }
+        val removedCount = prevKeys.count { it !in currKeys }
+        return if (changed.isNotEmpty() && changed.size * 10 < currentNodes.size * 6) {
+            val delta = toCompactScreenLines(changed, includeBounds, (maxChars - 16).coerceAtLeast(400))
+            "DIFF(-$removedCount):\n$delta"
+        } else {
+            toCompactScreenLines(currentNodes, includeBounds, maxChars)
+        }
+    }
+
+    /**
+     * Fraction (0.0..1.0) of clickable nodes that carry NO text, NO desc, NO hint, and NO viewId.
+     * High values mean custom icon-only toolbars/thumbnails where a redacted screenshot helps.
+     */
+    fun unlabeledClickableRatio(nodes: List<SanitizedUiNode>): Float {
+        val clickables = nodes.filter { it.clickable && !it.editable }
+        if (clickables.size < 3) return 0f
+        val unlabeled = clickables.count {
+            it.text.isNullOrBlank() && it.desc.isNullOrBlank() &&
+                it.hint.isNullOrBlank() && it.viewId.isNullOrBlank()
+        }
+        return unlabeled.toFloat() / clickables.size.toFloat()
+    }
+
+    /**
      * Converts sanitized nodes to compact JSON array string (minimizing free-tier API tokens).
      */
     fun toCompactJson(nodes: List<SanitizedUiNode>, maxChars: Int = 3000): String {
@@ -328,11 +427,17 @@ object PrivacySanitizer {
             val obj = StringBuilder("{")
             obj.append("\"i\":").append(node.index)
             obj.append(",\"c\":\"").append(escapeJson(node.shortClass)).append('"')
+            if (!node.viewId.isNullOrBlank()) {
+                obj.append(",\"id\":\"").append(escapeJson(node.viewId)).append('"')
+            }
             if (!node.text.isNullOrBlank()) {
                 obj.append(",\"t\":\"").append(escapeJson(node.text)).append('"')
             }
             if (!node.desc.isNullOrBlank() && node.desc != node.text) {
                 obj.append(",\"d\":\"").append(escapeJson(node.desc)).append('"')
+            }
+            if (!node.hint.isNullOrBlank() && node.text.isNullOrBlank()) {
+                obj.append(",\"h\":\"").append(escapeJson(node.hint)).append('"')
             }
             obj.append(",\"b\":[").append(node.left).append(',').append(node.top)
                 .append(',').append(node.width).append(',').append(node.height).append(']')
@@ -379,16 +484,53 @@ object PrivacySanitizer {
         }
     }
 
+    /**
+     * Scroll-tolerant semantic signature: hashes role/viewId/text/desc/hint/flags and coarse
+     * vertical row bucket (`top / 80`) instead of exact pixels so minor shifts don't force full dumps.
+     */
     private fun nodeSignature(n: SanitizedUiNode): Int {
         var h = n.shortClass.hashCode()
+        h = 31 * h + (n.viewId?.hashCode() ?: 0)
         h = 31 * h + (n.text?.hashCode() ?: 0)
         h = 31 * h + (n.desc?.hashCode() ?: 0)
-        h = 31 * h + n.left
-        h = 31 * h + n.top
-        h = 31 * h + n.width
-        h = 31 * h + n.height
+        h = 31 * h + (n.hint?.hashCode() ?: 0)
+        h = 31 * h + (n.top / 80)
         h = 31 * h + (if (n.clickable) 1 else 0) + (if (n.editable) 2 else 0) + (if (n.focused) 4 else 0)
         return h
+    }
+
+    private fun shortRoleTag(n: SanitizedUiNode): String {
+        val c = n.shortClass.lowercase(Locale.ROOT)
+        return when {
+            n.editable || c.contains("edittext") || c.contains("autocompletetext") -> "inp"
+            c.contains("image") && n.clickable -> "ibtn"
+            c.contains("button") -> "btn"
+            c.contains("checkbox") || c.contains("switch") || c.contains("radio") || c.contains("toggle") -> "chk"
+            c.contains("image") -> "img"
+            n.clickable -> "clk"
+            c.contains("text") -> "txt"
+            else -> "v"
+        }
+    }
+
+    private fun shortenViewId(fullId: String?): String? {
+        if (fullId.isNullOrBlank()) return null
+        val suffix = fullId.substringAfter(":id/", fullId.substringAfterLast('/'))
+            .trim()
+            .replace(Regex("""[^A-Za-z0-9_.-]"""), "")
+        if (suffix.isEmpty()) return null
+        // Never leak obfuscated huge resource strings or accidental secrets
+        val safe = sanitizeText(suffix, maskCurrencyAmounts = false)
+        return safe.take(28).takeIf { it.isNotBlank() }
+    }
+
+    private fun cleanOneLine(raw: String?, maxLen: Int): String? {
+        if (raw.isNullOrBlank()) return null
+        val s = raw.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ')
+            .replace('"', '\'').replace('|', '/')
+            .replace(Regex("""\s{2,}"""), " ").trim()
+        if (s.isEmpty()) return null
+        return if (s.length <= maxLen) s else s.take(maxLen - 1) + "…"
     }
 
     /**

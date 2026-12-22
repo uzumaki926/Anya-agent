@@ -47,7 +47,8 @@ class KeystoreModelRouterStore(private val ks: KeystoreManager) : ModelRouterSto
 class ModelRouter(
     private val store: ModelRouterStore,
     private val providerExecutor: (LlmProviderType) -> LlmProvider = { LlmClient.providerFor(it) },
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    val tokenBudgetTracker: TokenBudgetTracker = TokenBudgetTracker(clockMs)
 ) {
     private data class CooldownInfo(
         val untilMs: Long,
@@ -167,8 +168,23 @@ class ModelRouter(
         val failures = mutableListOf<String>()
         var shortestCooldownSec = Long.MAX_VALUE
         var sawRateLimit = false
+        val estimatedTokens = TokenBudgetTracker.estimateRequestTokens(request)
 
-        for (provider in configuredProviders) {
+        // Proactive TPM/RPM load shedding: push >=80% saturated providers behind fresh ones
+        // (never drops a provider completely if it is the only healthy option left!)
+        val orderedProviders = if (configuredProviders.size > 1) {
+            val fresh = configuredProviders.filterNot {
+                tokenBudgetTracker.shouldProactivelySkip(it, estimatedTokens)
+            }
+            val hot = configuredProviders.filter {
+                tokenBudgetTracker.shouldProactivelySkip(it, estimatedTokens)
+            }
+            fresh + hot
+        } else {
+            configuredProviders
+        }
+
+        for (provider in orderedProviders) {
             val pCool = providerCooldowns[provider]
             if (pCool != null && pCool.untilMs > now) {
                 val rem = ((pCool.untilMs - now) + 999L) / 1000L
@@ -220,10 +236,12 @@ class ModelRouter(
                     is LlmResult.Success -> {
                         lastOkModel[provider] = model.id
                         providerCooldowns.remove(provider)
+                        tokenBudgetTracker.recordUsage(provider, result.usage, estimatedTokens)
                         if (store.isAutoSelectModel(provider)) {
                             store.setModel(provider, model.id)
                         }
-                        _activeRouteLabel.value = "${provider.shortName} [${model.id}] -> OK"
+                        val pct = tokenBudgetTracker.snapshot(provider).utilizationPct
+                        _activeRouteLabel.value = "${provider.shortName} [${model.id}] -> OK (${pct}%/m)"
                         refreshHealthSnapshots()
                         return result.copy(usedProvider = provider, usedModel = model.id)
                     }
@@ -389,7 +407,8 @@ class ModelRouter(
             compareByDescending<DiscoveredModel> {
                 if (!store.isAutoSelectModel(provider) && it.id == currentModel) 1 else 0
             }.thenByDescending {
-                if (requireVision && it.supportsVision) 1 else 0
+                if (requireVision) (if (it.supportsVision) 1 else 0)
+                else (if (it.isFastTier) 1 else 0)
             }.thenByDescending { it.score }
         )
     }

@@ -95,4 +95,28 @@ class ActionParserTest {
         assertEquals(1800L, first.nextSteps[0].waitMs)
         assertEquals(AgentActionType.IME_SEARCH, first.nextSteps[1].action)
     }
+
+    @Test
+    fun parsesNodeActionsScrollAndOpenSettings() {
+        val tapNode = ActionParser.parse("""{"thought":"Open search","action":"TAP_NODE","nodeIndex":12}""", 1080, 2400)
+        assertTrue(tapNode.isSuccess)
+        assertEquals(AgentActionType.TAP_NODE, tapNode.getOrThrow().action)
+        assertEquals(12, tapNode.getOrThrow().nodeIndex)
+
+        val longNode = ActionParser.parse("""{"thought":"Menu","action":"LONG_PRESS_NODE","idx":4}""", 1080, 2400)
+        assertTrue(longNode.isSuccess)
+        assertEquals(4, longNode.getOrThrow().nodeIndex)
+
+        val scroll = ActionParser.parse("""{"thought":"More results","action":"SCROLL","direction":"down"}""", 1080, 2400)
+        assertTrue(scroll.isSuccess)
+        assertEquals(AgentActionType.SCROLL, scroll.getOrThrow().action)
+        assertEquals("DOWN", scroll.getOrThrow().direction)
+
+        val settings = ActionParser.parse("""{"thought":"Display","action":"OPEN_SETTINGS","text":"display"}""", 1080, 2400)
+        assertTrue(settings.isSuccess)
+        assertEquals(AgentActionType.OPEN_SETTINGS, settings.getOrThrow().action)
+        assertEquals("display", settings.getOrThrow().text)
+
+        assertTrue(ActionParser.parse("""{"action":"TAP_NODE"}""", 1080, 2400).isFailure)
+    }
 }

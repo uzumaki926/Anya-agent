@@ -55,4 +55,20 @@ class TaskSessionTest {
         assertEquals("vidmate", IntentNormalizer.compactAppKey("Vid Mate"))
         assertEquals("vidmatehdvideo", IntentNormalizer.compactAppKey("VidMate - HD Video"))
     }
+
+    @Test
+    fun normalizesDevanagariAppsAndPicksBestSttAlternative() {
+        assertEquals(
+            "VidMate par differential equation search karo",
+            IntentNormalizer.normalizeTranscript("विडमेट par diffrential equation serch karo")
+        )
+        assertEquals("JioCinema", IntentNormalizer.normalizeTranscript("जियोसिनेमा"))
+
+        val (best, alts) = IntentNormalizer.pickBestTranscript(
+            alternatives = listOf("with mate open", "vid mate open", "mid mate open"),
+            matchesKnownApp = { it.contains("VidMate") }
+        )
+        assertEquals("VidMate open", best)
+        assertEquals(2, alts.size)
+    }
 }

@@ -152,8 +152,9 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
                     }
                     else -> {
                         val text = extractContent(body)
+                        val usage = extractOpenAiUsage(body)
                         ActionParser.parse(text, request.screenWidth, request.screenHeight).fold(
-                            onSuccess = { LlmResult.Success(text, it, config.provider, config.model) },
+                            onSuccess = { LlmResult.Success(text, it, config.provider, config.model, usage) },
                             onFailure = {
                                 LlmResult.Error(
                                     422,
@@ -210,6 +211,21 @@ class OpenAICompatProvider(private val client: OkHttpClient) : LlmProvider {
     }
 
     companion object {
+        fun extractOpenAiUsage(body: String): TokenUsage {
+            return try {
+                val u = JSONObject(body).optJSONObject("usage") ?: return TokenUsage()
+                val promptDetails = u.optJSONObject("prompt_tokens_details")
+                TokenUsage(
+                    promptTokens = u.optInt("prompt_tokens", 0),
+                    completionTokens = u.optInt("completion_tokens", 0),
+                    totalTokens = u.optInt("total_tokens", 0),
+                    cachedTokens = promptDetails?.optInt("cached_tokens", 0) ?: 0
+                )
+            } catch (_: Exception) {
+                TokenUsage()
+            }
+        }
+
         private fun applyOptionalOpenRouterHeaders(builder: Request.Builder, endpoint: String) {
             if (endpoint.contains("openrouter.ai", ignoreCase = true)) {
                 builder.addHeader("HTTP-Referer", "https://github.com/uzumaki926/turbo-spork")
