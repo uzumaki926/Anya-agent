@@ -659,7 +659,7 @@ class AgentController(
                     if (!launched) return false
                     delay(1750L)
                     a11y.dismissSafePopupIfPresent()?.let {
-                        addLog("Popup Skipped", it, AgentStatus.EXECUTING)
+                        addLog("Popup Skipped", it, AgentStatus.ACTING)
                         delay(450L)
                     }
                     val cleanQ = TypingEngine.extractSmartQuery(act.query)
