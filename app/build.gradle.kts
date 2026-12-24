@@ -1,82 +1,31 @@
-import java.util.Properties
-
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
-
-// Optional release signing loader: reads ignored root `keystore.properties` OR CI env vars
-// ONLY when the keystore file exists on disk. Never commits secrets; falls back safely if missing.
-val keystorePropsFile = rootProject.file("keystore.properties")
-val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
-    }
-}
-val releaseStorePath: String? = (keystoreProps.getProperty("storeFile")
-    ?: System.getenv("RELEASE_KEYSTORE_PATH"))?.takeIf { it.isNotBlank() }
-val releaseStoreFile = releaseStorePath?.let { path ->
-    val f = file(path)
-    if (f.exists()) f else rootProject.file(path).takeIf { it.exists() }
-}
-val releaseStorePassword: String? = (keystoreProps.getProperty("storePassword")
-    ?: System.getenv("KEYSTORE_PASSWORD"))?.takeIf { it.isNotBlank() }
-val releaseKeyAlias: String? = (keystoreProps.getProperty("keyAlias")
-    ?: System.getenv("KEY_ALIAS"))?.takeIf { it.isNotBlank() }
-val releaseKeyPassword: String? = (keystoreProps.getProperty("keyPassword")
-    ?: System.getenv("KEY_PASSWORD")
-    ?: releaseStorePassword)?.takeIf { it.isNotBlank() }
-val hasReleaseSigning = releaseStoreFile != null &&
-    releaseStorePassword != null &&
-    releaseKeyAlias != null &&
-    releaseKeyPassword != null
 
 android {
-    namespace = "com.turbospork.agent"
+    namespace = "com.anyaagent.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.turbospork.agent"
+        applicationId = "com.anyaagent.app"
         minSdk = 30
         targetSdk = 35
-        // Strictly kept on v2 — do not bump
-        versionCode = 2
-        versionName = "2.0.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        vectorDrawables {
-            useSupportLibrary = true
-        }
-    }
-
-    signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = releaseStoreFile
-                storePassword = releaseStorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
-            }
-        }
+        versionCode = 1
+        versionName = "1.0"
+        vectorDrawables { useSupportLibrary = true }
     }
 
     buildTypes {
-        release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-            // Safe fallback: attaches release signingConfig whenever keystore is present
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
-        }
         debug {
+            applicationIdSuffix = ".debug"
             isMinifyEnabled = false
-            applicationIdSuffix = ""
+        }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -99,33 +48,32 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
-
-    testOptions {
-        unitTests.isReturnDefaultValues = true
-    }
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.navigation.compose)
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
 
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.core)
+    implementation("androidx.compose.ui:ui:1.8.2")
+    implementation("androidx.compose.ui:ui-graphics:1.8.2")
+    implementation("androidx.compose.ui:ui-tooling-preview:1.8.2")
+    implementation("androidx.compose.foundation:foundation:1.8.2")
+    implementation("androidx.compose.material3:material3:1.3.2")
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
 
-    implementation(libs.okhttp)
-    implementation(libs.kotlinx.coroutines.android)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    debugImplementation(libs.androidx.compose.ui.tooling)
+    // On-device OCR via Play Services: same API, ~1 MB instead of a 47 MB bundled model
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 
-    testImplementation(libs.junit)
-    testImplementation(libs.org.json)
-    testImplementation(libs.kotlinx.coroutines.test)
+    implementation("androidx.room:room-runtime:2.7.1")
+    implementation("androidx.room:room-ktx:2.7.1")
+    ksp("androidx.room:room-compiler:2.7.1")
+
+    debugImplementation("androidx.compose.ui:ui-tooling:1.8.2")
+
+    testImplementation("junit:junit:4.13.2")
 }

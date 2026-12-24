@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SporkAgent"
+rootProject.name = "AnyaAgent"
 include(":app")

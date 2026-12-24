@@ -1,20 +1,9 @@
-# Keep data classes and enums parsed with org.json / Android framework cleanly
--keepattributes *Annotation*, Signature
--keepclassmembers enum com.turbospork.agent.data.api.* { *; }
--keepclassmembers class com.turbospork.agent.data.api.AgentAction { *; }
--keepclassmembers class com.turbospork.agent.data.api.DiscoveredModel { *; }
--keepclassmembers class com.turbospork.agent.data.api.ProviderHealthSnapshot { *; }
--keep class com.turbospork.agent.data.security.SecretRedactor { *; }
--keep class com.turbospork.agent.service.accessibility.ScreenControlAccessibilityService { *; }
--keep class com.turbospork.agent.service.notification.SmartNotificationListener { *; }
--keep class com.turbospork.agent.service.agent.AgentForegroundService { *; }
--keep class com.turbospork.agent.service.agent.AgentQuickSettingsTileService { *; }
--keep class com.turbospork.agent.ui.FloatingOverlayService { *; }
-
-# OkHttp
+# Entry points the system binds to.
+-keep class com.anyaagent.app.MainActivity { *; }
+-keep class com.anyaagent.app.AnyaApp { *; }
+-keep class com.anyaagent.app.service.ScreenAgentService { *; }
+-keep class com.anyaagent.app.service.AgentForegroundService { *; }
+-keep class com.anyaagent.app.service.OverlayService { *; }
+-keep class com.anyaagent.app.service.AnyaTileService { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
--dontwarn javax.annotation.**
--dontwarn org.conscrypt.**
--dontwarn org.bouncycastle.**
--dontwarn org.openjsse.**

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SporkAgent</string>
-    <string name="qs_tile_label">SporkAgent</string>
-    <string name="accessibility_service_label">SporkAgent Screen Control</string>
-    <string name="accessibility_service_description">Reads sanitized UI elements and performs taps, swipes, or typing ONLY when you issue a voice or text command. Banking, UPI, password fields, and private chats are redacted/blocked locally on-device before anything leaves your phone.</string>
-    <string name="notification_listener_label">SporkAgent Notification Reader</string>
-    <string name="notification_channel_name">Agent Service</string>
-    <string name="notification_channel_desc">Persistent control notification with Pause and Emergency Stop actions.</string>
-    <string name="notification_alert_channel_name">Agent Alerts</string>
-    <string name="notification_alert_channel_desc">Alerts when Android or an OEM battery saver disconnects Accessibility.</string>
+    <string name="app_name">AnyaAgent</string>
+    <string name="accessibility_label">AnyaAgent Screen Control</string>
+    <string name="accessibility_description">AnyaAgent reads the screen only when you give a voice or text command, and performs taps, swipes and typing for you. Password fields, banking and UPI apps and OTP numbers are blocked or masked on the device before anything is sent to a model.</string>
+    <string name="tile_label">AnyaAgent</string>
+    <string name="notification_channel_service">AnyaAgent assistant</string>
+    <string name="notification_title_idle">Anya is ready</string>
+    <string name="notification_title_listening">Anya is listening</string>
+    <string name="notification_title_working">Anya is working</string>
+    <string name="notification_stop">Stop</string>
 </resources>

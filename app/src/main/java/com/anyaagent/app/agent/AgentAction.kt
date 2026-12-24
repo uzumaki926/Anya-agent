@@ -1,0 +1,244 @@
+package com.anyaagent.app.agent
+
+import org.json.JSONObject
+
+/** One thing Anya can do on the screen. */
+sealed interface AgentAction {
+    data class Tap(val index: Int) : AgentAction
+    data class TapAt(val x: Int, val y: Int) : AgentAction
+    data class LongPress(val index: Int) : AgentAction
+    data class TypeText(val index: Int, val text: String) : AgentAction
+    data class Swipe(val direction: String) : AgentAction
+    data class Scroll(val direction: String) : AgentAction
+    data object Back : AgentAction
+    data object Home : AgentAction
+    data object Recents : AgentAction
+    data class OpenApp(val name: String) : AgentAction
+    data class OpenUrl(val url: String) : AgentAction
+    data class Wait(val ms: Int) : AgentAction
+    data class Ask(val question: String) : AgentAction
+    data class Done(val text: String) : AgentAction
+    data class Stop(val reason: String) : AgentAction
+    data object Enter : AgentAction
+    data object ReadScreen : AgentAction
+    data class SmsRead(val filter: String) : AgentAction
+    data class SmsSend(val to: String, val text: String) : AgentAction
+    data class WaSend(val to: String, val text: String) : AgentAction
+    data class WaRead(val filter: String) : AgentAction
+    data class WaReply(val to: String, val text: String) : AgentAction
+    data class Call(val to: String) : AgentAction
+    data class TapLabel(val label: String) : AgentAction
+    data class TypeLabel(val label: String, val text: String) : AgentAction
+
+    /** Short code used by the recipe memory, e.g. "click:3" or "type:4:hello". */
+    fun code(): String = when (this) {
+        is Tap -> "click:$index"
+        is TypeText -> "type:$index:$text"
+        is Scroll -> "scroll:$direction"
+        is Swipe -> "swipe:$direction"
+        is OpenApp -> "open_app:$name"
+        is OpenUrl -> "open_url:$url"
+        Back -> "back"
+        Home -> "home"
+        Recents -> "recents"
+        Enter -> "enter"
+        is Wait -> "wait:$ms"
+        else -> ""
+    }
+
+    /** True when the goal is finished or Anya must hand back to the user. */
+    fun isTerminal(): Boolean = this is Done || this is Ask || this is Stop
+
+    /** Short words for the chat and the notification. */
+    fun describe(): String = when (this) {
+        is Tap -> "tap #$index"
+        is TapAt -> "tap at $x,$y"
+        is LongPress -> "long press #$index"
+        is TypeText -> "type into #$index"
+        is Swipe -> "swipe $direction"
+        is Scroll -> "scroll $direction"
+        Back -> "back"
+        Home -> "home"
+        Recents -> "recent apps"
+        is OpenApp -> "open $name"
+        is OpenUrl -> "open link"
+        is Wait -> "wait"
+        is Ask -> "ask you"
+        is Done -> "done"
+        is Stop -> "stop"
+        Enter -> "enter"
+        ReadScreen -> "read screen"
+        is SmsRead -> "read sms"
+        is SmsSend -> "send sms"
+        is WaSend -> "send whatsapp"
+        is TapLabel -> "tap label"
+        is TypeLabel -> "type label"
+        is WaRead -> "read whatsapp"
+        is WaReply -> "reply whatsapp"
+        is Call -> "call ${to}"
+        is TapLabel -> "tap \"$label\""
+        is TypeLabel -> "type \"$text\" in \"$label\""
+    }
+
+    /**
+     * Only money, messages to other people, and destructive buttons need a yes.
+     * Typing a search term, opening an app, scrolling or playing a video does not:
+     * Anya should finish the goal on her own.
+     */
+    fun permissionReason(snapshot: ScreenSnapshot): String? {
+        val label = when (this) {
+            is Tap -> snapshot.nodes.getOrNull(index)?.text
+            is LongPress -> snapshot.nodes.getOrNull(index)?.text
+            else -> null
+        }?.lowercase().orEmpty()
+        if (label.isEmpty()) return null
+        return when {
+            MONEY.any { label.contains(it) } -> "paisa ya order"
+            MESSAGE.any { label.contains(it) } -> "kisi ko message bhejna"
+            DESTRUCTIVE.any { label.contains(it) } -> "delete ya post karna"
+            else -> null
+        }
+    }
+
+    private companion object {
+        val MONEY = listOf(
+            "pay", "buy", "order", "purchase", "checkout", "transfer",
+            "place order", "book now", "bhejo paisa", "pay now"
+        )
+        val MESSAGE = listOf("send", "share", "post", "forward", "publish")
+        val DESTRUCTIVE = listOf("delete", "remove", "uninstall", "clear data", "logout")
+    }
+}
+
+data class AgentStep(
+    val say: String,
+    val action: AgentAction,
+    /** Steps the model planned for this same screen; they run locally, zero tokens. */
+    val next: List<AgentAction> = emptyList()
+)
+
+object ActionParser {
+
+    /** A plan may carry at most this many steps; the loop still checks each one. */
+    private const val MAX_PLAN_STEPS = 6
+
+    fun parse(raw: String): AgentStep = try {
+        parseInner(raw)
+    } catch (e: Exception) {
+        AgentStep(
+            "",
+            AgentAction.Done("Could not read the model reply (${e.javaClass.simpleName}). Say it again?")
+        )
+    }
+
+    private fun parseInner(raw: String): AgentStep {
+        val cleaned = raw
+            .replace("```json", "")
+            .replace("```", "")
+            .trim()
+
+        val json = extractObject(cleaned)
+        if (json != null) {
+            val parsed = runCatching { JSONObject(json) }.getOrNull()
+            if (parsed != null) {
+                val say = parsed.optString("say").ifBlank {
+                    parsed.optString("message")
+                }
+                val actionJson = parsed.optJSONObject("action")
+                    ?: parsed.takeIf { it.has("type") || it.has("op") }
+                if (actionJson != null && !actionJson.has("actions")) {
+                    return AgentStep(say, toAction(actionJson, say))
+                }
+                // New schema: {"say":"..","actions":[{"op":"click","id":3},..]}
+                val batch = parsed.optJSONArray("actions")
+                if (batch != null && batch.length() > 0) {
+                    val planned = (0 until minOf(batch.length(), MAX_PLAN_STEPS))
+                        .mapNotNull { i -> batch.optJSONObject(i)?.let { toAction(it, say) } }
+                    if (planned.isNotEmpty()) {
+                        return AgentStep(say, planned.first(), planned.drop(1))
+                    }
+                }
+                // Planned batch: {"say":"..","steps":[{..},{..}]} — all on this screen.
+                val stepsArr = parsed.optJSONArray("steps")
+                if (stepsArr != null && stepsArr.length() > 0) {
+                    val planned = (0 until minOf(stepsArr.length(), MAX_PLAN_STEPS))
+                        .mapNotNull { i -> stepsArr.optJSONObject(i)?.let { toAction(it, say) } }
+                    // Keep a planned "done"/"ask"/"stop": it is how the task ends.
+                    val cut = planned.indexOfFirst { it.isTerminal() }
+                    val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
+                    if (trimmed.isNotEmpty()) {
+                        return AgentStep(say, trimmed.first(), trimmed.drop(1))
+                    }
+                }
+                if (say.isNotBlank()) {
+                    return AgentStep(say, AgentAction.Done(say))
+                }
+            }
+        }
+        // Plain sentence, no JSON: treat it as Anya's final answer.
+        val plain = cleaned.ifBlank { "Main kuch samajh nahi paayi, dobara bolo?" }
+        return AgentStep(plain, AgentAction.Done(plain))
+    }
+
+    /** The schema says "id"; older prompts said "index". Read both, id first. */
+    private fun idOf(json: JSONObject): Int =
+        json.optInt("id", json.optInt("index", -1))
+
+    private fun toAction(json: JSONObject, say: String): AgentAction {
+        val type = (json.optString("type").ifBlank { json.optString("op") }).lowercase().trim()
+        return when (type) {
+            "tap", "click" -> if (json.optString("label").isNotBlank()) AgentAction.TapLabel(json.optString("label")) else AgentAction.Tap(idOf(json))
+            "tap_xy", "tap_at" -> AgentAction.TapAt(json.optInt("x", -1), json.optInt("y", -1))
+            "long_press", "longpress" -> AgentAction.LongPress(idOf(json))
+            "type", "type_text", "input" ->
+                if (json.optString("label").isNotBlank())
+                    AgentAction.TypeLabel(json.optString("label"), json.optString("text"))
+                else
+                    AgentAction.TypeText(idOf(json), json.optString("text"))
+            "swipe" -> AgentAction.Swipe(json.optString("direction", "up"))
+            "scroll" -> AgentAction.Scroll(json.optString("direction", "down"))
+            "back" -> AgentAction.Back
+            "home" -> AgentAction.Home
+            "recents", "recent" -> AgentAction.Recents
+            "open_app" -> AgentAction.OpenApp(json.optString("name"))
+            "open_url" -> AgentAction.OpenUrl(json.optString("url"))
+            "wait" -> AgentAction.Wait(json.optInt("ms", 800).coerceIn(200, 5000))
+            "ask", "question" -> AgentAction.Ask(json.optString("question").ifBlank { say })
+            "done", "finish" -> AgentAction.Done(json.optString("text").ifBlank { say })
+            "enter", "ime_enter" -> AgentAction.Enter
+            "read_screen", "read" -> AgentAction.ReadScreen
+            "sms_read" -> AgentAction.SmsRead(json.optString("filter", "latest"))
+            "sms_send" -> AgentAction.SmsSend(json.optString("to"), json.optString("text"))
+            "wa_send", "whatsapp_send" -> AgentAction.WaSend(json.optString("to"), json.optString("text"))
+            "wa_read", "whatsapp_read" -> AgentAction.WaRead(json.optString("filter", "latest"))
+            "wa_reply", "whatsapp_reply" -> AgentAction.WaReply(json.optString("to"), json.optString("text"))
+            "call", "make_call", "dial" -> AgentAction.Call(json.optString("to").ifBlank { json.optString("contact") })
+            "stop", "abort" -> AgentAction.Stop(json.optString("reason").ifBlank { say })
+            else -> AgentAction.Done(say.ifBlank { "Mujhe ye action samajh nahi aaya: $type" })
+        }
+    }
+
+    /** Finds the outermost JSON object even when the model added text around it. */
+    private fun extractObject(text: String): String? {
+        val start = text.indexOf('{')
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val c = text[i]
+            when {
+                escaped -> escaped = false
+                c == '\\' && inString -> escaped = true
+                c == '"' -> inString = !inString
+                inString -> Unit
+                c == '{' -> depth++
+                c == '}' -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
+        }
+        return null
+    }
+}

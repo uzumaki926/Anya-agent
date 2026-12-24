@@ -1,0 +1,362 @@
+package com.anyaagent.app.service
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.anyaagent.app.AnyaApp
+import com.anyaagent.app.MainActivity
+import com.anyaagent.app.R
+import com.anyaagent.app.agent.AgentAction
+import com.anyaagent.app.agent.AgentController
+import com.anyaagent.app.core.AppState
+import com.anyaagent.app.core.AnyaStatus
+import com.anyaagent.app.core.PendingRun
+import com.anyaagent.app.data.TaskStore
+import com.anyaagent.app.llm.ModelRouter
+import com.anyaagent.app.voice.BluetoothAudio
+import com.anyaagent.app.voice.Speaker
+import com.anyaagent.app.voice.VoiceListener
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Keeps Anya alive while the user talks to her and while she works on a task.
+ */
+class AgentForegroundService : Service() {
+
+    /**
+     * Any stray exception in a coroutine used to take the whole process down, and Android
+     * then turns the accessibility service off with "this app is malfunctioning". This
+     * handler keeps Anya alive and just reports the problem in the chat.
+     */
+    private val crashGuard = CoroutineExceptionHandler { _, error ->
+        AppState.setStatus(AnyaStatus.IDLE, "")
+        AppState.addAnya("Something went wrong: ${error.message ?: "unknown error"}", error = true)
+        busy = false
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + crashGuard)
+    private lateinit var speaker: Speaker
+    private lateinit var controller: AgentController
+    private lateinit var bluetooth: BluetoothAudio
+    private var voice: VoiceListener? = null
+    private var busy = false
+    private var taskJob: Job? = null
+    private var lastGoal: String = ""
+    /** True while a hands-free listening session is running. */
+    private var handsFree = false
+    /** Other ways the recogniser heard the same sentence — sent to the planner. */
+    private var voiceAlternatives: List<String> = emptyList()
+    private lateinit var taskStore: TaskStore
+
+    override fun onCreate() {
+        super.onCreate()
+        speaker = Speaker(this)
+        bluetooth = BluetoothAudio(this)
+        taskStore = TaskStore(this)
+        controller = AgentController(
+            context = this,
+            router = AnyaApp.router,
+            prefs = AnyaApp.prefs,
+            speaker = speaker,
+            taskStore = taskStore
+        )
+        startAsForeground(notification(getString(R.string.notification_title_idle)))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_LISTEN -> beginListening()
+            ACTION_STOP -> stopEverything()
+            ACTION_RUN -> intent.getStringExtra(EXTRA_TEXT)?.let { runTask(it) }
+            ACTION_CONFIRM -> confirmPending()
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        bluetooth.endSession()
+        voice?.destroy()
+        speaker.shutdown()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------- listening
+
+    private fun beginListening() {
+        if (busy) {
+            speaker.speak("Main abhi kaam kar rahi hoon.")
+            return
+        }
+        voice?.destroy()
+        voice = VoiceListener(
+            context = this,
+            onPartial = { text -> AppState.setStatus(AnyaStatus.LISTENING, text) },
+            onFinal = { text, alternatives ->
+                voiceAlternatives = alternatives
+                AppState.setStatus(AnyaStatus.LISTENING, text)
+                // Only the person holding the phone: a locked screen means the voice is
+                // background noise (someone else talking, TV, pocket), so it is ignored.
+                if (handsFree && !screenReady()) {
+                    AppState.setStatus(AnyaStatus.LISTENING, "listening…")
+                } else {
+                    runTask(text)
+                }
+            },
+            onError = { message ->
+                AppState.setStatus(AnyaStatus.IDLE, message)
+                if (message.contains("permission", true)) {
+                    AppState.addAnya("Mic permission chahiye. App khol ke allow karo.", error = true)
+                }
+            }
+        )
+        handsFree = true
+        voice?.continuous = true
+        AppState.setStatus(AnyaStatus.LISTENING, "listening…")
+        updateNotification(getString(R.string.notification_title_listening))
+        scope.launch {
+            // Route audio to the headset first, then open the recogniser, so a
+            // Bluetooth mic is actually used instead of the phone microphone.
+            bluetooth.beginSession()
+            bluetooth.awaitSco()
+            voice?.start()
+        }
+    }
+
+    private fun isResumePhrase(text: String): Boolean {
+        val t = text.lowercase()
+        return listOf(
+            "aage badho", "aage chalo", "aage karo", "jahan ruka", "wahi se",
+            "continue", "resume", "baaki karo"
+        ).any { t.contains(it) }
+    }
+
+    /** "tum karo", "khud karo" — the user is telling Anya to finish the previous goal. */
+    private fun isDoItYourself(text: String): Boolean {
+        val t = text.lowercase()
+        return listOf(
+            "tum karo", "tum kar do", "aap karo", "khud karo", "khud kar do",
+            "tum bhejo", "aap bhejo", "tum hi karo", "you do it"
+        ).any { t.contains(it) }
+    }
+
+    // ------------------------------------------------------------------ task
+
+    private fun runTask(text: String) {
+        if (busy) return
+        busy = true
+        taskJob = scope.launch {
+            try {
+                AppState.addUser(text)
+                AppState.setStatus(AnyaStatus.THINKING, "soch rahi hoon…")
+                updateNotification(getString(R.string.notification_title_working))
+
+                // "aage badho" / "jahan ruka tha" — Room se adhura task uthao.
+                var goal = text
+                var carried: List<String> = emptyList()
+                if (isDoItYourself(text) && lastGoal.isNotBlank()) {
+                    // "tum karo" is not a new task: it means "finish what I just asked".
+                    goal = "$lastGoal — — finish it yourself, do not ask me again"
+                } else if (isResumePhrase(text)) {
+                    val saved = runCatching { taskStore.load() }.getOrNull()
+                    if (saved != null) {
+                        goal = saved.goal
+                        carried = saved.steps
+                        AppState.setCaption("wahin se: ${saved.goal.take(40)}")
+                    }
+                }
+
+                val result = controller.run(goal, carried, alternatives = voiceAlternatives)
+                lastGoal = goal
+                AppState.addAnya(result.text)
+                // Ask "did this work?" so the task can be saved as a recipe or a lesson.
+                if (result.actions.isNotEmpty()) {
+                    AppState.setFeedback(
+                        com.anyaagent.app.core.FeedbackPrompt(goal, result.actions)
+                    )
+                }
+                if (result.pendingAction != null) {
+                    AppState.setPending(PendingRun(text, result.steps, result.pendingAction))
+                } else {
+                    AppState.clearPending()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppState.addAnya("Something went wrong: ${e.message ?: "unknown error"}", error = true)
+            } finally {
+                busy = false
+                bluetooth.endSession()
+                updateNotification(getString(R.string.notification_title_idle))
+                // Hands-free: back to listening for the next sentence.
+                if (handsFree) {
+                    AppState.setStatus(AnyaStatus.LISTENING, "listening…")
+                    voice?.continuous = true
+                    voice?.start()
+                }
+            }
+        }
+    }
+
+    /** Screen on and unlocked: the phone is in the user's hand, not in a pocket. */
+    private fun screenReady(): Boolean {
+        val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        return power.isInteractive && !keyguard.isKeyguardLocked
+    }
+
+    private fun confirmPending() {
+        val pending = AppState.pending.value ?: return
+        if (busy) return
+        busy = true
+        taskJob = scope.launch {
+            try {
+                AppState.clearPending()
+                AppState.addUser("haan")
+                updateNotification(getString(R.string.notification_title_working))
+                val result = controller.run(
+                    task = pending.task,
+                    carrySteps = pending.steps,
+                    resumeWith = pending.action
+                )
+                AppState.addAnya(result.text)
+                if (result.pendingAction != null) {
+                    AppState.setPending(PendingRun(pending.task, result.steps, result.pendingAction))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Without this, one error left `busy` true and Anya stopped answering forever.
+                AppState.addAnya("Something went wrong: ${e.message ?: "unknown error"}", error = true)
+            } finally {
+                busy = false
+                bluetooth.endSession()
+                updateNotification(getString(R.string.notification_title_idle))
+            }
+        }
+    }
+
+    private fun stopEverything() {
+        handsFree = false
+        voice?.continuous = false
+        // Stopping only the microphone left the task running: the run coroutine has to die too.
+        taskJob?.cancel()
+        taskJob = null
+        bluetooth.endSession()
+        voice?.stop()
+        speaker.stop()
+        AppState.setStatus(AnyaStatus.IDLE, "Stopped")
+        AppState.clearPending()
+        busy = false
+        // Stop really stops: the notification goes away and the service ends. Tapping the
+        // bubble or the tile starts it again (an overlay app may start a foreground service).
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        stopSelf()
+    }
+
+    // ---------------------------------------------------------- notification
+
+    private fun startAsForeground(notification: Notification) {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        }.onFailure {
+            // On Android 14+ a foreground service must declare a type; retrying with 0
+            // throws MissingForegroundServiceTypeException and takes the app down.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0)
+                }
+            }
+        }
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stop = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, AgentForegroundService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, AnyaApp.CHANNEL_SERVICE)
+            .setSmallIcon(R.drawable.ic_anya_face)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setContentIntent(open)
+            .addAction(0, getString(R.string.notification_stop), stop)
+            .setOngoing(true)
+            .setSilent(true)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE)
+                as android.app.NotificationManager
+            manager.notify(NOTIFICATION_ID, notification(text))
+        }
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 42
+
+        const val ACTION_LISTEN = "com.anyaagent.app.LISTEN"
+        const val ACTION_STOP = "com.anyaagent.app.STOP"
+        const val ACTION_RUN = "com.anyaagent.app.RUN"
+        const val ACTION_CONFIRM = "com.anyaagent.app.CONFIRM"
+        const val EXTRA_TEXT = "text"
+
+        fun listen(context: Context) {
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_LISTEN)
+            context.startForegroundService(intent)
+        }
+
+        fun run(context: Context, text: String) {
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_RUN)
+                .putExtra(EXTRA_TEXT, text)
+            context.startForegroundService(intent)
+        }
+
+        fun confirm(context: Context) {
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_CONFIRM)
+            context.startForegroundService(intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_STOP)
+            context.startForegroundService(intent)
+        }
+    }
+}

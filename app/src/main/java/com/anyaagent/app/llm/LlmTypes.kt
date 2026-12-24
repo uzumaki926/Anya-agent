@@ -1,0 +1,31 @@
+package com.anyaagent.app.llm
+
+/** One line of conversation sent to a model. */
+data class LlmTurn(val fromUser: Boolean, val text: String)
+
+/** A downscaled JPEG of the current screen, base64 encoded. */
+data class LlmImage(val base64Jpeg: String)
+
+data class LlmReply(val text: String, val model: String, val provider: String)
+
+enum class LlmFailure { RATE_LIMIT, AUTH, MODEL_MISSING, SERVER, NETWORK, BAD_RESPONSE, NOT_CONFIGURED }
+
+class LlmException(val failure: LlmFailure, message: String) : Exception(message)
+
+interface LlmProvider {
+    val id: String
+    val label: String
+    val defaultModel: String
+
+    fun hasKey(): Boolean
+
+    /** Model IDs the account can actually call. Empty list when the call fails. */
+    suspend fun listModels(): List<String>
+
+    suspend fun chat(
+        model: String,
+        system: String,
+        turns: List<LlmTurn>,
+        image: LlmImage?
+    ): LlmReply
+}

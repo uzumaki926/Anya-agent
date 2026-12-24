@@ -1,44 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Network (HTTPS-only provider communication, no ads/analytics) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-
-    <!-- Voice listening (on-device SpeechRecognizer) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
-    <!-- Bluetooth mic (HFP/SCO / LE Audio) & speaker routing -->
+    <!-- "kya message aaya" bina screen tap kiye: inbox se seedha padhna -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- "Satyam ko call karo" / "Satyam ko WhatsApp karo": naam se number nikalna -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-
-    <!-- Android 13+ foreground service & emergency stop notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!-- Floating bubble & instant emergency stop overlay -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-
-    <!-- Foreground service types for Android 14 / 15 / 16 compliance -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-
-    <!-- Optional battery optimization exemption for Vivo/Redmi/Realme/Oppo/Tecno -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Package visibility on Android 11+ without requesting QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -50,40 +38,22 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
-        <!-- OEM background/autostart settings managers -->
-        <package android:name="com.miui.securitycenter" />
-        <package android:name="com.coloros.safecenter" />
-        <package android:name="com.oppo.safe" />
-        <package android:name="com.oplus.safecenter" />
-        <package android:name="com.oplus.battery" />
-        <package android:name="com.vivo.permissionmanager" />
-        <package android:name="com.iqoo.secure" />
-        <package android:name="com.oneplus.security" />
-        <package android:name="com.samsung.android.lool" />
-        <package android:name="com.huawei.systemmanager" />
-        <package android:name="com.transsion.phonemaster" />
     </queries>
 
     <application
-        android:name=".SporkAgentApp"
+        android:name="com.anyaagent.app.AnyaApp"
         android:allowBackup="false"
-        android:dataExtractionRules="@xml/data_extraction_rules"
-        android:enableOnBackInvokedCallback="true"
-        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SporkAgent"
-        android:usesCleartextTraffic="false"
-        tools:targetApi="35">
+        android:theme="@style/Theme.AnyaAgent"
+        android:usesCleartextTraffic="false">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.anyaagent.app.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:showWhenLocked="false"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -91,23 +61,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Resilient Agent Foreground Service (Android 14/15/16 FGS types) -->
         <service
-            android:name=".service.agent.AgentForegroundService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="specialUse|mediaProjection|microphone"
-            android:stopWithTask="false">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated privacy-first voice and accessibility screen assistant with Bluetooth headset routing and persistent emergency stop control." />
-        </service>
-
-        <!-- Accessibility Service for UI tree extraction, taps, swipes, typing & API 30+ screenshots -->
-        <service
-            android:name=".service.accessibility.ScreenControlAccessibilityService"
+            android:name="com.anyaagent.app.service.ScreenAgentService"
             android:exported="true"
-            android:label="@string/accessibility_service_label"
+            android:label="@string/accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -117,35 +74,52 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Optional on-demand Notification Listener (strictly local in-memory cache) -->
         <service
-            android:name=".service.notification.SmartNotificationListener"
+            android:name="com.anyaagent.app.service.AnyaNotificationListener"
             android:exported="true"
-            android:label="@string/notification_listener_label"
+            android:label="Anya notification access"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
 
-        <!-- Minimal draggable floating control bubble + push-to-talk + emergency stop + tap indicator -->
         <service
-            android:name=".ui.FloatingOverlayService"
+            android:name="com.anyaagent.app.service.AgentForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Voice assistant that listens for a command and performs the requested steps on screen." />
+        </service>
+
+        <service
+            android:name="com.anyaagent.app.service.OverlayService"
             android:enabled="true"
             android:exported="false" />
 
-        <!-- Quick Settings tile to toggle the voice agent from the notification shade -->
         <service
-            android:name=".service.agent.AgentQuickSettingsTileService"
+            android:name="com.anyaagent.app.service.AnyaTileService"
             android:exported="true"
-            android:icon="@drawable/ic_stat_agent"
-            android:label="@string/qs_tile_label"
+            android:icon="@drawable/ic_anya_face"
+            android:label="@string/tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
-
-    </application>
+    
+        <!-- Lets the user share the debug dump file with one tap -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+</application>
 
 </manifest>
