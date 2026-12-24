@@ -15,6 +15,11 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean("privacy_accepted", value).apply()
 
     /** A line or two about the user (name, language, habits) that goes into every prompt. */
+    /** "Hey Anya" wake word. Off by default: it keeps the mic open and costs battery. */
+    var wakeWordEnabled: Boolean
+        get() = sp.getBoolean("wake_word", false)
+        set(value) = sp.edit().putBoolean("wake_word", value).apply()
+
     var userNote: String
         get() = sp.getString("user_note", "") ?: ""
         set(value) = sp.edit().putString("user_note", value.take(200)).apply()

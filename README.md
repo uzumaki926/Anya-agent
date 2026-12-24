@@ -1,4 +1,4 @@
-# AnyaAgent (v6.2)
+# AnyaAgent (v1.0)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -11,7 +11,7 @@ Thank you so much for downloading, installing, testing, and starring this reposi
 > - **Tested on only one phone (Redmi Note 9):** So far, the developer has only built and checked AnyaAgent on a **Redmi Note 9**. It has **NOT** been tested on other phone brands or custom Android systems — including **Funtouch OS, OriginOS, One UI, ColorOS, OxygenOS, Realme UI, HyperOS, Nothing OS, stock Android**, and others.
 > - **No guarantee & please stay cautious:** There is **no guarantee** that AnyaAgent will complete every task or work without mistakes. Wrong taps, stuck loops, missed buttons, failed actions, voice/Bluetooth issues, or unexpected behavior can happen.
 > - **Sensitive permissions:** AnyaAgent uses Android's **Accessibility Service (`Screen Control`)** to read your screen and perform real taps, swipes, scrolls, and typing. It also declares permissions for microphone, notifications & notification access, contacts, SMS read, call log read, making/answering calls, Bluetooth, floating overlay, and ignoring battery optimizations.
-> - **Note on automatic actions (v6.2):** Payment steps require your tap on the approve button, but **messages, calls, app opens, and scrolling can run without asking first**. Always watch the screen carefully while Anya is running and use the notification **Stop** button whenever needed.
+> - **Note on automatic actions:** Payment steps require your tap on the approve button, but **messages, calls, app opens, and scrolling can run without asking first**. Always watch the screen carefully while Anya is running and use the notification **Stop** button whenever needed.
 
 ---
 
@@ -28,9 +28,9 @@ Please include these details in your email so the issue can be understood and fi
 
 ---
 
-## What AnyaAgent v6.2 Tries To Do
+## What AnyaAgent Tries To Do
 
-*(These are the features present in the v6.2 code. Because this is a testing build, not every feature is guaranteed to work smoothly on every app, phone, or Android version.)*
+*(These are the features present in the current code. Because this is a testing build, not every feature is guaranteed to work smoothly on every app, phone, or Android version.)*
 
 - **Voice or text control** — speak or type a task; Anya tries to read the screen and act step by step.
 - **Screen control via Accessibility** — reads the screen tree (with optional OCR via Play Services ML Kit and optional downscaled screenshots) and attempts real gestures: tap, tap-at coordinates, long-press, type, swipe, scroll, Enter, Back, Home, Recents.
@@ -47,6 +47,7 @@ Please include these details in your email so the issue can be understood and fi
 - **Multi-provider AI failover (bring your own API key)** — supports **Z.ai (GLM Flash)**, **Google Gemini (AI Studio)**, **Groq**, **Cloudflare Workers AI**, **OpenRouter**, or a custom OpenAI-compatible URL. If one provider hits a rate limit or error, it attempts to fall back to the next.
 - **Optional web search answers (Tavily)** — if you add a Tavily key in Settings → Search, Anya can answer factual questions via Tavily and caches answers locally for 6 hours.
 - **Offline speech recognition (`sherpa-onnx`) + voice options** — optional 305 MB on-device speech model download (Settings → Voice) so speech recognition can run offline after one-time download; also supports Android TTS or optional online TTS (VoiceRSS, Google Cloud TTS, ElevenLabs) and attempts Bluetooth SCO headset routing.
+- **"Hey Anya" wake word (off by default)** — optional 17 MB on-device `sherpa-onnx` keyword-spotting model (Settings → Voice). When turned on, it keeps the microphone open to listen for `"Hey Anya"` locally (nothing is recorded or uploaded), which uses extra battery.
 - **Incoming call announcements & notification access** — uses Notification Listener & TelecomManager to read notifications locally, announce incoming calls, and attempt answering/rejecting on voice command.
 - **Task tabs & recipe memory** — keeps the last 10 task tabs (running / done / not done) and stores successful task steps locally to reduce repeat AI calls.
 - **Floating overlay & Quick Settings tile** — shows a floating Anya bubble, status captions, a notification with Stop/Mic controls, and a Quick Settings tile.
@@ -88,9 +89,9 @@ You can review or revoke permissions anytime from Android Settings or inside Any
 
 ### Download APK (Testing Build)
 
-Download the built APKs from [GitHub Releases (`anyaagent-v6.2`)](https://github.com/uzumaki926/turbo-spork/releases/tag/anyaagent-v6.2):
-- `AnyaAgent-v6.2-release.apk` (signed release build)
-- `AnyaAgent-v6.2-debug.apk` (debug build)
+Download the built APKs from [GitHub Releases (`anyaagent-v1.0`)](https://github.com/uzumaki926/turbo-spork/releases/tag/anyaagent-v1.0):
+- `AnyaAgent-v1.0-release.apk` (signed release build, `versionName 1.0` / `versionCode 1`)
+- `AnyaAgent-v1.0-debug.apk` (debug build)
 
 ### Build From Source
 
@@ -118,7 +119,7 @@ GitHub Actions (`.github/workflows/build.yml`) automatically downloads & caches 
 ## Credits
 
 - **Developer & Agent Direction (command dene wale):** **uzumaki**
-- **Coding & APK Creation:** **25+ agents** built by **uzumaki** inside **Sarvam AI** (`Sarvam AI`)
+- **Coding & APK Creation:** Agents built with **Sarvam AI Agent Builder** by **uzumaki** — coding agent **Codertex (20+ skills)** and **Prompter (4+ skills)**
 - **GitHub Code Deployment:** **Arena.ai** (saving and deploying the code to GitHub)
 
 ---
