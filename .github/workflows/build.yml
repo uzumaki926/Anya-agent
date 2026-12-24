@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v4.1-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v4.2-debug.apk
 
           UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ ! -f "$UNSIGNED_REL" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
@@ -104,7 +104,7 @@ jobs:
                   --ks-pass "env:KEYSTORE_PASSWORD" \
                   --ks-key-alias "$KEY_ALIAS" \
                   --key-pass "env:KEY_PASSWORD" \
-                  --out dist/AnyaAgent-v4.1-release.apk \
+                  --out dist/AnyaAgent-v4.2-release.apk \
                   "$ALIGNED_APK" 2>"$SIGN_ERR"; then
                   SIGN_ATTEMPT_OK=1
                 elif [ "$KEY_PASSWORD" != "$KEYSTORE_PASSWORD" ] && "$BUILD_TOOLS/apksigner" sign \
@@ -112,7 +112,7 @@ jobs:
                   --ks-pass "env:KEYSTORE_PASSWORD" \
                   --ks-key-alias "$KEY_ALIAS" \
                   --key-pass "env:KEYSTORE_PASSWORD" \
-                  --out dist/AnyaAgent-v4.1-release.apk \
+                  --out dist/AnyaAgent-v4.2-release.apk \
                   "$ALIGNED_APK" 2>>"$SIGN_ERR"; then
                   SIGN_ATTEMPT_OK=1
                   echo "::notice title=Release Signing::Signed using KEYSTORE_PASSWORD as key password fallback."
@@ -120,23 +120,23 @@ jobs:
 
                 if [ "$SIGN_ATTEMPT_OK" -ne 1 ]; then
                   emit_safe_warning "apksigner_sign"
-                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v4.1-release.apk 2>"$SIGN_ERR"; then
-                  rm -f dist/AnyaAgent-v4.1-release.apk
+                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v4.2-release.apk 2>"$SIGN_ERR"; then
+                  rm -f dist/AnyaAgent-v4.2-release.apk
                   emit_safe_warning "apksigner_verify"
                 else
                   SIGNED_OK=1
-                  echo "Signed AnyaAgent-v4.1-release.apk verified!"
+                  echo "Signed AnyaAgent-v4.2-release.apk verified!"
                 fi
               fi
             fi
           fi
 
           if [ "$SIGNED_OK" -ne 1 ]; then
-            cp "$UNSIGNED_REL" dist/AnyaAgent-v4.1-release-unsigned.apk
+            cp "$UNSIGNED_REL" dist/AnyaAgent-v4.2-release-unsigned.apk
           fi
 
           if [ -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/AnyaAgent-v4.1-debug.apk | grep -E "^package:" | head -n 1 || true)
+            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/AnyaAgent-v4.2-debug.apk | grep -E "^package:" | head -n 1 || true)
             echo "::notice title=APK Package Verification::${BADGE:-unavailable}"
           fi
           ls -lh dist/
@@ -144,7 +144,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AnyaAgent-v4.1-apks
+          name: AnyaAgent-v4.2-apks
           path: dist/*.apk
           retention-days: 90
 
@@ -156,21 +156,21 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
-      - name: Publish APKs to GitHub Release (anyaagent-v4.1)
+      - name: Publish APKs to GitHub Release (anyaagent-v4.2)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="anyaagent-v4.1"
-          NOTES="AnyaAgent v4.1 built from commit \`${{ github.sha }}\` on branch \`${{ github.ref_name }}\` (com.anyaagent.app, Android 11–16). Download **AnyaAgent-v4.1-release.apk** (signed) or **AnyaAgent-v4.1-debug.apk**."
+          TAG="anyaagent-v4.2"
+          NOTES="AnyaAgent v4.2 built from commit \`${{ github.sha }}\` on branch \`${{ github.ref_name }}\` (com.anyaagent.app, Android 11–16). Download **AnyaAgent-v4.2-release.apk** (signed) or **AnyaAgent-v4.2-debug.apk**. Experimental build — not every task is guaranteed to succeed or work reliably across all apps, devices, or free-tier APIs."
           if gh release view "$TAG" >/dev/null 2>&1; then
             for apk in dist/*.apk; do
               gh release upload "$TAG" "$apk" --clobber
             done
-            gh release edit "$TAG" --title "AnyaAgent v4.1 — APKs" --notes "$NOTES" --latest
+            gh release edit "$TAG" --title "AnyaAgent v4.2 — APKs" --notes "$NOTES" --latest
           else
             gh release create "$TAG" dist/*.apk \
-              --title "AnyaAgent v4.1 — APKs" \
+              --title "AnyaAgent v4.2 — APKs" \
               --notes "$NOTES" \
               --latest
           fi

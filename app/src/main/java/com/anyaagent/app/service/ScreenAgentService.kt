@@ -187,7 +187,13 @@ class ScreenAgentService : AccessibilityService() {
                 packageName = pkg,
                 appLabel = label,
                 nodes = emptyList(),
-                blockedReason = "Ye app private hai (banking/UPI/password), Anya isme kaam nahi karegi.",
+                blockedReason = if (pkg.contains("permissioncontroller") || pkg.contains("packageinstaller") ||
+                    pkg.contains("systemui")
+                ) {
+                    "A system dialog is on screen — please handle it yourself; I cannot tap system dialogs."
+                } else {
+                    "This app is private (banking/UPI/password) — Anya will not work here."
+                },
                 screenWidth = metrics.widthPixels,
                 screenHeight = metrics.heightPixels
             )

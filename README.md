@@ -1,37 +1,46 @@
-# AnyaAgent
+# AnyaAgent (v4.2)
 
-AnyaAgent is a phone assistant that does the tapping for you. You speak or type
-what you want — Anya looks at the screen, decides the next step and performs it:
-tap, swipe, scroll, type, open an app, go back. She answers out loud and lives on
-your screen as a small floating face.
+> **Important Note — Experimental Project (No Guarantee)**
+>
+> AnyaAgent is an experimental phone automation assistant. It **does not guarantee**
+> that every task will succeed, finish, or be performed accurately and reliably.
+> Results depend heavily on the target app's UI, Android/OEM behavior, free-tier
+> AI API limits, and model accuracy. Wrong taps, stuck steps, missed elements,
+> Bluetooth mic issues, or failed tasks can happen. Keep an eye on the screen and
+> double-check sensitive actions (messages, calls, posts, deletions, or payments).
 
-It is the Android counterpart of a desktop "computer use" agent, built to run on
-**free-tier API keys**. There is no AnyaAgent server: your phone talks straight to
-the model provider you pick.
+AnyaAgent is an Android assistant that tries to tap through tasks for you. You
+speak or type what you want — Anya reads the screen, chooses a next step and
+attempts it: tap, swipe, scroll, type, open an app, go back. She responds out
+loud and can appear as a small floating face.
 
-## What it does
+It is an Android counterpart to a desktop "computer use" agent, designed to run
+on **free-tier API keys**. There is no AnyaAgent server: your phone talks straight
+to the model provider you pick.
 
-- **Voice or text** — say a task, watch it happen step by step.
-- **Reads the screen** through Android's Accessibility API and acts with real
-  gestures, so it works in ordinary apps without any integration.
+## What it tries to do
+
+- **Voice or text** — speak or type a task and watch each step as it runs.
+- **Reads the screen** through Android's Accessibility API and performs gestures,
+  so it can interact with many ordinary apps without app-specific integration
+  (results vary by app layout and accessibility support).
 - **Three free providers with failover** — Google Gemini (AI Studio), Groq and
-  OpenRouter. If one hits its free-tier limit, the next one takes over.
-- **Thrifty with quota** — small commands (open an app, back, home, scroll, the
-  time) are answered on the phone with no API call at all; each step sends a
-  compact screen list and asks for a short JSON action, so a task costs far fewer
-  tokens than a chat-style agent.
+  OpenRouter. When one hits a limit or error, it attempts to fall back to the next.
+- **Tries to save quota** — simple commands (open an app, back, home, scroll,
+  Wi-Fi/Bluetooth panel intents, time) are handled locally with no API call; each
+  model step sends a compact screen list and asks for a short JSON action to keep
+  token usage lower.
 - **Says what it is doing** — a caption under the avatar, a notification, and a
-  floating bubble you can tap from any app.
-- **Bluetooth headsets work** — the headset is connected (SCO) *before* the
-  recogniser starts, so the headset microphone is the one that listens, not the
-  phone's.
-- **She finishes the goal** — one task, no interruptions: typing, opening apps,
-  scrolling and playing something need no permission, and if the model tries to
-  ask a question mid-task she decides it herself. Only money, sending a message to
-  another person, deleting and posting ask first, and that prompt appears in the
-  floating panel next to her face, so the app never has to be opened.
-- **Stops on its own terms** — before sending a message, opening a link or paying,
-  she asks you first. The notification always has a Stop button.
+  floating bubble you can tap from other apps.
+- **Bluetooth headset attempt** — tries to connect SCO before starting speech
+  recognition so the headset mic is preferred; actual behavior varies by Android
+  version, OEM, and headset.
+- **Best-effort multi-step flow** — aims to continue through normal steps (typing,
+  opening apps, scrolling) without constant prompts. Actions involving money,
+  sending a message to another person, deleting, or posting ask for confirmation
+  first (depending on what the app/model recognizes). Do not rely solely on these
+  prompts; always supervise important actions.
+- **Stop button** — the notification includes a Stop button to interrupt a run.
 
 ## Privacy
 
@@ -54,7 +63,9 @@ Everything sensitive is stopped on the phone, before any network call:
   - Groq — <https://console.groq.com/keys>
   - OpenRouter — <https://openrouter.ai/keys>
 
-## Build
+## Build & Download
+
+Download prebuilt APKs from [GitHub Releases](https://github.com/uzumaki926/turbo-spork/releases/tag/anyaagent-v4.2) (`AnyaAgent-v4.2-release.apk` or `AnyaAgent-v4.2-debug.apk`).
 
 ```bash
 ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
@@ -64,8 +75,10 @@ Everything sensitive is stopped on the phone, before any network call:
 Toolchain used here: Android Gradle Plugin 8.9.2, Gradle 8.11.1, Kotlin 2.1.21,
 compileSdk 36, minSdk 30, targetSdk 35, JDK 17+.
 
-GitHub Actions builds an APK on every push — see
-`.github/workflows/build.yml` and download it from the run's Artifacts.
+Note: `gradle/wrapper/gradle-wrapper.jar` is not included in the repository;
+GitHub Actions uses Gradle `8.11.1` directly via `gradle/actions/setup-gradle@v4`.
+GitHub Actions runs unit tests, builds Debug & signed Release APKs, uploads them
+as Artifacts, and publishes them to GitHub Releases — see `.github/workflows/build.yml`.
 
 ## First run
 
@@ -102,12 +115,23 @@ app/src/main/java/com/anyaagent/app/
 
 ## Limitations
 
+- **No guarantee of task completion:** AnyaAgent is experimental and will not
+  succeed at every task or work consistently across all apps and workflows.
+  Small UI changes, unexpected popups, or model mistakes can stop a run or
+  cause wrong taps.
 - Free tiers are small: a long task can use up a day's quota quickly. The settings
   screen shows how many requests you have made today per provider.
 - Some apps draw their own custom screens (games, some banking apps, DRM video)
   and expose nothing readable to accessibility; Anya cannot act there.
+- Android system dialogs (permission prompts, package installer, SystemUI) are
+  not tapped by Anya — you need to handle those yourself.
+- On Android 10+, apps cannot toggle Wi-Fi directly; Anya opens the system panel
+  instead.
 - The accessibility tree is not a screenshot: if a control has no text and no
-  label, Anya may need a scroll or a retry to find it. Turning on screenshots helps.
+  label, Anya may need a scroll or a retry — or may miss it. Turning on
+  screenshots may help, at higher token cost.
+- Voice recognition, Bluetooth SCO headset routing, and background execution vary
+  across Android versions and OEMs.
 - Model IDs change often. Use **Models laao** in Settings to fetch the current list
   from the provider instead of relying on a hard-coded name.
 

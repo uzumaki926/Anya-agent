@@ -67,7 +67,7 @@ function. You can revoke any of them in Android Settings at any time.
 - Feedback memory: last 50 tasks, until you clear the app's data or uninstall it.
 - Uninstalling the app deletes everything the app stored on the phone.
 
-To request deletion or ask any privacy question, write to the address below.
+
 
 ## 7. Children
 
@@ -80,4 +80,4 @@ a new "last updated" date.
 
 ## 9. Contact
 
-AnyaAgent developer — contact details are listed on the app's Play Store listing.
+AnyaAgent developer
