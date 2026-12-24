@@ -16,6 +16,8 @@ android {
         versionCode = 1
         versionName = "1.0"
         vectorDrawables { useSupportLibrary = true }
+        // Only 64-bit phones: keeps the APK ~69 MB instead of ~110 MB with 4 ABIs.
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {
@@ -75,5 +77,10 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.8.2")
 
+    // Offline speech recognition (sherpa-onnx) — local AAR, 64-bit only.
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    implementation("org.apache.commons:commons-compress:1.26.2")
+
     testImplementation("junit:junit:4.13.2")
 }
+

@@ -47,6 +47,17 @@ class AgentController(
 
     private val recipes = RecipeStore(context)
 
+    /**
+     * A new instruction given while a task is running. The loop folds it into the goal at
+     * the next step; the task itself is never cancelled, so a stray background voice
+     * cannot stop Anya's work.
+     */
+    @Volatile
+    var pendingCorrection: String? = null
+
+    /** The planner steps of the current task, so a good run can be saved as a recipe. */
+    var lastPlan: List<String> = emptyList()
+
     /** Set when the next turn must see a complete, fresh screen. */
     private var forceFullUiDumpNextStep = false
 
@@ -97,6 +108,40 @@ class AgentController(
         if (pending == null && steps.isEmpty()) {
             val route = CommandRouter.route(task)
             if (route != null && route.confidence >= CommandRouter.THRESHOLD) {
+                // A question ("aaj ka match kya hai") is answered by one Tavily search,
+                // and the answer is kept for six hours so asking again costs nothing.
+                if (route.intent is com.anyaagent.app.agent.Intent.AskInfo) {
+                    var q = route.intent.query
+                    // A long request has filler in it. One tiny call pulls out the words
+                    // that should really be searched ("cricket match ka score aaj").
+                    if (q.split(" ").size > 5) {
+                        val squeezed = runCatching {
+                            router.chat(
+                                system = Prompts.QUERY_EXTRACTOR,
+                                turns = listOf(
+                                    LlmTurn(
+                                        fromUser = true,
+                                        text = "TODAY: " + java.text.SimpleDateFormat(
+                                            "d MMMM yyyy, EEEE", java.util.Locale.ENGLISH
+                                        ).format(java.util.Date()) + "\nREQUEST: $task"
+                                    )
+                                ),
+                                image = null
+                            ).text.trim()
+                        }.getOrNull().orEmpty()
+                        if (squeezed.length in 3..60) q = squeezed
+                    }
+                    val key = com.anyaagent.app.core.SecureStore(context).get("tavily").orEmpty()
+                    val cached = WebSearch.cached(context, q)
+                    val answer = cached ?: if (key.isBlank()) null else WebSearch.tavily(context, key, q)
+                    if (answer != null) {
+                        if (cached == null) WebSearch.put(context, q, answer)
+                        speak(answer)
+                        taskStore.clear()
+                        return finish(answer, null, steps, finished = true)
+                    }
+                    // No Tavily key or no answer: fall through to the normal loop.
+                }
                 val reply = DeviceActions.run(context, route.intent)
                 if (reply != null) {
                     // "play <song>" — opening the results is only half the job: go on and
@@ -126,7 +171,33 @@ class AgentController(
         // goal + checklist before any tapping starts, so the model cannot misread it.
         var planGoal = task
         var planList: List<String> = emptyList()
-        if (task.trim().split(Regex("\\s+")).size > 6) {
+        // A short sentence that points at something on screen ("isame nahi", "neeche wala",
+        // "ye nahi ye", "ruko mat karo") also needs the planner: the meaning is in the
+        // reference, not in the number of words.
+        val referenceWords = Regex(
+            "\\b(isko|usko|iske|uske|isame|usme|isme|usme|ye|wo|yeh|woh|wala|wali|wale|" +
+                "neeche|niche|upar|uper|up|down|pehla|pehle|doosra|dusra|teesra|aakhri|" +
+                "ruko|ruko mat|mat karo|mat|nahi|ye nahi|wo nahi|kya kar|kya kiya|" +
+                "hatao|hata|badlo|badal|wapas|wahi|yahi|same|this one|that one)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val needsPlan = task.trim().split(Regex("\\s+")).size > 6 || referenceWords.containsMatchIn(task)
+        val savedRecipe = recipes.find(task)
+        if (savedRecipe != null && savedRecipe.ok && savedRecipe.plan.isNotEmpty()) {
+            // Same goal worked before: reuse its steps instead of spending a planner call.
+            planGoal = savedRecipe.goal
+            planList = savedRecipe.plan
+            steps += "plan (saved): " + planList.joinToString(" | ")
+        } else {
+            val tpl = recipes.findTemplate(task)
+            if (tpl != null) {
+                // Same shape, new name/message: reuse the steps with the words swapped.
+                planGoal = tpl.first.goal
+                planList = tpl.second
+                steps += "plan (template): " + planList.joinToString(" | ")
+            }
+        }
+        if (planList.isEmpty() && needsPlan) {
             val planned = runCatching {
                 router.chat(
                     system = Prompts.PLANNER,
@@ -152,6 +223,7 @@ class AgentController(
                 if (planList.isNotEmpty()) steps += "plan: " + planList.joinToString(" | ")
             }
         }
+        lastPlan = planList
         runActions.clear()
         var failures = 0
         var asked = 0
@@ -166,8 +238,16 @@ class AgentController(
         val deadline = if (timeLimit > 0) System.currentTimeMillis() + timeLimit * 1000L else Long.MAX_VALUE
         // Steps the model already planned for this screen. They cost nothing to run.
         val queue = ArrayDeque<AgentAction>()
+        var planDone = 0
 
         for (round in 0 until stepLimit) {
+            pendingCorrection?.let { c ->
+                pendingCorrection = null
+                if (c.isNotBlank()) {
+                    planGoal = "$planGoal — user correction: $c"
+                    steps += "user correction: $c"
+                }
+            }
             if (timeLimit > 0 && System.currentTimeMillis() > deadline) {
                 return finish(
                     "Time limit (${prefs.taskTimeLimitSeconds} second) khatam. Kaam adhoora hai — \"aage badho\" say to wahin se shuru karungi.",
@@ -291,13 +371,17 @@ class AgentController(
                         memory.note.isNotBlank() -> "pichhli baar galat hua: " + memory.note
                         else -> null
                     }
+                    if (failures >= 1) {
+                        steps += "Reflect before acting: the last attempt did not change the screen — choose a different element or scroll"
+                    }
                     val prompt = ContextManager.buildPrompt(
                         goal = planGoal,
-                        plan = planList,
+                        plan = planList.mapIndexed { i, s -> if (i < planDone) "✓ $s" else s },
                         steps = steps,
                         screen = if (!ocr.isNullOrBlank()) "$beforeText\nOCR: ${ocr.take(600)}" else beforeText,
                         vision = image != null,
-                        hint = hint
+                        hint = hint,
+                        userNote = prefs.userNote
                     )
                     spentTokens += (Prompts.SYSTEM.length + prompt.length) / 4 + 40
                     AppState.setCaption("step ${round + 1} · ~${spentTokens} tokens")
@@ -315,6 +399,16 @@ class AgentController(
                             "model error",
                             "goal: $task\nerror: ${e.message}\nprompt:\n$prompt\nscreen:\n$beforeText"
                         )
+                        // Free tier limit hit? Answer from Tavily search instead of failing.
+                        val tavilyFallback = runCatching {
+                            val k = com.anyaagent.app.core.SecureStore(context).get("tavily").orEmpty()
+                            if (k.isBlank()) null else WebSearch.tavily(context, k, task)
+                        }.getOrNull()
+                        if (tavilyFallback != null) {
+                            WebSearch.put(context, task, tavilyFallback)
+                            speak(tavilyFallback)
+                            return finish(tavilyFallback, null, steps, finished = true)
+                        }
                         return finish(e.message ?: "Model se baat nahi ho payi.", null, steps)
                     } catch (e: Exception) {
                         return finish("Something went wrong: ${e.message}", null, steps)
@@ -520,6 +614,7 @@ class AgentController(
                 else -> "$label → ok"
             }
             failures = if (ok && changed) 0 else failures + 1
+            if (ok && planDone < planList.size) planDone++
 
             // "vidmate kholo" jab app hi na ho: 5 failures ka intezaar karne ki jagah
             // seedha batao, taaki quota barbaad na ho.
@@ -644,3 +739,4 @@ class AgentController(
         )
     }
 }
+

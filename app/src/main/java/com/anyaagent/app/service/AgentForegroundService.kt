@@ -82,6 +82,9 @@ class AgentForegroundService : Service() {
             ACTION_STOP -> stopEverything()
             ACTION_RUN -> intent.getStringExtra(EXTRA_TEXT)?.let { runTask(it) }
             ACTION_CONFIRM -> confirmPending()
+            ACTION_MIC_OFF -> stopListeningOnly()
+            ACTION_FB_YES -> answerFeedback(true)
+            ACTION_FB_NO -> answerFeedback(false)
         }
         return START_STICKY
     }
@@ -99,10 +102,7 @@ class AgentForegroundService : Service() {
     // ------------------------------------------------------------- listening
 
     private fun beginListening() {
-        if (busy) {
-            speaker.speak("Main abhi kaam kar rahi hoon.")
-            return
-        }
+        // Listening stays open while a task runs, so the user can correct it mid-way.
         voice?.destroy()
         voice = VoiceListener(
             context = this,
@@ -158,7 +158,19 @@ class AgentForegroundService : Service() {
     // ------------------------------------------------------------------ task
 
     private fun runTask(text: String) {
-        if (busy) return
+        // A new instruction while a task is running ("let me ride ko thoda hatao") is a
+        // correction to the goal, not a second task: stop the current run and carry on
+        // with the updated goal from the screen that is open right now.
+        // While a task is running the new text is handed to the loop, which folds it into
+        // the goal at the next step. The task is never cancelled: a background voice must
+        // not be able to stop Anya's work.
+        if (busy) {
+            if (text.isNotBlank()) controller.pendingCorrection = text
+            AppState.addUser(text)
+            AppState.addAnya("Noted — I will apply that from the next step.")
+            return
+        }
+        val incoming = text
         busy = true
         taskJob = scope.launch {
             try {
@@ -167,7 +179,7 @@ class AgentForegroundService : Service() {
                 updateNotification(getString(R.string.notification_title_working))
 
                 // "aage badho" / "jahan ruka tha" — Room se adhura task uthao.
-                var goal = text
+                var goal = incoming
                 var carried: List<String> = emptyList()
                 if (isDoItYourself(text) && lastGoal.isNotBlank()) {
                     // "tum karo" is not a new task: it means "finish what I just asked".
@@ -181,14 +193,25 @@ class AgentForegroundService : Service() {
                     }
                 }
 
+                val currentApp = runCatching {
+                    com.anyaagent.app.service.ScreenAgentService.instance?.currentPackage().orEmpty()
+                }.getOrDefault("")
+                com.anyaagent.app.core.TaskTabs.open(this@AgentForegroundService, goal, currentApp, carried)
                 val result = controller.run(goal, carried, alternatives = voiceAlternatives)
+                com.anyaagent.app.core.TaskTabs.finish(
+                    this@AgentForegroundService,
+                    goal,
+                    if (result.finished) "done" else "not done",
+                    result.text.take(100)
+                )
                 lastGoal = goal
                 AppState.addAnya(result.text)
                 // Ask "did this work?" so the task can be saved as a recipe or a lesson.
                 if (result.actions.isNotEmpty()) {
                     AppState.setFeedback(
-                        com.anyaagent.app.core.FeedbackPrompt(goal, result.actions)
+                        com.anyaagent.app.core.FeedbackPrompt(goal, result.actions, controller.lastPlan)
                     )
+                    showFeedbackNotification(goal)
                 }
                 if (result.pendingAction != null) {
                     AppState.setPending(PendingRun(text, result.steps, result.pendingAction))
@@ -218,6 +241,52 @@ class AgentForegroundService : Service() {
         val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
         return power.isInteractive && !keyguard.isKeyguardLocked
+    }
+
+    /** "Did it work?" right in the notification bar, so the app need not be opened. */
+    private fun showFeedbackNotification(goal: String) {
+        runCatching {
+            val yes = android.app.PendingIntent.getService(
+                this, 2,
+                Intent(this, AgentForegroundService::class.java).setAction(ACTION_FB_YES),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val no = android.app.PendingIntent.getService(
+                this, 3,
+                Intent(this, AgentForegroundService::class.java).setAction(ACTION_FB_NO),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val notification = androidx.core.app.NotificationCompat.Builder(this, AnyaApp.CHANNEL_SERVICE)
+                .setSmallIcon(R.drawable.ic_anya_face)
+                .setContentTitle("Did Anya do it right?")
+                .setContentText(goal.take(80))
+                .setAutoCancel(true)
+                .addAction(0, "Yes", yes)
+                .addAction(0, "No", no)
+                .build()
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            manager.notify(FEEDBACK_ID, notification)
+        }
+    }
+
+    private fun answerFeedback(ok: Boolean) {
+        val fb = AppState.feedback.value ?: return
+        val recipes = com.anyaagent.app.core.RecipeStore(this)
+        recipes.save(fb.goal, fb.actions, ok = ok, note = if (ok) "" else "did not work", plan = fb.plan)
+        AppState.clearFeedback()
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            manager.cancel(FEEDBACK_ID)
+        }
+    }
+
+    /** Turns the microphone off but keeps the service alive for the next task. */
+    private fun stopListeningOnly() {
+        handsFree = false
+        voice?.continuous = false
+        voice?.stop()
+        AppState.setStatus(AnyaStatus.IDLE, "Mic off")
+        updateNotification(getString(R.string.notification_title_idle))
     }
 
     private fun confirmPending() {
@@ -312,6 +381,16 @@ class AgentForegroundService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .addAction(0, getString(R.string.notification_stop), stop)
+            .addAction(
+                0,
+                "Mic off",
+                android.app.PendingIntent.getService(
+                    this,
+                    5,
+                    Intent(this, AgentForegroundService::class.java).setAction(ACTION_MIC_OFF),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
             .setOngoing(true)
             .setSilent(true)
             .build()
@@ -332,6 +411,10 @@ class AgentForegroundService : Service() {
         const val ACTION_STOP = "com.anyaagent.app.STOP"
         const val ACTION_RUN = "com.anyaagent.app.RUN"
         const val ACTION_CONFIRM = "com.anyaagent.app.CONFIRM"
+        const val ACTION_MIC_OFF = "com.anyaagent.app.MIC_OFF"
+        const val ACTION_FB_YES = "com.anyaagent.app.FB_YES"
+        const val ACTION_FB_NO = "com.anyaagent.app.FB_NO"
+        const val FEEDBACK_ID = 2001
         const val EXTRA_TEXT = "text"
 
         fun listen(context: Context) {
@@ -360,3 +443,4 @@ class AgentForegroundService : Service() {
         }
     }
 }
+

@@ -66,3 +66,4 @@ object ProviderConfigs {
 
     fun byId(id: String): ProviderConfig? = all.firstOrNull { it.id == id }
 }
+

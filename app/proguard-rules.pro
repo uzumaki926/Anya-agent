@@ -7,3 +7,4 @@
 -keep class com.anyaagent.app.service.AnyaTileService { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+

@@ -37,12 +37,14 @@ object ContextManager {
         steps: List<String>,
         screen: String,
         vision: Boolean,
-        hint: String? = null
+        hint: String? = null,
+        userNote: String? = null
     ): String = buildString {
         // Exactly three blocks, nothing else. The whole history never goes to the model:
         // the goal, the last two action results, and the current screen.
         append("GOAL: ").appendLine(goal)
         if (plan.isNotEmpty()) append("PLAN: ").appendLine(plan.joinToString(" | "))
+        if (!userNote.isNullOrBlank()) append("USER: ").appendLine(userNote.take(160))
         if (!hint.isNullOrBlank()) append("PAST: ").appendLine(hint.take(160))
         val last = steps.takeLast(2).joinToString(" -> ") { compress(it) }
         append("LAST: ").appendLine(last.ifBlank { "nothing yet" })
@@ -54,3 +56,4 @@ object ContextManager {
     fun cacheKey(goal: String, screen: String): String =
         (goal.trim().lowercase() + "|" + screen.trim().lowercase()).hashCode().toString()
 }
+

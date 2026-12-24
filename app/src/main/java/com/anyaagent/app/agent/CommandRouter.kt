@@ -28,6 +28,9 @@ sealed interface Intent {
     data class Wifi(val on: Boolean) : Intent
     data class Bluetooth(val on: Boolean) : Intent
     data class ConnectDevice(val kind: String, val target: String) : Intent
+    data object Report : Intent
+    data object ListTabs : Intent
+    data class AskInfo(val query: String) : Intent
     data class Navigate(val place: String) : Intent
     data object Camera : Intent
 }
@@ -65,6 +68,9 @@ object CommandRouter {
         message(text)?.let { return it }
         navigate(text)?.let { return it }
         camera(text)?.let { return it }
+        report(text)?.let { return it }
+        listTabs(text)?.let { return it }
+        ask(text)?.let { return it }
         connectivity(text)?.let { return it }
         openSettings(text)?.let { return it }
         nav(text)?.let { return it }
@@ -330,6 +336,47 @@ object CommandRouter {
     }
 
     /** "wifi settings kholo", "bluetooth on karo" */
+    /** "tasks", "kaam list", "kya chal raha hai" — the tab list. */
+    private fun listTabs(text: String): Route? {
+        val words = listOf("tasks", "task list", "kaam list", "kaam kya", "mere tasks", "kitne task", "tab list")
+        if (words.none { text.contains(it) }) return null
+        return Route(Intent.ListTabs, 0.9)
+    }
+
+    /** "aaj ka match kya hai", "kisne jeeta" — a question, answered by a web search. */
+    private fun ask(text: String): Route? {
+        // Greetings are not questions.
+        if (Regex("\\b(haal|hal|kaise ho|kya haal|namaste|hello|hi)\\b").containsMatchIn(text)) return null
+        val words = listOf(
+            "kya", "kaun", "kab", "kahan", "kitne", "kitna", "batao", "bata do", "info",
+            "news", "score", "match", "kisne", "kyu", "kyun", "kaise", "hua", "what", "who",
+            "when", "where", "how many", "tell me"
+        )
+        // Whole-word match: "whatsapp" must not count as "what".
+        val hit = words.any { w ->
+            Regex("\\b" + Regex.escape(w) + "\\b").containsMatchIn(text)
+        }
+        if (!hit) return null
+        val query = text
+            .replace(
+                Regex("\\b(mujhe|muje|batao|bata do|bata|please|zara|kuch|info|jankari|do|de|de do|dena|ke bare me|ke baare me|about|kaam|ki|ka|ke|hai|hain|tha|thi|bhai|yaar|chahiye|ek|baat|cheez|cheezon|ke liye)\\b", RegexOption.IGNORE_CASE),
+                " "
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (query.length < 3) return null
+        return Route(Intent.AskInfo(query), 0.85)
+    }
+
+    /** "report", "kya aaya tha", "missed call batao" — the local call/message summary. */
+    private fun report(text: String): Route? {
+        val words = listOf(
+            "report", "missed call", "who called", "kisne call", "call aaya", "kya aaya",
+            "message aaya", "msg aaya", "kya message", "summary", "batao kya aaya", "kya hua tha"
+        )
+        return if (words.any { text.contains(it) }) Route(Intent.Report, 0.9) else null
+    }
+
     /** "wifi on/off", "bluetooth on/off", "connect <name>" — local, no model call. */
     private fun connectivity(text: String): Route? {
         val wifi = text.contains("wifi") || text.contains("wi-fi") || text.contains("वाईफाई")
@@ -390,3 +437,4 @@ object CommandRouter {
         return Route(Intent.Camera, 0.85)
     }
 }
+

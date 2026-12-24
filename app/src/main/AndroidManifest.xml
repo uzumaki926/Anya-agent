@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- "kya message aaya" bina screen tap kiye: inbox se seedha padhna -->
     <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- "Satyam ko call karo" / "Satyam ko WhatsApp karo": naam se number nikalna -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -123,3 +124,4 @@
 </application>
 
 </manifest>
+

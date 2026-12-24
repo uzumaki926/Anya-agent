@@ -25,6 +25,7 @@ class VoiceListener(
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var offlineSpeech: OfflineSpeech? = null
     private var languageAttempt = 0
     /** Retries after the speech server drops the connection (error 11 on many phones). */
     private var recoverTries = 0
@@ -51,6 +52,20 @@ class VoiceListener(
     private val languages = listOf("en-IN", "hi-IN")
 
     fun start() {
+        // Offline model downloaded? Then use it: it hears Hinglish better and stops by itself
+        // at the end of a sentence (endpoint), so the mic does not flip on and off.
+        if (OfflineAsr.isReady(context)) {
+            listening = true
+            offlineSpeech?.destroy()
+            offlineSpeech = OfflineSpeech(
+                context,
+                onPartial = { onPartial(it) },
+                onFinal = { text, alts -> onFinal(text, alts) },
+                onError = { onError(it) }
+            )
+            offlineSpeech?.start()
+            return
+        }
         languageAttempt = 0
         startWith(languages.first())
     }
@@ -84,6 +99,7 @@ class VoiceListener(
         main.post {
             listening = false
             runCatching { recognizer?.stopListening() }
+            offlineSpeech?.stop()
         }
     }
 
@@ -92,6 +108,8 @@ class VoiceListener(
             listening = false
             runCatching { recognizer?.destroy() }
             recognizer = null
+            offlineSpeech?.destroy()
+            offlineSpeech = null
         }
     }
 
@@ -200,3 +218,4 @@ class VoiceListener(
         else -> "Speech error $code"
     }
 }
+

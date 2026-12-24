@@ -46,6 +46,18 @@ object ContactResolver {
         }.getOrNull()
     }
 
+    /** The other way round: a phone number -> the contact's name, or null when unknown. */
+    fun resolveByNumber(context: Context, number: String): String? = runCatching {
+        val digits = number.filter { it.isDigit() }
+        if (digits.length < 7) return null
+        val uri = android.net.Uri.withAppendedPath(
+            ContactsContract.PhoneLookup.CONTENT_FILTER_URI, android.net.Uri.encode(digits)
+        )
+        context.contentResolver.query(
+            uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
+
     /** Digits only, with the country code WhatsApp links expect (India assumed when missing). */
     fun whatsappDigits(raw: String): String {
         val digits = raw.filter { it.isDigit() }
@@ -58,3 +70,4 @@ object ContactResolver {
         }
     }
 }
+

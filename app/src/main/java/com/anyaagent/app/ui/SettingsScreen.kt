@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,10 +81,13 @@ fun SettingsScreen(
     secure: SecureStore,
     router: ModelRouter,
     onBack: () -> Unit,
-    onOpenPrivacy: () -> Unit = {}
+    onOpenPrivacy: () -> Unit = {},
+    onOpenPermissions: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
+    var section by remember { mutableStateOf("models") }
+    var menuOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -99,10 +103,42 @@ fun SettingsScreen(
             Text(
                 text = "Settings",
                 style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-                color = AnyaInk
+                color = AnyaInk,
+                modifier = Modifier.weight(1f)
             )
+            androidx.compose.foundation.layout.Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    androidx.compose.material3.Icon(
+                        Icons.Default.Menu,
+                        contentDescription = "Sections",
+                        tint = AnyaInk
+                    )
+                }
+                androidx.compose.material3.DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false }
+                ) {
+                    listOf(
+                        "models" to "Models",
+                        "behaviour" to "Behaviour",
+                        "session" to "Session",
+                        "voice" to "Voice",
+                        "search" to "Search (Tavily)",
+                        "permissions" to "Permissions"
+                    ).forEach { (id, label) ->
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (section == id) "• $label" else label) },
+                            onClick = {
+                                section = id
+                                menuOpen = false
+                            }
+                        )
+                    }
+                }
+            }
         }
 
+        if (section == "models") {
         SectionHeader("Models (free tier)")
 
         PROVIDERS.forEach { info ->
@@ -115,8 +151,10 @@ fun SettingsScreen(
                 onChanged = { refresh++ }
             )
         }
+        }
 
         GroupDivider()
+        if (section == "behaviour") {
         SectionHeader("Behaviour")
         ToggleRow(
             title = "Send a screenshot too",
@@ -164,9 +202,28 @@ fun SettingsScreen(
             color = AnyaMuted,
             modifier = Modifier.padding(bottom = 4.dp)
         )
+        }
 
         GroupDivider()
+        if (section == "session") {
         SectionHeader("Session")
+        var noteText by remember { mutableStateOf(prefs.userNote) }
+        androidx.compose.material3.TextField(
+            value = noteText,
+            onValueChange = {
+                noteText = it
+                prefs.userNote = it
+            },
+            label = { Text("[ About you — Anya reads this every time ]") },
+            singleLine = true,
+            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                focusedIndicatorColor = AnyaAccent,
+                unfocusedIndicatorColor = AnyaMuted
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
         Button(
             onClick = { AppState.clearMessages() },
             modifier = Modifier.fillMaxWidth(),
@@ -176,8 +233,27 @@ fun SettingsScreen(
         }
 
         // Online voice: phone TTS is the default, these need a free key.
+        }
+
         GroupDivider()
+        if (section == "voice") {
         SectionHeader("Voice")
+        val voiceCtx = androidx.compose.ui.platform.LocalContext.current
+        TextButton(onClick = {
+            android.widget.Toast.makeText(voiceCtx, "Downloading offline voice model…", android.widget.Toast.LENGTH_SHORT).show()
+            Thread {
+                val ok = com.anyaagent.app.voice.OfflineAsr.download(voiceCtx) { pct ->
+                    if (pct % 25 == 0) android.util.Log.d("AnyaAsr", "model $pct%")
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(
+                        voiceCtx,
+                        if (ok) "Offline voice model ready" else "Download failed",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }.start()
+        }) { Text(if (com.anyaagent.app.voice.OfflineAsr.isReady(voiceCtx)) "Offline voice model: ready" else "Download offline voice model (305 MB)") }
         listOf(
             "system" to "Phone voice",
             "voicerss" to "VoiceRSS (free 350/day)",
@@ -222,50 +298,43 @@ fun SettingsScreen(
         )
 
         // Device care: MIUI / Vivo kill background apps unless these are set.
+        }
+
         GroupDivider()
-        SectionHeader("Phone settings (MIUI / Vivo)")
-        val careCtx = androidx.compose.ui.platform.LocalContext.current
-        TextButton(onClick = {
-            runCatching {
-                careCtx.startActivity(
-                    android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }.onFailure {
-                runCatching {
-                    careCtx.startActivity(
-                        android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
+        if (section == "search") {
+        SectionHeader("Search (Tavily)")
+        var tavilyKey by remember { mutableStateOf("") }
+        androidx.compose.material3.TextField(
+            value = tavilyKey,
+            onValueChange = { tavilyKey = it },
+            label = { Text("[ Tavily API key ]") },
+            singleLine = true,
+            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                focusedIndicatorColor = AnyaAccent,
+                unfocusedIndicatorColor = AnyaMuted
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        androidx.compose.material3.TextButton(onClick = {
+            if (tavilyKey.isNotBlank()) {
+                secure.put("tavily", tavilyKey.trim())
+                tavilyKey = ""
+                refresh++
             }
-        }) { Text("Open notification access") }
-        TextButton(onClick = {
-            // MIUI autostart, then Vivo's, then the plain app-info page.
-            val intents = listOf(
-                android.content.Intent().setClassName(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.autostart.AutoStartManagementActivity"
-                ),
-                android.content.Intent().setClassName(
-                    "com.iqoo.secure",
-                    "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
-                ),
-                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(android.net.Uri.parse("package:" + careCtx.packageName))
-            )
-            for (i in intents) {
-                val ok = runCatching {
-                    careCtx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.isSuccess
-                if (ok) break
-            }
-        }) { Text("Open autostart / background settings") }
+        }) { Text("Save Tavily key") }
         Text(
-            text = "MIUI: Autostart ON, Battery saver = No restrictions. Vivo: Background power consumption = High, Autostart ON. Without both, Android turns the accessibility service off.",
+            text = "Free key at tavily.com. Answers are kept for 6 hours, then deleted.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
             color = AnyaMuted
         )
+        }
+
+        GroupDivider()
+        if (section == "permissions") {
+        SectionHeader("Permissions")
+        TextButton(onClick = onOpenPermissions) { Text("Open permissions (accessibility, notification access, autostart)") }
 
         TextButton(onClick = onOpenPrivacy) { Text("Privacy policy and permissions") }
 
@@ -292,6 +361,8 @@ fun SettingsScreen(
             color = AnyaMuted,
             modifier = Modifier.padding(top = 16.dp, bottom = 30.dp)
         )
+        }
+
     }
 }
 
@@ -556,3 +627,4 @@ private fun GroupDivider() {
         modifier = Modifier.padding(top = 8.dp)
     )
 }
+

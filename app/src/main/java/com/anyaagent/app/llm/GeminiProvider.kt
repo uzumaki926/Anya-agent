@@ -147,3 +147,4 @@ class GeminiProvider(
 
 /** Wraps an [IOException] so the router can treat it as a network failure. */
 fun ioFailure(e: IOException): LlmException = LlmException(LlmFailure.NETWORK, e.message ?: "Network error")
+
