@@ -52,6 +52,7 @@ class AgentForegroundService : Service() {
     private lateinit var controller: AgentController
     private lateinit var bluetooth: BluetoothAudio
     private var voice: VoiceListener? = null
+    private var wakeListener: com.anyaagent.app.voice.WakeWordListener? = null
     private var busy = false
     private var taskJob: Job? = null
     private var lastGoal: String = ""
@@ -74,6 +75,7 @@ class AgentForegroundService : Service() {
             taskStore = taskStore
         )
         startAsForeground(notification(getString(R.string.notification_title_idle)))
+        startWakeIfEnabled()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -92,6 +94,8 @@ class AgentForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        wakeListener?.destroy()
+        wakeListener = null
         bluetooth.endSession()
         voice?.destroy()
         speaker.shutdown()
@@ -102,6 +106,9 @@ class AgentForegroundService : Service() {
     // ------------------------------------------------------------- listening
 
     private fun beginListening() {
+        // While we listen for a command, the wake word listener stays quiet.
+        wakeListener?.destroy()
+        wakeListener = null
         // Listening stays open while a task runs, so the user can correct it mid-way.
         voice?.destroy()
         voice = VoiceListener(
@@ -231,6 +238,8 @@ class AgentForegroundService : Service() {
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                     voice?.continuous = true
                     voice?.start()
+                } else {
+                    startWakeIfEnabled()
                 }
             }
         }
@@ -287,6 +296,23 @@ class AgentForegroundService : Service() {
         voice?.stop()
         AppState.setStatus(AnyaStatus.IDLE, "Mic off")
         updateNotification(getString(R.string.notification_title_idle))
+    }
+
+    /** Starts "Hey Anya" listening when the user turned it on and the model is downloaded. */
+    private fun startWakeIfEnabled() {
+        if (!AnyaApp.prefs.wakeWordEnabled) return
+        if (!com.anyaagent.app.voice.WakeWord.isReady(this)) return
+        if (wakeListener != null) return
+        wakeListener = com.anyaagent.app.voice.WakeWordListener(
+            context = this,
+            onWake = {
+                wakeListener?.destroy()
+                wakeListener = null
+                beginListening()
+            },
+            onError = { }
+        )
+        wakeListener?.start()
     }
 
     private fun confirmPending() {

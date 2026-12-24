@@ -239,6 +239,31 @@ fun SettingsScreen(
         if (section == "voice") {
         SectionHeader("Voice")
         val voiceCtx = androidx.compose.ui.platform.LocalContext.current
+        ToggleRow(
+            title = "Hey Anya (wake word)",
+            body = if (com.anyaagent.app.voice.WakeWord.isReady(voiceCtx))
+                "Say \"Hey Anya\" to start listening. Model ready. Keeps the mic open — battery."
+            else
+                "Needs a 17 MB model. Turning it on downloads it once. Keeps the mic open — battery.",
+            checked = prefs.wakeWordEnabled,
+            onChange = { on ->
+                prefs.wakeWordEnabled = on
+                if (on && !com.anyaagent.app.voice.WakeWord.isReady(voiceCtx)) {
+                    android.widget.Toast.makeText(voiceCtx, "Downloading wake word model…", android.widget.Toast.LENGTH_SHORT).show()
+                    Thread {
+                        val ok = com.anyaagent.app.voice.WakeWord.download(voiceCtx) { }
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(
+                                voiceCtx,
+                                if (ok) "Hey Anya model ready — say \"Hey Anya\"" else "Wake word download failed",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }.start()
+                }
+                refresh++
+            }
+        )
         TextButton(onClick = {
             android.widget.Toast.makeText(voiceCtx, "Downloading offline voice model…", android.widget.Toast.LENGTH_SHORT).show()
             Thread {
