@@ -35,6 +35,9 @@ object DeviceActions {
         is Intent.Dial -> dial(context, intent.name)
         is Intent.Message -> message(context, intent.target, intent.body, intent.whatsapp)
         is Intent.OpenSettings -> openSettings(context, intent.section)
+        is Intent.Wifi -> wifiToggle(context, intent.on)
+        is Intent.Bluetooth -> bluetoothToggle(context, intent.on)
+        is Intent.ConnectDevice -> connectDevice(context, intent.kind, intent.target)
         is Intent.Navigate -> navigate(context, intent.place)
         Intent.Camera -> camera(context)
         is Intent.OpenApp -> openApp(intent.name)
@@ -146,6 +149,53 @@ object DeviceActions {
             context.startActivity(intent)
             "\"$query\" is searching."
         }.getOrElse { "Could not open the browser." }
+    }
+
+    /** Wi-Fi cannot be switched by an app on Android 10+, so open the system panel. */
+    private fun wifiToggle(context: Context, on: Boolean): String {
+        val intent = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.Intent(android.provider.Settings.Panel.ACTION_WIFI)
+        } else {
+            android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+        }
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            if (on) "Wi-Fi panel is open — switch it on." else "Wi-Fi panel is open — switch it off."
+        }.getOrElse { "Could not open the Wi-Fi panel." }
+    }
+
+    private fun bluetoothToggle(context: Context, on: Boolean): String {
+        val adapter = android.bluetooth.BluetoothManager::class.java.let {
+            (context.getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager)?.adapter
+        }
+        val enabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+        return if (on && !enabled) {
+            val intent = android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching {
+                context.startActivity(intent)
+                "Allow Bluetooth in the dialog."
+            }.getOrElse { "Could not turn Bluetooth on." }
+        } else {
+            val intent = android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching {
+                context.startActivity(intent)
+                if (on) "Bluetooth is on." else "Bluetooth settings are open — switch it off there."
+            }.getOrElse { "Could not open Bluetooth settings." }
+        }
+    }
+
+    private fun connectDevice(context: Context, kind: String, target: String): String {
+        val action = if (kind == "wifi") android.provider.Settings.ACTION_WIFI_SETTINGS
+        else android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+        val intent = android.content.Intent(action)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            "${if (kind == "wifi") "Wi-Fi" else "Bluetooth"} settings are open — tap \"$target\" to connect."
+        }.getOrElse { "Could not open the settings page." }
     }
 
     private fun dial(context: Context, name: String): String {

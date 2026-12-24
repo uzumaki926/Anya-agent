@@ -344,7 +344,7 @@ private fun ProviderCard(
             androidx.compose.material3.TextField(
                 value = keyText,
                 onValueChange = { keyText = it },
-                label = { Text("API key") },
+                label = { Text("[ API key ]") },
                 singleLine = true,
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
                     focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,

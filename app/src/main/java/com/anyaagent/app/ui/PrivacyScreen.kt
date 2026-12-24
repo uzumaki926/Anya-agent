@@ -62,7 +62,7 @@ fun PrivacyScreen(
         Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings (Z.ai, Google Gemini, Groq or OpenRouter). No other server. Password and OTP fields and sensitive screens are never sent.")
         Body("That provider handles the data under its own privacy policy; AnyaAgent does not share it with anyone else.")
 
-        Section("Permissions — kaun si, kyun")
+        Section("Permissions — which and why")
         Perm("Accessibility (Screen Control)", "To read the screen and tap, type and scroll. Without it the app cannot work. The screen is read only for the task you gave.")
         Perm("Display over other apps", "Show the floating Anya bubble.")
         Perm("Microphone", "Take commands by voice (hands-free).")
@@ -75,10 +75,10 @@ fun PrivacyScreen(
         Perm("Ignore battery optimisation", "Finish a task in the background.")
 
         Section("Deleting your data")
-        Body("Settings → \"Clear chat\" deletes the chat history. Uninstalling the app deletes all data (chat, memory, keys). Write to the contact below for any request.")
+        Body("Settings → \"Clear chat\" deletes the chat history. Uninstalling the app deletes all data (chat, memory, keys).")
 
         Section("Privacy contact")
-        Body("AnyaAgent developer — contact details are on the app's Play Store listing.")
+        Body("AnyaAgent developer")
 
         Spacer(Modifier.height(18.dp))
         if (consent) {

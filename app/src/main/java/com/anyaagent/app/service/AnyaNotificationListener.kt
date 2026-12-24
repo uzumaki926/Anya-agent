@@ -1,9 +1,10 @@
 package com.anyaagent.app.service
 
 import android.app.Notification
+import android.media.AudioManager
+import android.telecom.TelecomManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.telecom.TelecomManager
 import com.anyaagent.app.voice.Speaker
 import com.anyaagent.app.voice.VoiceListener
 
@@ -53,17 +54,39 @@ class AnyaNotificationListener : NotificationListenerService() {
         val isCall = n.category == Notification.CATEGORY_CALL ||
             pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("incallui") ||
             pkg.contains("phone")
-        if (isCall && title.isNotBlank() && title != announcedFor) {
+        // Only while it is actually ringing: after the call ends Android posts another
+        // call notification, and asking "answer or reject?" then is nonsense.
+        if (isCall && isRinging() && title.isNotBlank() && title != announcedFor) {
             announcedFor = title
             announceCall(title)
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (announcedFor.isNotEmpty()) announcedFor = ""
+        if (announcedFor.isNotEmpty()) {
+            announcedFor = ""
+            muteRing(false)
+        }
+    }
+
+    private fun isRinging(): Boolean {
+        val audio = getSystemService(AudioManager::class.java)
+        val telecom = getSystemService(TelecomManager::class.java)
+        val ringing = audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL ||
+            audio?.ringerMode == AudioManager.RINGER_MODE_VIBRATE
+        return ringing && telecom?.isInCall != true
+    }
+
+    private fun muteRing(mute: Boolean) {
+        runCatching {
+            val audio = getSystemService(AudioManager::class.java) ?: return
+            audio.adjustStreamVolume(AudioManager.STREAM_RING,
+                if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE, 0)
+        }
     }
 
     private fun announceCall(caller: String) {
+        muteRing(true)
         speaker?.speak("$caller 's calling. Should I answer or reject?")
         listener?.destroy()
         listener = VoiceListener(
@@ -73,6 +96,12 @@ class AnyaNotificationListener : NotificationListenerService() {
             onError = { }
         )
         listener?.start()
+    }
+
+    private fun unmuteAndStop() {
+        muteRing(false)
+        listener?.destroy()
+        listener = null
     }
 
     private fun handleAnswer(said: String) {

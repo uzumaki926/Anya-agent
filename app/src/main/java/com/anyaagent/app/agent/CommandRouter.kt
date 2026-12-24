@@ -25,6 +25,9 @@ sealed interface Intent {
     data class Dial(val name: String) : Intent
     data class Message(val target: String, val body: String, val whatsapp: Boolean = false) : Intent
     data class OpenSettings(val section: String) : Intent
+    data class Wifi(val on: Boolean) : Intent
+    data class Bluetooth(val on: Boolean) : Intent
+    data class ConnectDevice(val kind: String, val target: String) : Intent
     data class Navigate(val place: String) : Intent
     data object Camera : Intent
 }
@@ -62,6 +65,7 @@ object CommandRouter {
         message(text)?.let { return it }
         navigate(text)?.let { return it }
         camera(text)?.let { return it }
+        connectivity(text)?.let { return it }
         openSettings(text)?.let { return it }
         nav(text)?.let { return it }
         openApp(text)?.let { return it }
@@ -326,6 +330,33 @@ object CommandRouter {
     }
 
     /** "wifi settings kholo", "bluetooth on karo" */
+    /** "wifi on/off", "bluetooth on/off", "connect <name>" — local, no model call. */
+    private fun connectivity(text: String): Route? {
+        val wifi = text.contains("wifi") || text.contains("wi-fi") || text.contains("वाईफाई")
+        val bt = text.contains("bluetooth") || text.contains("ब्लूटूथ") || text.contains(" bt")
+        if (!wifi && !bt) return null
+        // "wifi settings kholo" is a settings jump, not a toggle.
+        if (text.contains("setting") || text.contains("सेटिंग")) return null
+        val off = Regex("\\b(off|band|bnd| बंद|hata|hatao|disconnect)\\b").containsMatchIn(text) ||
+            text.contains("band karo") || text.contains("band kar")
+        val on = Regex("\\b(on|chalu|chaalu|start|connect)\\b").containsMatchIn(text) ||
+            text.contains("chalu karo") || text.contains("chala do")
+        if (text.contains("connect") || text.contains("se connect") || text.contains("se judo")) {
+            val target = text.replace(
+                Regex("\\b(connect|karo|kar do|please|wifi|wi-fi|bluetooth|to|se|ke saath|device|device se|jodo|judo)\\b", RegexOption.IGNORE_CASE),
+                " "
+            ).replace(Regex("\\s+"), " ").trim()
+            if (target.isNotEmpty()) {
+                return Route(Intent.ConnectDevice(if (wifi) "wifi" else "bluetooth", target), 0.85)
+            }
+        }
+        if (wifi && off) return Route(Intent.Wifi(false), 0.9)
+        if (wifi && on) return Route(Intent.Wifi(true), 0.9)
+        if (bt && off) return Route(Intent.Bluetooth(false), 0.9)
+        if (bt && on) return Route(Intent.Bluetooth(true), 0.9)
+        return null
+    }
+
     private fun openSettings(text: String): Route? {
         if (!Regex("(settings|setting|सेटिंग)").containsMatchIn(text)) return null
         val section = when {
