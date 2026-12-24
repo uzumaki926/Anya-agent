@@ -1,0 +1,336 @@
+package com.anyaagent.app.agent
+
+import android.app.AlarmManager
+import android.content.Context
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.view.KeyEvent
+import com.anyaagent.app.service.ScreenAgentService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Router ke intents ko asli Android API par chalata hai. Yahan koi model nahi
+ * hota, isliye ye commands 0 token me poore hote .
+ */
+object DeviceActions {
+
+    private var torchOn = false
+
+    /** Chalata hai aur jo bolna hai wo wapas deta hai (null = kuch nahi bolna). */
+    fun run(context: Context, intent: Intent): String? = when (intent) {
+        is Intent.SetAlarm -> setAlarm(context, intent.hour, intent.minute)
+        is Intent.SetTimer -> setTimer(context, intent.seconds)
+        is Intent.Volume -> volume(context, intent.up)
+        is Intent.Media -> media(context, intent.key)
+        Intent.Torch -> torch(context)
+        Intent.Time -> now()
+        Intent.Battery -> battery(context)
+        is Intent.WebSearch -> webSearch(context, intent.query)
+        is Intent.YouTubeSearch -> youtubeSearch(context, intent.query)
+        is Intent.Dial -> dial(context, intent.name)
+        is Intent.Message -> message(context, intent.target, intent.body, intent.whatsapp)
+        is Intent.OpenSettings -> openSettings(context, intent.section)
+        is Intent.Navigate -> navigate(context, intent.place)
+        Intent.Camera -> camera(context)
+        is Intent.OpenApp -> openApp(intent.name)
+        Intent.Back -> if (ScreenAgentService.instance?.pressBack() == true) "Wapas gaya." else null
+        Intent.Home -> if (ScreenAgentService.instance?.pressHome() == true) "Home screen par." else null
+        Intent.Recents -> if (ScreenAgentService.instance?.pressRecents() == true) "Recent apps khol diye." else null
+        is Intent.Scroll ->
+            if (ScreenAgentService.instance?.scroll(intent.direction) == true) {
+                "Scrolled ${intent.direction}."
+            } else {
+                null
+            }
+    }
+
+    private fun setAlarm(context: Context, hour: Int, minute: Int): String {
+        val intent = android.content.Intent(AlarmClock.ACTION_SET_ALARM)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        return if (ok) {
+            "Alarm ${two(hour)}:${two(minute)}  is set."
+        } else {
+            "No alarm app found, could not set it."
+        }
+    }
+
+    private fun setTimer(context: Context, seconds: Int): String {
+        val intent = android.content.Intent(AlarmClock.ACTION_SET_TIMER)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        val readable = if (seconds % 60 == 0) "${seconds / 60} minute" else "$seconds second"
+        return if (ok) "$readable 's timer is set." else "Timer set nahi ho paya."
+    }
+
+    private fun volume(context: Context, up: Boolean): String {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return runCatching {
+            audio.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI
+            )
+            val level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            "Volume ${if (up) "badha" else "kam"} diya ($level/$max)."
+        }.getOrElse { "Volume change nahi ho paya." }
+    }
+
+    private fun media(context: Context, key: String): String {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val code = when (key) {
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            else -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        }
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        return "Media $key done."
+    }
+
+    private fun torch(context: Context): String = runCatching {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val id = manager.cameraIdList.firstOrNull { camera ->
+            manager.getCameraCharacteristics(camera)
+                .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        } ?: return "Is phone me flash nahi hai."
+        torchOn = !torchOn
+        manager.setTorchMode(id, torchOn)
+        if (torchOn) "Torch on." else "Torch off."
+    }.getOrElse { "Torch control nahi ho paya." }
+
+    private fun now(): String =
+        "Abhi ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())} o'clock."
+
+    private fun battery(context: Context): String = runCatching {
+        val manager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        "Battery is $level%."
+    }.getOrElse { "Battery status  not found." }
+
+    /** Opens YouTube's own search results for the query (the app if installed, else the browser). */
+    private fun youtubeSearch(context: Context, query: String): String {
+        val url = "https://www.youtube.com/results?search_query=" + Uri.encode(query)
+        val app = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+            .setPackage("com.google.android.youtube")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val any = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(app)
+            "Searching YouTube for \"$query\"."
+        }.recoverCatching {
+            context.startActivity(any)
+            "Searching YouTube for \"$query\"."
+        }.getOrElse { "Could not open YouTube." }
+    }
+
+    private fun webSearch(context: Context, query: String): String {
+        val intent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            "\"$query\" is searching."
+        }.getOrElse { "Could not open the browser." }
+    }
+
+    private fun dial(context: Context, name: String): String {
+        val intent = android.content.Intent(android.content.Intent.ACTION_DIAL).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            "Dialer opened — $name ko call kar lo."
+        }.getOrElse { "Dialer nahi khul paya." }
+    }
+
+    private fun openApp(name: String): String? {
+        val service = ScreenAgentService.instance ?: return null
+        return if (service.openApp(name)) "$name  opened." else "$name  not found."
+    }
+
+    // ------------------------------------------------------- offline commands
+
+    /**
+     * WhatsApp/SMS bina kisi model ke. Number pata ho to seedha chat khulti hai,
+     * naam ho to app khulti hai — contact chunna user ka kaam hai, guess karna galat hoga.
+     */
+    /** "Satyam ko call karo" — contact se number nikaal ke seedha call lagao. */
+    private fun call(context: Context, target: String): String {
+        var digits = target.filter { it.isDigit() }
+        if (digits.length < 10) {
+            digits = ContactResolver.resolve(context, target)?.filter { it.isDigit() }.orEmpty()
+        }
+        if (digits.length < 10) {
+            return "\"$target\" contacts me  not found. Poora naam ya number say."
+        }
+        val canCall = context.checkSelfPermission(android.Manifest.permission.CALL_PHONE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val uri = Uri.parse("tel:$digits")
+        val action = if (canCall) android.content.Intent.ACTION_CALL else android.content.Intent.ACTION_DIAL
+        val intent = android.content.Intent(action, uri)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            if (canCall) "Calling $target." else "Dialer me $target ka number opened — call dabao."
+        }.getOrElse { "Could not place the call." }
+    }
+
+    private fun message(context: Context, target: String, body: String, whatsapp: Boolean): String {
+        var digits = target.filter { it.isDigit() }
+        if (digits.length < 10) {
+            // Naam se number: contacts me dhoondo (OpenDroid isi tarah karta hai).
+            digits = ContactResolver.resolve(context, target)?.filter { it.isDigit() }.orEmpty()
+        }
+        if (whatsapp) {
+            if (digits.length >= 10) {
+                val url = "https://wa.me/$digits" +
+                    if (body.isNotBlank()) "?text=" + Uri.encode(body) else ""
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                return runCatching {
+                    context.startActivity(intent)
+                    "WhatsApp $digits ke liye khul gaya — bhej do."
+                }.getOrElse { "WhatsApp nahi khul paya." }
+            }
+            val launch = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
+            return runCatching {
+                if (launch == null) {
+                    "WhatsApp is phone me nahi hai."
+                } else {
+                    launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launch)
+                    "WhatsApp opened — $target chun ke bhejo."
+                }
+            }.getOrElse { "WhatsApp nahi khul paya." }
+        }
+
+        val uri = when {
+            digits.length >= 6 ->
+                Uri.parse("smsto:$digits" + if (body.isNotBlank()) "?body=" + Uri.encode(body) else "")
+            body.isNotBlank() -> Uri.parse("smsto:?body=" + Uri.encode(body))
+            else -> Uri.parse("smsto:")
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO, uri)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            if (digits.length >= 6) "SMS opened $digits ke liye — bhej do."
+            else "SMS app opened — $target chun ke bhej do."
+        }.getOrElse { "Message app nahi khul paya." }
+    }
+
+    private fun openSettings(context: Context, section: String): String {
+        val action = when (section) {
+            "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+            "display" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
+            "battery" -> android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "storage" -> android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+            "apps" -> android.provider.Settings.ACTION_APPLICATION_SETTINGS
+            else -> android.provider.Settings.ACTION_SETTINGS
+        }
+        val intent = android.content.Intent(action)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            "Settings khol diye ($section)."
+        }.getOrElse { "Settings nahi khul paye." }
+    }
+
+    private fun navigate(context: Context, place: String): String {
+        val uri = Uri.parse("geo:0,0?q=" + Uri.encode(place))
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            "$place ka rasta  opened."
+        }.getOrElse { "Maps nahi khul paya." }
+    }
+
+    private fun camera(context: Context): String {
+        val intent = android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            "Camera opened — kheencho."
+        }.getOrElse { "Camera nahi khul paya." }
+    }
+
+    // ------------------------------------------------------- answer actions
+
+    /**
+     * Actions that answer the user instead of tapping: read the screen, read SMS,
+     * send a message. They end the task with one spoken line and cost 0 tokens.
+     */
+    fun answer(context: Context, action: AgentAction): String? = when (action) {
+        AgentAction.ReadScreen -> {
+            val snapshot = ScreenAgentService.instance?.snapshot()
+            if (snapshot == null) {
+                "Screen padhne ke liye accessibility on karo."
+            } else {
+                val text = snapshot.nodes
+                    .mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
+                    .distinct()
+                    .joinToString(", ")
+                if (text.isBlank()) "Screen par koi padhne layak text nahi hai."
+                else "Screen par likha hai: ${text.take(400)}"
+            }
+        }
+        is AgentAction.SmsRead -> smsRead(context, action.filter)
+        is AgentAction.SmsSend -> message(context, action.to, action.text, whatsapp = false)
+        is AgentAction.WaSend -> message(context, action.to, action.text, whatsapp = true)
+        is AgentAction.WaReply -> message(context, action.to, action.text, whatsapp = true)
+        is AgentAction.Call -> call(context, action.to)
+        is AgentAction.WaRead ->
+            "WhatsApp messages padhne ke liye Notification Access chahiye — Settings me on karo."
+        else -> null
+    }
+
+    /** Latest SMS straight from the inbox: no model, no screen tapping. */
+    private fun smsRead(context: Context, filter: String): String {
+        val granted = context.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            return "SMS padhne ke liye READ_SMS permission chahiye. App settings me de do, phir say."
+        }
+        return runCatching {
+            val cursor = context.contentResolver.query(
+                Uri.parse("content://sms/inbox"),
+                arrayOf("address", "body"),
+                null,
+                null,
+                "date DESC"
+            ) ?: return "SMS inbox  not found."
+            cursor.use {
+                if (!it.moveToFirst()) return "Inbox khaali hai."
+                val wanted = if (filter.equals("unread", true)) 3 else 1
+                val sb = StringBuilder()
+                var read = 0
+                while (read < wanted) {
+                    val from = it.getString(0).orEmpty()
+                    val body = it.getString(1).orEmpty()
+                    sb.append("$from: ${body.take(90)}. ")
+                    read++
+                    if (!it.moveToNext()) break
+                }
+                "SMS: $sb"
+            }
+        }.getOrElse { "SMS padh nahi payi: ${it.message}" }
+    }
+
+    private fun two(value: Int): String = if (value < 10) "0$value" else "$value"
+}
