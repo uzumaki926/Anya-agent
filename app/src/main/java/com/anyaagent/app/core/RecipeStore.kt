@@ -10,7 +10,9 @@ data class Recipe(
     val actions: List<String>,
     val ok: Boolean,
     val note: String = "",
-    val at: Long = System.currentTimeMillis()
+    val at: Long = System.currentTimeMillis(),
+    /** The planner's steps when the user said it worked: replay them next time, no call. */
+    val plan: List<String> = emptyList()
 )
 
 /**
@@ -27,14 +29,45 @@ class RecipeStore(context: Context) {
 
     private val sp = context.getSharedPreferences("anya_recipes", Context.MODE_PRIVATE)
 
-    fun save(goal: String, actions: List<String>, ok: Boolean, note: String = "") {
+    fun save(goal: String, actions: List<String>, ok: Boolean, note: String = "", plan: List<String> = emptyList()) {
         if (goal.isBlank()) return
         val key = normalize(goal)
         val list = load()
             .filterNot { normalize(it.goal) == key }
             .toMutableList()
-        list.add(Recipe(goal.trim(), actions.take(12), ok, note.trim().take(160)))
+        list.add(Recipe(goal.trim(), actions.take(12), ok, note.trim().take(160), plan = plan.take(8)))
         persist(list.sortedByDescending { it.at }.take(MAX))
+    }
+
+    /**
+     * Same task, different name or message: "whatsapp par ratna ko msg karo hi" and
+     * "whatsapp par aayush ko msg karo main ghar se nikal diya hu" are the same shape.
+     * Returns the stored recipe and its steps with the old words swapped for the new ones,
+     * so the planner does not have to be called again.
+     */
+    fun findTemplate(task: String): Pair<Recipe, List<String>>? {
+        val newWords = normalize(task).split(" ").filter { it.isNotBlank() }
+        if (newWords.size < 3) return null
+        val newSet = newWords.toSet()
+        val best = load().firstOrNull { r ->
+            if (!r.ok || r.plan.isEmpty()) return@firstOrNull false
+            val rw = normalize(r.goal).split(" ").filter { it.isNotBlank() }
+            if (rw.size < 3) return@firstOrNull false
+            val common = rw.count { it in newSet }
+            common.toDouble() / maxOf(rw.size, newWords.size) >= 0.6
+        } ?: return null
+        val recipeWords = normalize(best.goal).split(" ").filter { it.isNotBlank() }
+        val recipeSet = recipeWords.toSet()
+        val slots = recipeWords.filter { it !in newSet }
+        val fills = newWords.filter { it !in recipeSet }
+        if (slots.isEmpty() || slots.size != fills.size) return null
+        val map = slots.zip(fills).toMap()
+        val steps = best.plan.map { step ->
+            map.entries.fold(step) { acc, (slot, fill) ->
+                acc.replace(slot, fill, ignoreCase = true)
+            }
+        }
+        return best to steps
     }
 
     fun find(goal: String): Recipe? =
@@ -59,7 +92,10 @@ class RecipeStore(context: Context) {
                 actions = (0 until actions.length()).mapNotNull { actions.optString(it).ifBlank { null } },
                 ok = o.optBoolean("ok", false),
                 note = o.optString("note"),
-                at = o.optLong("at")
+                at = o.optLong("at"),
+                plan = (o.optJSONArray("plan") ?: JSONArray()).let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optString(it).ifBlank { null } }
+                }
             )
         }
     }.getOrDefault(emptyList())
@@ -74,6 +110,7 @@ class RecipeStore(context: Context) {
                     .put("note", r.note)
                     .put("at", r.at)
                     .put("actions", JSONArray(r.actions))
+                    .put("plan", JSONArray(r.plan))
             )
         }
         sp.edit().putString(KEY, arr.toString()).apply()
@@ -89,3 +126,4 @@ class RecipeStore(context: Context) {
         const val MAX = 50
     }
 }
+

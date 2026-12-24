@@ -71,3 +71,4 @@ class RateLimiter(private val prefs: Prefs) {
 
     private fun today(): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 }
+

@@ -55,11 +55,11 @@ fun PrivacyScreen(
         Body("AnyaAgent is a phone agent. You say or type a task — the app reads the screen, taps, types and scrolls, and tells you when the work is done.")
 
         Section("Data that stays on your phone")
-        Body("Chat history, task plans, feedback memory and API keys stay on your phone. API keys are encrypted with the Android Keystore (AES-GCM) — never stored in plain text. No analytics, no ads SDK, no tracking.")
-        Body("Notifications are kept in memory only (last 30), never written to disk.")
+        Body("Chat history, task plans, task tabs, the call and message log, the search answer cache (6 hours), your optional About-you line and API keys stay on your phone. API keys are encrypted with the Android Keystore (AES-GCM). The offline speech model is downloaded once and runs on the phone — no audio is uploaded.")
+        Body("Call and message events are kept on the phone (last 40) for the report command. Nothing is uploaded.")
 
         Section("Data that leaves the phone")
-        Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings (Z.ai, Google Gemini, Groq or OpenRouter). No other server. Password and OTP fields and sensitive screens are never sent.")
+        Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings. If you save a Tavily key, your search question goes to Tavily. If you pick an online voice, the reply text goes to that provider.")
         Body("That provider handles the data under its own privacy policy; AnyaAgent does not share it with anyone else.")
 
         Section("Permissions — which and why")
@@ -75,7 +75,7 @@ fun PrivacyScreen(
         Perm("Ignore battery optimisation", "Finish a task in the background.")
 
         Section("Deleting your data")
-        Body("Settings → \"Clear chat\" deletes the chat history. Uninstalling the app deletes all data (chat, memory, keys).")
+        Body("Settings → Session → Clear chat deletes the chat history. Settings → Permissions lets you revoke any permission. Uninstalling the app deletes everything: chat, memory, tabs, logs, cache, keys and the speech model.")
 
         Section("Privacy contact")
         Body("AnyaAgent developer")
@@ -148,3 +148,4 @@ private fun Perm(name: String, why: String) {
         modifier = Modifier.padding(bottom = 8.dp)
     )
 }
+

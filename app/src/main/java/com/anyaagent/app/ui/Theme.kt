@@ -50,3 +50,4 @@ fun AnyaTheme(content: @Composable () -> Unit) {
         content = content
     )
 }
+

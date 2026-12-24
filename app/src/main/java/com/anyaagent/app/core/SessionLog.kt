@@ -52,3 +52,4 @@ class SessionLog(context: Context) {
         private const val KEY = "messages"
     }
 }
+

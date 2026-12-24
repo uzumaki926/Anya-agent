@@ -38,6 +38,10 @@ object DeviceActions {
         is Intent.Wifi -> wifiToggle(context, intent.on)
         is Intent.Bluetooth -> bluetoothToggle(context, intent.on)
         is Intent.ConnectDevice -> connectDevice(context, intent.kind, intent.target)
+        Intent.Report -> com.anyaagent.app.service.RecentEvents.report(context)
+        // Handled by the controller with a web search, not here.
+        is Intent.AskInfo -> null
+        Intent.ListTabs -> com.anyaagent.app.core.TaskTabs.summary(context)
         is Intent.Navigate -> navigate(context, intent.place)
         Intent.Camera -> camera(context)
         is Intent.OpenApp -> openApp(intent.name)
@@ -384,3 +388,4 @@ object DeviceActions {
 
     private fun two(value: Int): String = if (value < 10) "0$value" else "$value"
 }
+

@@ -14,6 +14,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("privacy_accepted", false)
         set(value) = sp.edit().putBoolean("privacy_accepted", value).apply()
 
+    /** A line or two about the user (name, language, habits) that goes into every prompt. */
+    var userNote: String
+        get() = sp.getString("user_note", "") ?: ""
+        set(value) = sp.edit().putString("user_note", value.take(200)).apply()
+
     var onboardingDone: Boolean
         get() = sp.getBoolean("onboarding_done", false)
         set(value) = sp.edit().putBoolean("onboarding_done", value).apply()
@@ -49,7 +54,7 @@ class Prefs(context: Context) {
      * blocked regardless — those are hard stops, not this switch.
      */
     var confirmBeforeSend: Boolean
-        get() = sp.getBoolean("confirm_send", false)
+        get() = sp.getBoolean("confirm_send", true)
         set(value) = sp.edit().putBoolean("confirm_send", value).apply()
 
     /** Read the answer out loud. */
@@ -109,3 +114,4 @@ class Prefs(context: Context) {
         const val DEFAULT_ORDER = "zai,gemini,groq,openrouter"
     }
 }
+

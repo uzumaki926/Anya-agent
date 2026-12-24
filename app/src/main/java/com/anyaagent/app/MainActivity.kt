@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,7 @@ import com.anyaagent.app.service.ScreenAgentService
 import com.anyaagent.app.ui.AnyaTheme
 import com.anyaagent.app.ui.HomeScreen
 import com.anyaagent.app.ui.OnboardingScreen
+import com.anyaagent.app.ui.PermissionsScreen
 import com.anyaagent.app.ui.PrivacyScreen
 import com.anyaagent.app.ui.SettingsScreen
 
@@ -84,6 +86,16 @@ class MainActivity : ComponentActivity() {
         }
         var tick by remember { mutableIntStateOf(0) }
 
+        // The phone's own Back button: leave a sub-screen, or stop a running task.
+        val liveStatus by com.anyaagent.app.core.AppState.status.collectAsState()
+        androidx.activity.compose.BackHandler {
+            if (screen != "home") {
+                if (screen != "privacy_consent") screen = "home"
+            } else if (liveStatus != AnyaStatus.IDLE) {
+                AgentForegroundService.stop(context)
+            }
+        }
+
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
@@ -111,6 +123,7 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.POST_NOTIFICATIONS,
                 // "kya message aaya" bina screen tap kiye padhne ke liye
                 Manifest.permission.READ_SMS,
+                Manifest.permission.READ_CALL_LOG,
                 Manifest.permission.READ_CONTACTS,
                 Manifest.permission.CALL_PHONE,
                 Manifest.permission.READ_PHONE_STATE,
@@ -159,10 +172,13 @@ class MainActivity : ComponentActivity() {
                 secure = secure,
                 router = router,
                 onBack = { screen = if (prefs.onboardingDone) "home" else "onboarding" },
-                onOpenPrivacy = { screen = "privacy" }
+                onOpenPrivacy = { screen = "privacy" },
+                onOpenPermissions = { screen = "permissions" }
             )
 
             "privacy" -> PrivacyScreen(onBack = { screen = "settings" })
+
+            "permissions" -> PermissionsScreen(onBack = { screen = "settings" })
 
             "privacy_consent" -> PrivacyScreen(
                 onBack = { },
@@ -224,3 +240,4 @@ class MainActivity : ComponentActivity() {
         AgentForegroundService.run(context, text)
     }
 }
+

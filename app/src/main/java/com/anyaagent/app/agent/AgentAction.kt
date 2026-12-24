@@ -86,18 +86,21 @@ sealed interface AgentAction {
      * Anya should finish the goal on her own.
      */
     fun permissionReason(snapshot: ScreenSnapshot): String? {
+        // Only money needs a yes. Messages, deletes and everything else run without asking.
         val label = when (this) {
             is Tap -> snapshot.nodes.getOrNull(index)?.text
             is LongPress -> snapshot.nodes.getOrNull(index)?.text
             else -> null
         }?.lowercase().orEmpty()
-        if (label.isEmpty()) return null
-        return when {
-            MONEY.any { label.contains(it) } -> "paisa ya order"
-            MESSAGE.any { label.contains(it) } -> "kisi ko message bhejna"
-            DESTRUCTIVE.any { label.contains(it) } -> "delete ya post karna"
-            else -> null
-        }
+        val screen = snapshot.nodes.joinToString(" ") { it.text }.lowercase()
+        val paymentScreen = listOf(
+            "pay now", "proceed to pay", "confirm payment", "complete payment", "make payment",
+            "checkout", "place order", "buy now", "send money", "add money", "upi pin",
+            "enter upi", "scan & pay", "scan and pay", "pay ₹", "pay rs", "amount to pay"
+        ).any { screen.contains(it) }
+        if (label.isNotEmpty() && MONEY.any { label.contains(it) }) return "payment"
+        if (paymentScreen && this is Tap) return "payment"
+        return null
     }
 
     private companion object {
@@ -242,3 +245,4 @@ object ActionParser {
         return null
     }
 }
+

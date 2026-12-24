@@ -16,11 +16,29 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Cache sherpa-onnx-2.0.4.aar
+        id: sherpa-cache
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-2.0.4.aar
+          key: sherpa-onnx-2.0.4-aar-58117176
+
+      - name: Download sherpa-onnx-2.0.4.aar (if not cached)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fL --retry 3 --retry-delay 5 \
+            -o app/libs/sherpa-onnx-2.0.4.aar \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar"
+          ls -lh app/libs/sherpa-onnx-2.0.4.aar
+          test "$(wc -c < app/libs/sherpa-onnx-2.0.4.aar)" -gt 50000000
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -56,7 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v4.2-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v6.2-debug.apk
 
           UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ ! -f "$UNSIGNED_REL" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
@@ -104,7 +122,7 @@ jobs:
                   --ks-pass "env:KEYSTORE_PASSWORD" \
                   --ks-key-alias "$KEY_ALIAS" \
                   --key-pass "env:KEY_PASSWORD" \
-                  --out dist/AnyaAgent-v4.2-release.apk \
+                  --out dist/AnyaAgent-v6.2-release.apk \
                   "$ALIGNED_APK" 2>"$SIGN_ERR"; then
                   SIGN_ATTEMPT_OK=1
                 elif [ "$KEY_PASSWORD" != "$KEYSTORE_PASSWORD" ] && "$BUILD_TOOLS/apksigner" sign \
@@ -112,7 +130,7 @@ jobs:
                   --ks-pass "env:KEYSTORE_PASSWORD" \
                   --ks-key-alias "$KEY_ALIAS" \
                   --key-pass "env:KEYSTORE_PASSWORD" \
-                  --out dist/AnyaAgent-v4.2-release.apk \
+                  --out dist/AnyaAgent-v6.2-release.apk \
                   "$ALIGNED_APK" 2>>"$SIGN_ERR"; then
                   SIGN_ATTEMPT_OK=1
                   echo "::notice title=Release Signing::Signed using KEYSTORE_PASSWORD as key password fallback."
@@ -120,23 +138,23 @@ jobs:
 
                 if [ "$SIGN_ATTEMPT_OK" -ne 1 ]; then
                   emit_safe_warning "apksigner_sign"
-                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v4.2-release.apk 2>"$SIGN_ERR"; then
-                  rm -f dist/AnyaAgent-v4.2-release.apk
+                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v6.2-release.apk 2>"$SIGN_ERR"; then
+                  rm -f dist/AnyaAgent-v6.2-release.apk
                   emit_safe_warning "apksigner_verify"
                 else
                   SIGNED_OK=1
-                  echo "Signed AnyaAgent-v4.2-release.apk verified!"
+                  echo "Signed AnyaAgent-v6.2-release.apk verified!"
                 fi
               fi
             fi
           fi
 
           if [ "$SIGNED_OK" -ne 1 ]; then
-            cp "$UNSIGNED_REL" dist/AnyaAgent-v4.2-release-unsigned.apk
+            cp "$UNSIGNED_REL" dist/AnyaAgent-v6.2-release-unsigned.apk
           fi
 
           if [ -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/AnyaAgent-v4.2-debug.apk | grep -E "^package:" | head -n 1 || true)
+            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/AnyaAgent-v6.2-debug.apk | grep -E "^package:" | head -n 1 || true)
             echo "::notice title=APK Package Verification::${BADGE:-unavailable}"
           fi
           ls -lh dist/
@@ -144,7 +162,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AnyaAgent-v4.2-apks
+          name: AnyaAgent-v6.2-apks
           path: dist/*.apk
           retention-days: 90
 
@@ -156,21 +174,21 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
-      - name: Publish APKs to GitHub Release (anyaagent-v4.2)
+      - name: Publish APKs to GitHub Release (anyaagent-v6.2)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="anyaagent-v4.2"
-          NOTES="AnyaAgent v4.2 built from commit \`${{ github.sha }}\` on branch \`${{ github.ref_name }}\` (com.anyaagent.app, Android 11–16). Download **AnyaAgent-v4.2-release.apk** (signed) or **AnyaAgent-v4.2-debug.apk**. Experimental build — not every task is guaranteed to succeed or work reliably across all apps, devices, or free-tier APIs."
+          TAG="anyaagent-v6.2"
+          NOTES="AnyaAgent v6.2 (testing build, **Android mobile only, 64-bit arm64-v8a, Android 11+**) built from commit \`${{ github.sha }}\` on branch \`${{ github.ref_name }}\`. Download **AnyaAgent-v6.2-release.apk** (signed) or **AnyaAgent-v6.2-debug.apk**. Tested by the developer only on a **Redmi Note 9** — other brands/OS skins (Funtouch OS, OriginOS, One UI, ColorOS, OxygenOS, Realme UI, HyperOS, etc.) are untested. **No guarantee** every task will work or be mistake-free; uses Accessibility & sensitive permissions. Send bugs/feedback (with phone brand/model & OS skin) to minatonaiiikaze@gmail.com."
           if gh release view "$TAG" >/dev/null 2>&1; then
             for apk in dist/*.apk; do
               gh release upload "$TAG" "$apk" --clobber
             done
-            gh release edit "$TAG" --title "AnyaAgent v4.2 — APKs" --notes "$NOTES" --latest
+            gh release edit "$TAG" --title "AnyaAgent v6.2 — APKs (Testing Build)" --notes "$NOTES" --latest
           else
             gh release create "$TAG" dist/*.apk \
-              --title "AnyaAgent v4.2 — APKs" \
+              --title "AnyaAgent v6.2 — APKs (Testing Build)" \
               --notes "$NOTES" \
               --latest
           fi

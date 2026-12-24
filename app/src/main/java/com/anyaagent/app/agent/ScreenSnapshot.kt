@@ -73,3 +73,4 @@ data class ScreenSnapshot(
         const val MAX_LABEL = 36
     }
 }
+

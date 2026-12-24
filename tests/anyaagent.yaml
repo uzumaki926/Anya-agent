@@ -73,3 +73,4 @@ tests:
     hint: Open Settings with the gear icon, scroll to "Chat saaf karo" and tap it, then press Back
     finalScreenAssertion: >-
       The home screen is visible again and the earlier chat messages are gone.
+

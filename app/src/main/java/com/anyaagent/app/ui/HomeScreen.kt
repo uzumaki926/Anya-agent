@@ -80,7 +80,7 @@ fun HomeScreen(
                             "Aadha kaam hua"
                         ).forEach { reason ->
                             androidx.compose.material3.TextButton(onClick = {
-                                recipes.save(feedback!!.goal, feedback!!.actions, ok = false, note = reason)
+                                recipes.save(feedback!!.goal, feedback!!.actions, ok = false, note = reason, plan = feedback!!.plan)
                                 AppState.clearFeedback()
                                 askWhy = false
                             }) { Text(reason) }
@@ -91,7 +91,7 @@ fun HomeScreen(
             confirmButton = {
                 if (!askWhy) {
                     androidx.compose.material3.TextButton(onClick = {
-                        recipes.save(feedback!!.goal, feedback!!.actions, ok = true)
+                        recipes.save(feedback!!.goal, feedback!!.actions, ok = true, plan = feedback!!.plan)
                         AppState.clearFeedback()
                     }) { Text("Yes") }
                 }
@@ -318,3 +318,4 @@ private fun statusHint(status: AnyaStatus): String = when (status) {
     AnyaStatus.SPEAKING -> "Bata rahi hoon…"
     AnyaStatus.ERROR -> "Kuch theek nahi chala."
 }
+

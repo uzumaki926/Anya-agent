@@ -10,7 +10,8 @@ enum class AnyaStatus { IDLE, LISTENING, THINKING, ACTING, SPEAKING, ERROR }
 /** Asks the user "did this work?" right after a task ends, so Anya can learn from it. */
 data class FeedbackPrompt(
     val goal: String,
-    val actions: List<String>
+    val actions: List<String>,
+    val plan: List<String> = emptyList()
 )
 
 /** A step that waits for the user's yes before it runs. */
@@ -94,3 +95,4 @@ object AppState {
         AnyaApp.sessionLog.clear()
     }
 }
+

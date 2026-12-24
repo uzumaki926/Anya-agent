@@ -30,3 +30,4 @@ interface CacheDao {
     @Query("DELETE FROM command_cache WHERE createdAt < :before")
     suspend fun prune(before: Long)
 }
+
