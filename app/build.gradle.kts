@@ -13,8 +13,8 @@ android {
         applicationId = "com.anyaagent.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2"
+        versionCode = 5
+        versionName = "4.2"
         vectorDrawables { useSupportLibrary = true }
         // Only 64-bit phones: keeps the APK smaller.
         ndk { abiFilters += listOf("arm64-v8a") }

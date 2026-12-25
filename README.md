@@ -1,4 +1,4 @@
-# AnyaAgent (v1.2)
+# AnyaAgent (v4.2)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -87,7 +87,7 @@ You can review or revoke permissions anytime from Android Settings or inside Any
 
 ### Download APK (Testing Build)
 
-Built APKs (`versionName "1.2"` / `versionCode 4`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v1.2-apks`** artifact on each workflow run (Actions tab → latest "Build APK" run): `AnyaAgent-v1.2-debug.apk` and the release APK.
+Built APKs (`versionName "4.2"` / `versionCode 5`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v4.2-apks`** artifact on each workflow run, and published to GitHub Release **`anyaagent-v4.2-vc5`**: `AnyaAgent-v4.2-debug.apk` and the release APK.
 
 ### Build From Source
 
