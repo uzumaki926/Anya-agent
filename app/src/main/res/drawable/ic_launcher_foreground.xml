@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anya's face: soft halo, head, hair, calm eyes and a small smile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- halo -->
+    <path
+        android:pathData="M20,54 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0"
+        android:strokeColor="#4D00D2A0"
+        android:strokeWidth="1.6"
+        android:fillColor="#00000000" />
+
+    <!-- hair -->
+    <path
+        android:pathData="M35,60 C35,40 43,31 54,31 C65,31 73,40 73,60 C73,50 68,43 54,43 C40,43 35,50 35,60 Z"
+        android:fillColor="#0E6B57" />
+
+    <!-- head -->
+    <path
+        android:pathData="M35,58 a19,21 0 1,0 38,0 a19,21 0 1,0 -38,0"
+        android:fillColor="#E8F4F8" />
+
+    <!-- eyes -->
+    <path
+        android:pathData="M44.6,57 a2.6,2.9 0 1,0 5.2,0 a2.6,2.9 0 1,0 -5.2,0"
+        android:fillColor="#0B1118" />
+    <path
+        android:pathData="M58.2,57 a2.6,2.9 0 1,0 5.2,0 a2.6,2.9 0 1,0 -5.2,0"
+        android:fillColor="#0B1118" />
+
+    <!-- smile -->
+    <path
+        android:pathData="M47.5,66 Q54,71.5 60.5,66"
+        android:strokeColor="#0B1118"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- spark -->
+    <path
+        android:pathData="M68,40 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0"
+        android:fillColor="#00D2A0" />
+</vector>
