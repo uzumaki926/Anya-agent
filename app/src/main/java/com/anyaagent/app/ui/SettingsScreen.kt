@@ -26,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,7 +81,7 @@ fun SettingsScreen(
     prefs: Prefs,
     secure: SecureStore,
     router: ModelRouter,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onOpenPrivacy: () -> Unit = {},
     onOpenPermissions: () -> Unit = {}
 ) {
@@ -97,8 +98,12 @@ fun SettingsScreen(
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = AnyaInk)
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = AnyaInk)
+                }
+            } else {
+                Spacer(Modifier.width(8.dp))
             }
             Text(
                 text = "Settings",
@@ -124,7 +129,10 @@ fun SettingsScreen(
                         "session" to "Session",
                         "voice" to "Voice",
                         "search" to "Search (Tavily)",
-                        "permissions" to "Permissions"
+                        "autoreply" to "Auto reply",
+                        "permissions" to "Permissions",
+                        "doctor" to "Doctor",
+                        "about" to "About and GitHub"
                     ).forEach { (id, label) ->
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text(if (section == id) "• $label" else label) },
@@ -162,8 +170,8 @@ fun SettingsScreen(
             checked = prefs.visionEnabled
         ) { prefs.visionEnabled = it; refresh++ }
         ToggleRow(
-            title = "Ask before money or messages",
-            body = "Off by default: Anya finishes the task on her own. On: she asks before paying, messaging, deleting or posting.",
+            title = "Ask me when Anya is unsure",
+            body = "Off by default: Anya decides her own questions and finishes the task. On: when the model asks something mid-task, Anya stops and shows it. Payments are refused either way.",
             checked = prefs.confirmBeforeSend
         ) { prefs.confirmBeforeSend = it; refresh++ }
         ToggleRow(
@@ -177,8 +185,13 @@ fun SettingsScreen(
             checked = prefs.overlayBubble
         ) { prefs.overlayBubble = it; refresh++ }
         ToggleRow(
-            title = "Strict privacy",
-            body = "Full block on banking, UPI, passwords and OTPs.",
+            title = "Dry run",
+            body = "Anya plans the task and says the plan, but never taps the screen. Good for a first try.",
+            checked = prefs.dryRun
+        ) { prefs.dryRun = it; refresh++ }
+        ToggleRow(
+            title = "Block screenshots on secret screens",
+            body = "On: no screenshot is taken while a password field is visible. Off: a screenshot may be sent when a password field is on screen. Banking, UPI and password-manager apps are never captured either way.",
             checked = prefs.strictPrivacy
         ) { prefs.strictPrivacy = it; refresh++ }
 
@@ -239,46 +252,67 @@ fun SettingsScreen(
         if (section == "voice") {
         SectionHeader("Voice")
         val voiceCtx = androidx.compose.ui.platform.LocalContext.current
+        val dlProgress by com.anyaagent.app.voice.ModelDownload.progress.collectAsState()
+        val dlFinished by com.anyaagent.app.voice.ModelDownload.finished.collectAsState()
+        val wakeReady = com.anyaagent.app.voice.WakeWord.isReady(voiceCtx)
+
+        // One message per finished download, then it is cleared so it is shown once.
+        val wakeResult = dlFinished[com.anyaagent.app.voice.ModelDownload.WAKE]
+        androidx.compose.runtime.LaunchedEffect(wakeResult) {
+            if (wakeResult != null) {
+                android.widget.Toast.makeText(
+                    voiceCtx,
+                    if (wakeResult) "Hey Anya installed ✓ — say \"Hey Anya\"" else "Wake word download failed",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                if (wakeResult && prefs.wakeWordEnabled) {
+                    com.anyaagent.app.service.AgentForegroundService.wake(voiceCtx, true)
+                }
+                com.anyaagent.app.voice.ModelDownload.clearFinished(com.anyaagent.app.voice.ModelDownload.WAKE)
+                refresh++
+            }
+        }
+
         ToggleRow(
             title = "Hey Anya (wake word)",
-            body = if (com.anyaagent.app.voice.WakeWord.isReady(voiceCtx))
-                "Say \"Hey Anya\" to start listening. Model ready. Keeps the mic open — battery."
-            else
-                "Needs a 17 MB model. Turning it on downloads it once. Keeps the mic open — battery.",
+            body = when {
+                wakeReady -> if (com.anyaagent.app.service.AgentForegroundService.running)
+                    "Listening for \"Hey Anya\" now. Stays on while Anya's service is running; the mic closes 30 s after a command or on \"sleep\"."
+                else
+                    "Model installed. Turn it on — it listens while Anya's service is running (open Anya once after a reboot)."
+                dlProgress[com.anyaagent.app.voice.ModelDownload.WAKE] != null ->
+                    "Downloading wake word model… ${dlProgress[com.anyaagent.app.voice.ModelDownload.WAKE]}%"
+                else -> "Needs a 17 MB model. Turning it on downloads it once. Keeps the mic open — battery."
+            },
             checked = prefs.wakeWordEnabled,
             onChange = { on ->
                 prefs.wakeWordEnabled = on
-                if (on && !com.anyaagent.app.voice.WakeWord.isReady(voiceCtx)) {
-                    android.widget.Toast.makeText(voiceCtx, "Downloading wake word model…", android.widget.Toast.LENGTH_SHORT).show()
-                    Thread {
-                        val ok = com.anyaagent.app.voice.WakeWord.download(voiceCtx) { }
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            android.widget.Toast.makeText(
-                                voiceCtx,
-                                if (ok) "Hey Anya model ready — say \"Hey Anya\"" else "Wake word download failed",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }.start()
+                if (on) {
+                    if (com.anyaagent.app.voice.WakeWord.isReady(voiceCtx)) {
+                        com.anyaagent.app.service.AgentForegroundService.wake(voiceCtx, true)
+                    } else {
+                        com.anyaagent.app.voice.ModelDownload.start(
+                            voiceCtx, com.anyaagent.app.voice.ModelDownload.WAKE
+                        )
+                    }
+                } else {
+                    com.anyaagent.app.service.AgentForegroundService.wake(voiceCtx, false)
                 }
                 refresh++
             }
         )
-        TextButton(onClick = {
-            android.widget.Toast.makeText(voiceCtx, "Downloading offline voice model…", android.widget.Toast.LENGTH_SHORT).show()
-            Thread {
-                val ok = com.anyaagent.app.voice.OfflineAsr.download(voiceCtx) { pct ->
-                    if (pct % 25 == 0) android.util.Log.d("AnyaAsr", "model $pct%")
-                }
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(
-                        voiceCtx,
-                        if (ok) "Offline voice model ready" else "Download failed",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }.start()
-        }) { Text(if (com.anyaagent.app.voice.OfflineAsr.isReady(voiceCtx)) "Offline voice model: ready" else "Download offline voice model (305 MB)") }
+
+        Text(
+            "Speech recognition uses the phone's own recogniser (en-IN, then hi-IN). There is no offline speech model: the 305 MB one understood only English, so it was removed.",
+            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            color = AnyaMuted
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Call answering: the notification's Answer / Decline buttons work always. Voice answer works only while Anya is open — Android 14+ does not let a background app open the microphone.",
+            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            color = AnyaMuted
+        )
         listOf(
             "system" to "Phone voice",
             "voicerss" to "VoiceRSS (free 350/day)",
@@ -326,6 +360,60 @@ fun SettingsScreen(
         }
 
         GroupDivider()
+        if (section == "autoreply") {
+            val arCtx = androidx.compose.ui.platform.LocalContext.current
+            var newContact by remember { mutableStateOf("") }
+            ToggleRow(
+                title = "Auto reply when I am busy",
+                body = "After 1 minute without a reply, Anya writes to the people you list here. One-to-one chats only — never groups.",
+                checked = com.anyaagent.app.core.AutoReply.isEnabled(arCtx),
+                onChange = { on ->
+                    com.anyaagent.app.core.AutoReply.setEnabled(arCtx, on)
+                    refresh++
+                }
+            )
+            val people = com.anyaagent.app.core.AutoReply.contacts(arCtx)
+            if (people.isEmpty()) {
+                Text(
+                    "No one added yet.",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = AnyaMuted
+                )
+            }
+            people.forEach { who ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        who,
+                        color = AnyaInk,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        com.anyaagent.app.core.AutoReply.remove(arCtx, who)
+                        refresh++
+                    }) { Text("Remove") }
+                }
+            }
+            androidx.compose.material3.TextField(
+                value = newContact,
+                onValueChange = { newContact = it },
+                label = { Text("[ Name or number ]") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            TextButton(onClick = {
+                if (newContact.isNotBlank()) {
+                    com.anyaagent.app.core.AutoReply.add(arCtx, newContact)
+                    newContact = ""
+                    refresh++
+                }
+            }) { Text("Add contact") }
+            Text(
+                "Anya says: \"" + com.anyaagent.app.core.AutoReply.TEXT + "\"",
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = AnyaMuted
+            )
+        }
+
         if (section == "search") {
         SectionHeader("Search (Tavily)")
         var tavilyKey by remember { mutableStateOf("") }
@@ -354,6 +442,111 @@ fun SettingsScreen(
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
             color = AnyaMuted
         )
+        }
+
+        GroupDivider()
+        if (section == "doctor") {
+            SectionHeader("Doctor")
+            val doctorCtx = androidx.compose.ui.platform.LocalContext.current
+            val notifAccess = runCatching {
+                android.provider.Settings.Secure.getString(
+                    doctorCtx.contentResolver, "enabled_notification_listeners"
+                )?.contains(doctorCtx.packageName) == true
+            }.getOrDefault(false)
+            val rows = listOf(
+                "Screen Control (accessibility)" to com.anyaagent.app.service.ScreenAgentService.isRunning(),
+                "Microphone" to (androidx.core.content.ContextCompat.checkSelfPermission(
+                    doctorCtx, android.Manifest.permission.RECORD_AUDIO
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED),
+                "Notifications" to androidx.core.app.NotificationManagerCompat.from(doctorCtx).areNotificationsEnabled(),
+                "Display over other apps" to android.provider.Settings.canDrawOverlays(doctorCtx),
+                "Notification access" to notifAccess,
+                "An API key is set" to router.hasAnyKey(),
+                "Hey Anya model" to com.anyaagent.app.voice.WakeWord.isReady(doctorCtx),
+                "Dry run is on" to prefs.dryRun
+            )
+            rows.forEach { (label, ok) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (ok) "✓" else "✕",
+                        color = if (ok) AnyaAccent else AnyaDanger,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        label,
+                        color = if (ok) AnyaInk else AnyaMuted,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Skills: " + com.anyaagent.app.core.Skills.count(doctorCtx) + " loaded (JSON files in the app's files/skills folder)",
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = AnyaMuted
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Missing something? Permissions, Models, Voice and Behaviour sections have the switches.",
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = AnyaMuted
+            )
+        }
+
+        GroupDivider()
+        if (section == "about") {
+            SectionHeader("About and GitHub")
+            val aboutCtx = androidx.compose.ui.platform.LocalContext.current
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = AnyaSurface),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(
+                        "AnyaAgent ${com.anyaagent.app.BuildConfig.VERSION_NAME}",
+                        style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                        color = AnyaInk
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Open source, MIT licence. The code, issues and release notes are on GitHub.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                        color = AnyaMuted
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "github.com/uzumaki926/turbo-spork",
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                        color = AnyaMuted
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            runCatching {
+                                aboutCtx.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse(GITHUB_URL)
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Open on GitHub") }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Privacy policy, permissions and the debug file are in the Permissions section.",
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = AnyaMuted
+            )
         }
 
         GroupDivider()
@@ -532,7 +725,7 @@ private fun ProviderCard(
                     prefs.setModel(info.id, it)
                 },
                 label = { Text("Model") },
-                placeholder = { Text(router.provider(info.id)?.defaultModel ?: "") },
+                placeholder = { Text(com.anyaagent.app.llm.ProviderConfigs.byId(info.id)?.defaultModel ?: "") },
                 singleLine = true,
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
                     focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -633,6 +826,9 @@ private fun ToggleRow(
 }
 
 /** M3 settings style: a small uppercase label above each group, a hairline between groups. */
+/** The project's GitHub page, shown in Settings -> About. */
+const val GITHUB_URL = "https://github.com/uzumaki926/turbo-spork"
+
 @Composable
 private fun SectionHeader(title: String) {
     Text(
@@ -652,4 +848,3 @@ private fun GroupDivider() {
         modifier = Modifier.padding(top = 8.dp)
     )
 }
-

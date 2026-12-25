@@ -1,4 +1,4 @@
-# AnyaAgent (v1.0)
+# AnyaAgent (v8.0)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -89,9 +89,7 @@ You can review or revoke permissions anytime from Android Settings or inside Any
 
 ### Download APK (Testing Build)
 
-Download the built APKs from [GitHub Releases (`anyaagent-v1.0`)](https://github.com/uzumaki926/turbo-spork/releases/tag/anyaagent-v1.0):
-- `AnyaAgent-v1.0-release.apk` (signed release build, `versionName 1.0` / `versionCode 1`)
-- `AnyaAgent-v1.0-debug.apk` (debug build)
+Built APK (debug, `versionName "8.0"` / `versionCode 8`) is produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-debug-apk`** artifact on each workflow run (Actions tab → latest "Build APK" run).
 
 ### Build From Source
 
@@ -119,8 +117,6 @@ GitHub Actions (`.github/workflows/build.yml`) automatically downloads & caches 
 ## Credits
 
 - **Developer & Agent Direction (command dene wale):** **uzumaki**
-- **Coding & APK Creation:** Agents built with **Sarvam AI Agent Builder** by **uzumaki** — coding agent **Codertex (20+ skills)** and **Prompter (4+ skills)**
-- **GitHub Code Deployment:** **Arena.ai** (saving and deploying the code to GitHub)
 
 ---
 

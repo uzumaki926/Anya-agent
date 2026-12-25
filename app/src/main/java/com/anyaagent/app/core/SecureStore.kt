@@ -80,4 +80,3 @@ class SecureStore(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }
-

@@ -1,6 +1,5 @@
 package com.anyaagent.app.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -35,19 +34,18 @@ private val AnyaColors = darkColorScheme(
 private val AnyaTypography = Typography(
     headlineSmall = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    // Line heights are set for Devanagari as well as Latin: Hindi matras need the room.
+    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 25.sp),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 22.sp),
+    labelSmall = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium)
 )
 
 @Composable
 fun AnyaTheme(content: @Composable () -> Unit) {
     // Anya always wears her own dark colours, whatever the system theme is.
-    isSystemInDarkTheme()
     MaterialTheme(
         colorScheme = AnyaColors,
         typography = AnyaTypography,
         content = content
     )
 }
-

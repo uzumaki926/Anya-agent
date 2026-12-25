@@ -1,6 +1,5 @@
 package com.anyaagent.app.voice
 
-import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -51,14 +50,20 @@ class BluetoothAudio(private val context: Context) {
             audioManager.isSpeakerphoneOn = false
 
             if (hasBluetoothHeadset()) {
+                var leAudioSelected = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     // LE Audio buds expose BLE_HEADSET only; classic headsets expose SCO.
                     val devices = audioManager.availableCommunicationDevices
                     val target = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
                         ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-                    if (target != null) audioManager.setCommunicationDevice(target)
+                    if (target != null) {
+                        audioManager.setCommunicationDevice(target)
+                        leAudioSelected = target.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                    }
                 }
-                if (audioManager.isBluetoothScoAvailableOffCall) {
+                // Starting SCO for LE Audio buds can push the phone back to classic SCO
+                // or drop the connection; use the communication device for those instead.
+                if (!leAudioSelected && audioManager.isBluetoothScoAvailableOffCall) {
                     listenForSco()
                     audioManager.startBluetoothSco()
                     audioManager.isBluetoothScoOn = true
@@ -112,10 +117,24 @@ class BluetoothAudio(private val context: Context) {
     }
 
     private fun hasBluetoothHeadset(): Boolean = runCatching {
-        val adapter = BluetoothAdapter.getDefaultAdapter() ?: return false
+        // API 31+ requires BLUETOOTH_CONNECT to inspect Bluetooth profiles.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.BLUETOOTH_CONNECT
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return false
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE)
+            as? android.bluetooth.BluetoothManager)?.adapter ?: return false
         if (!adapter.isEnabled) return false
-        adapter.getProfileConnectionState(BluetoothProfile.HEADSET) ==
+        val classic = adapter.getProfileConnectionState(BluetoothProfile.HEADSET) ==
             BluetoothProfile.STATE_CONNECTED
+        if (classic) return true
+        // LE Audio buds don't use the HEADSET profile; the audio framework sees them.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.availableCommunicationDevices.any {
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+        } else false
     }.getOrDefault(false)
 
     /** Android connects the headset a moment after the request, so wait for it. */
@@ -143,4 +162,3 @@ class BluetoothAudio(private val context: Context) {
         }
     }
 }
-

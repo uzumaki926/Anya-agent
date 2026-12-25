@@ -14,8 +14,9 @@ import java.util.Locale
  */
 class RateLimiter(private val prefs: Prefs) {
 
-    private val lastCallAt = mutableMapOf<String, Long>()
-    private val tokenWindow = mutableMapOf<String, ArrayDeque<Pair<Long, Int>>>()
+    // Router calls can overlap (task loop + chit-chat), so these maps must be thread-safe.
+    private val lastCallAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val tokenWindow = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<Pair<Long, Int>>>()
 
     /**
      * Blocks until this provider can take one more request of [tokens].
@@ -36,27 +37,36 @@ class RateLimiter(private val prefs: Prefs) {
         // Requests per minute: keep a gap between calls.
         if (config.limits.rpm > 0) {
             val gap = 60_000L / config.limits.rpm
-            val now = System.currentTimeMillis()
-            val last = lastCallAt[providerId] ?: 0L
-            val wait = last + gap - now
-            if (wait > 0) delay(wait)
+            while (true) {
+                val now = System.currentTimeMillis()
+                val last = lastCallAt[providerId] ?: 0L
+                val wait = last + gap - now
+                if (wait <= 0) break
+                delay(wait)
+            }
         }
 
         // Tokens per minute: wait until the oldest tokens fall out of the window.
         if (config.limits.tpm > 0) {
             val window = tokenWindow.getOrPut(providerId) { ArrayDeque() }
-            trim(window)
-            while (window.sumOf { it.second } + tokens > config.limits.tpm && window.isNotEmpty()) {
-                val oldest = window.first().first
-                val wait = oldest + 60_000 - System.currentTimeMillis()
-                if (wait <= 0) {
+            while (true) {
+                val wait = synchronized(window) {
                     trim(window)
-                } else {
-                    delay(wait.coerceAtMost(20_000))
-                    trim(window)
+                    if (window.sumOf { it.second } + tokens <= config.limits.tpm ||
+                        window.isEmpty()
+                    ) {
+                        window.addLast(System.currentTimeMillis() to tokens)
+                        0L
+                    } else {
+                        // Compute the wait under the lock, sleep outside it so a slow
+                        // provider never blocks other providers.
+                        (window.first().first + 60_000 - System.currentTimeMillis())
+                            .coerceIn(1L, 20_000L)
+                    }
                 }
+                if (wait <= 0L) break
+                delay(wait)
             }
-            window.addLast(System.currentTimeMillis() to tokens)
         }
 
         lastCallAt[providerId] = System.currentTimeMillis()
@@ -71,4 +81,3 @@ class RateLimiter(private val prefs: Prefs) {
 
     private fun today(): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 }
-

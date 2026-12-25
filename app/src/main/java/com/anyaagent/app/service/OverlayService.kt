@@ -19,6 +19,7 @@ import com.anyaagent.app.MainActivity
 import com.anyaagent.app.R
 import com.anyaagent.app.core.AnyaStatus
 import com.anyaagent.app.core.AppState
+import com.anyaagent.app.core.PendingRun
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,13 @@ import kotlinx.coroutines.launch
  * a yes (money, sending a message) or is working, a small panel opens next to the
  * face with Haan / Nahi / Stop, so the app never has to be opened.
  */
+private data class OverlayState(
+    val status: AnyaStatus,
+    val caption: String,
+    val pending: PendingRun?,
+    val progress: AppState.Progress?
+)
+
 class OverlayService : Service() {
 
     private var windowManager: WindowManager? = null
@@ -40,6 +48,8 @@ class OverlayService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var panel: LinearLayout? = null
     private var statusText: TextView? = null
+    private var faceView: ImageView? = null
+    private var pulse: android.animation.ObjectAnimator? = null
     /** True while Anya is thinking/acting, so a bubble tap can stop her. */
     private var busyNow = false
     private var yesButton: TextView? = null
@@ -62,6 +72,15 @@ class OverlayService : Service() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** Visible window bounds (API 30+): accounts for gesture bars, cutouts and foldables. */
+    private fun windowBounds(): android.graphics.Rect = runCatching {
+        (getSystemService(WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+    }.getOrDefault(
+        android.graphics.Rect(
+            0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
+        )
+    )
 
     private fun rounded(color: Int, radiusDp: Int = 18, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -86,6 +105,8 @@ class OverlayService : Service() {
             alpha = 0.96f
             contentDescription = getString(R.string.app_name)
         }
+
+        faceView = face
 
         statusText = TextView(this).apply {
             setTextColor(Color.parseColor("#E8F4F8"))
@@ -119,10 +140,10 @@ class OverlayService : Service() {
         val buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            addView(micButton, LinearLayout.LayoutParams(dp(34), dp(34)))
-            addView(stopButton, LinearLayout.LayoutParams(dp(34), dp(34)))
-            addView(yesButton, LinearLayout.LayoutParams(dp(64), dp(34)))
-            addView(noButton, LinearLayout.LayoutParams(dp(60), dp(34)))
+            addView(micButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(stopButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(yesButton, LinearLayout.LayoutParams(dp(76), dp(48)))
+            addView(noButton, LinearLayout.LayoutParams(dp(64), dp(48)))
         }
 
         panel = LinearLayout(this).apply {
@@ -153,13 +174,14 @@ class OverlayService : Service() {
             } else {
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            // No FLAG_LAYOUT_NO_LIMITS on Android 11+: it draws the bubble over the
+            // status bar / camera cutout and makes it easy to lose off-screen.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(10)
-            y = resources.displayMetrics.heightPixels / 3
+            y = windowBounds().height / 3
         }
 
         var initialX = 0
@@ -186,9 +208,9 @@ class OverlayService : Service() {
                     val dy = (event.rawY - touchY).toInt()
                     if (kotlin.math.abs(dx) > 12 || kotlin.math.abs(dy) > 12) moved = true
                     // Keep the bubble reachable: never let a drag push it off the screen.
-                    val metrics = resources.displayMetrics
-                    val maxX = (metrics.widthPixels - column.width).coerceAtLeast(0)
-                    val maxY = (metrics.heightPixels - column.height).coerceAtLeast(0)
+                    val bounds = windowBounds()
+                    val maxX = (bounds.width() - column.width).coerceAtLeast(0)
+                    val maxY = (bounds.height() - column.height).coerceAtLeast(0)
                     layout.x = (initialX + dx).coerceIn(0, maxX)
                     layout.y = (initialY + dy).coerceIn(0, maxY)
                     runCatching { windowManager?.updateViewLayout(column, layout) }
@@ -212,7 +234,13 @@ class OverlayService : Service() {
 
         root = column
         params = layout
-        runCatching { windowManager?.addView(column, layout) }
+        val added = runCatching { windowManager?.addView(column, layout) }.isSuccess
+        if (!added) {
+            // Overlay permission revoked, or Android refused the window (e.g. foldable
+            // resize). Don't leave a windowless service running: Android 15+ only grants
+            // the background foreground-service exemption while this window is visible.
+            stopSelf()
+        }
     }
 
     private fun panelButton(label: String, onClick: () -> Unit): TextView =
@@ -229,26 +257,59 @@ class OverlayService : Service() {
     /** Mirrors what Anya is doing, and shows the yes/no buttons when she waits. */
     private fun observeState() {
         scope.launch {
-            combine(AppState.status, AppState.caption, AppState.pending) { status, caption, pending ->
-                Triple(status, caption, pending)
-            }.collect { (status, caption, pending) ->
+            combine(
+                AppState.status, AppState.caption, AppState.pending, AppState.progress
+            ) { status, caption, pending, progress ->
+                OverlayState(status, caption, pending, progress)
+            }.collect { st ->
+                val status = st.status
+                val caption = st.caption
+                val pending = st.pending
+                val progress = st.progress
                 val waiting = pending != null
                 val busy = status != AnyaStatus.IDLE
                 busyNow = busy
                 panel?.visibility = if (waiting || busy) View.VISIBLE else View.GONE
+                val progressLine = progress?.let { p ->
+                    val pct = if (p.total > 0) (p.done * 100 / p.total) else 0
+                    "${p.done}/${p.total} done · $pct%\n${p.step}"
+                }
                 statusText?.text = when {
-                    waiting -> "Agla step: ${pending!!.action.describe()}"
+                    waiting -> "Next step: ${pending!!.action.describe()}"
+                    !progressLine.isNullOrBlank() -> progressLine
                     caption.isNotBlank() -> caption
                     status == AnyaStatus.LISTENING -> "Listening…"
-                    status == AnyaStatus.THINKING -> "Soch rahi hoon…"
-                    status == AnyaStatus.ACTING -> "Kaam kar rahi hoon…"
+                    status == AnyaStatus.THINKING -> "Planning…"
+                    status == AnyaStatus.ACTING -> "Working…"
                     status == AnyaStatus.SPEAKING -> "Speaking…"
+                    status == AnyaStatus.ERROR -> "Something went wrong"
                     else -> ""
                 }
+                // Waves around the bubble while she listens, plans, works or speaks.
+                if (busy) startPulse() else stopPulse()
                 yesButton?.visibility = if (waiting) View.VISIBLE else View.GONE
                 noButton?.visibility = if (waiting) View.VISIBLE else View.GONE
             }
         }
+    }
+
+    /** A gentle scale pulse on the floating face — only while something is happening. */
+    private fun startPulse() {
+        if (pulse?.isRunning == true) return
+        val view = faceView ?: return
+        pulse = android.animation.ObjectAnimator.ofFloat(view, "scaleX", 1f, 1.12f, 1f).apply {
+            duration = 900
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+        }
+        pulse?.start()
+    }
+
+    private fun stopPulse() {
+        pulse?.cancel()
+        pulse = null
+        faceView?.scaleX = 1f
+        faceView?.scaleY = 1f
     }
 
     private fun openApp() {
@@ -267,4 +328,3 @@ class OverlayService : Service() {
         super.onDestroy()
     }
 }
-

@@ -30,6 +30,9 @@ sealed interface Intent {
     data class ConnectDevice(val kind: String, val target: String) : Intent
     data object Report : Intent
     data object ListTabs : Intent
+    data class Chat(val text: String) : Intent
+    data class ReadLink(val url: String) : Intent
+    data class ShareFile(val kind: String, val text: String) : Intent
     data class AskInfo(val query: String) : Intent
     data class Navigate(val place: String) : Intent
     data object Camera : Intent
@@ -50,8 +53,22 @@ object CommandRouter {
         "nine" to 9, "ten" to 10, "eleven" to 11, "twelve" to 12
     )
 
+    /**
+     * "torch on karo aur 7 baje ka alarm lagao" -> two sentences. Only splits on a small
+     * set of joiners, and only into 2-3 parts, so an ordinary sentence is left alone.
+     */
+    fun splitCompound(raw: String): List<String> {
+        val parts = raw.split(Regex("\\s+(?:aur|and|then)\\s+|\\s*,\\s*", RegexOption.IGNORE_CASE))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return if (parts.size in 2..3) parts else listOf(raw)
+    }
+
     fun route(raw: String): Route? {
         val text = raw.lowercase().trim().trimEnd('.', '!', '?')
+        // "hi" and "ji" are two letters: answer them as chat before the length guard,
+        // otherwise they fall through to the screen agent and it starts tapping apps.
+        if (isChitChat(text)) return Route(Intent.Chat(raw), 0.9)
         if (text.length < 3) return null
 
         alarm(text)?.let { return it }
@@ -70,6 +87,9 @@ object CommandRouter {
         camera(text)?.let { return it }
         report(text)?.let { return it }
         listTabs(text)?.let { return it }
+        chat(text)?.let { return it }
+        readLink(text)?.let { return it }
+        shareFile(text)?.let { return it }
         ask(text)?.let { return it }
         connectivity(text)?.let { return it }
         openSettings(text)?.let { return it }
@@ -160,12 +180,12 @@ object CommandRouter {
             .replace(Regex("\\s+"), " ")
             .trim()
         return when (clean) {
-            "play", "gaana chalao", "song chalao", "music chalao", "bajao" ->
-                Route(Intent.Media("play"), 0.95)
-            "pause", "roko", "band karo" -> Route(Intent.Media("pause"), 0.95)
-            "next", "agla", "agla gaana", "next song", "agla song" ->
+            "play", "gaana chalao", "song chalao", "music chalao", "bajao",
+            "गाना चलाओ", "गाना बजाओ", "संगीत चलाओ" -> Route(Intent.Media("play"), 0.95)
+            "pause", "roko", "band karo", "रोको", "बंद करो" -> Route(Intent.Media("pause"), 0.95)
+            "next", "agla", "agla gaana", "next song", "agla song", "अगला गाना" ->
                 Route(Intent.Media("next"), 0.95)
-            "previous", "pichla", "pichla gaana", "previous song", "pichla song" ->
+            "previous", "pichla", "pichla gaana", "previous song", "pichla song", "पिछला गाना" ->
                 Route(Intent.Media("previous"), 0.95)
             else -> null
         }
@@ -183,14 +203,14 @@ object CommandRouter {
         }
 
     private fun time(text: String): Route? =
-        if (short(text) && Regex("(kya time|kitne baje|samay|what time|समय)").containsMatchIn(text)) {
+        if (short(text) && Regex("(kya time|kitne baje|samay|what time|समय|कितने बजे|क्या समय|कितना बजा)").containsMatchIn(text)) {
             Route(Intent.Time, 0.95)
         } else {
             null
         }
 
     private fun battery(text: String): Route? =
-        if (short(text) && Regex("(battery|बैटरी|charge kitni)").containsMatchIn(text)) {
+        if (short(text) && Regex("(battery|बैटरी|charge kitni|चार्ज कितना|चार्ज कितनी)").containsMatchIn(text)) {
             Route(Intent.Battery, 0.9)
         } else {
             null
@@ -284,23 +304,26 @@ object CommandRouter {
     }
 
     private fun nav(text: String): Route? = if (!short(text, 3)) null else when {
-        text == "back" || text == "wapas" || text == "piche" || text == "pichle page" ->
-            Route(Intent.Back, 0.95)
-        text == "home" || text == "ghar" || text == "home screen" -> Route(Intent.Home, 0.95)
-        text == "recents" || text == "recent apps" -> Route(Intent.Recents, 0.95)
+        text == "back" || text == "wapas" || text == "piche" || text == "pichle page" ||
+            text == "वापस" || text == "पीछे" -> Route(Intent.Back, 0.95)
+        text == "home" || text == "ghar" || text == "home screen" || text == "होम" ||
+            text == "होम स्क्रीन" -> Route(Intent.Home, 0.95)
+        text == "recents" || text == "recent apps" || text == "हाल के ऐप" -> Route(Intent.Recents, 0.95)
         else -> null
     }
 
     /** "vidmate kholo", "open whatsapp", "instagram khol do" */
     private fun openApp(text: String): Route? {
-        val openWords = listOf("kholo", "khol do", "khol", "open", "launch", "chalu karo", "खोलो")
+        val openWords = listOf("kholo", "khol do", "khol", "open", "launch", "chalu karo", "खोलो", "खोल दो", "खोल", "चालू करो")
         val word = openWords.firstOrNull { text.contains(it) } ?: return null
         val cleaned = text
             .replace(word, " ")
             .replace(
-                Regex("\\b(app|application|please|zara|mera|meri|ko|ka|ki|kar|do|de|na|karo)\\b"),
+                Regex("\\b(app|application|please|zara|mera|meri|ko|ka|ki|kar|do|de|na|karo|hi|hello|hey|namaste)\\b"),
                 " "
             )
+            // "hi, open whatsapp" leaves the comma behind; it is not part of the app name.
+            .replace(Regex("[,.;:!?]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         if (cleaned.isEmpty()) return null
@@ -336,6 +359,69 @@ object CommandRouter {
     }
 
     /** "wifi settings kholo", "bluetooth on karo" */
+    /** A link in the request ("ye repo dekho https://github.com/…") is read, not tapped. */
+    private fun readLink(text: String): Route? {
+        val url = Regex("https?://[^\\s]+").find(text)?.value ?: return null
+        return Route(Intent.ReadLink(url.trimEnd('.', ',', ')')), 0.9)
+    }
+
+    /** "whatsapp par ye photo bhejo", "video bhejo", "contact bhejo" — a file share. */
+    private fun shareFile(text: String): Route? {
+        val kind = when {
+            text.contains("photo") || text.contains("photo bhej") || text.contains("image bhej") ||
+                text.contains("photo bhejo") || text.contains("photo send") -> "photo"
+            text.contains("video bhej") || text.contains("video send") -> "video"
+            text.contains("apk bhej") || text.contains("apk send") -> "apk"
+            text.contains("contact bhej") || text.contains("contact send") ||
+                text.contains("number bhej") -> "contact"
+            else -> null
+        } ?: return null
+        if (!text.contains("bhej") && !text.contains("send")) return null
+        return Route(Intent.ShareFile(kind, text), 0.85)
+    }
+
+    private val CHIT_CHAT = listOf(
+        "hello", "hi", "hey", "namaste", "kaise ho", "kya haal", "kya chal raha", "thanks",
+        "thank you", "shukriya", "good morning", "good night", "good evening", "tum kaun",
+        "tumhara naam", "kya kar rahi ho", "kya kar rahi", "kaisi ho", "how are you",
+        "who are you", "your name"
+    )
+
+    /** Words that may appear in a greeting and nowhere else. */
+    private val CHIT_FILLER = setOf(
+        "hi", "hey", "hello", "namaste", "namaskar", "thanks", "thank", "you", "shukriya",
+        "good", "morning", "evening", "night", "kaise", "ho", "kya", "haal", "hal", "chal",
+        "raha", "rahi", "hai", "kaisi", "tum", "aap", "kaun", "tumhara", "aapka", "naam",
+        "kar", "how", "are", "who", "your", "name", "bhai", "yaar", "bro", "ji", "the", "is"
+    )
+
+    /**
+     * True for a friendly line that is not a task. Every word must be a greeting word:
+     * "hi, open whatsapp" is a command with a greeting in front, not small talk.
+     */
+    private val CHIT_DEVANAGARI = listOf(
+        "नमस्ते", "नमस्कार", "हैलो", "हाय", "कैसे हो", "क्या हाल", "कैसी हो", "थैंक्स", "धन्यवाद"
+    )
+
+    fun isChitChat(text: String): Boolean {
+        val t = text.lowercase().trim()
+        if (t.isEmpty() || t.length > 40) return false
+        // A greeting written in Devanagari, on its own (no Latin command in the sentence).
+        if (CHIT_DEVANAGARI.any { t.contains(it) } && t.none { it in 'a'..'z' }) return true
+        val words = t.split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        if (words.any { it !in CHIT_FILLER }) return false
+        return CHIT_CHAT.any { phrase ->
+            if (phrase.length <= 5) Regex("\\b" + Regex.escape(phrase) + "\\b").containsMatchIn(t)
+            else t.contains(phrase)
+        }
+    }
+
+    private fun chat(text: String): Route? {
+        if (!isChitChat(text)) return null
+        return Route(Intent.Chat(text), 0.9)
+    }
+
     /** "tasks", "kaam list", "kya chal raha hai" — the tab list. */
     private fun listTabs(text: String): Route? {
         val words = listOf("tasks", "task list", "kaam list", "kaam kya", "mere tasks", "kitne task", "tab list")
@@ -437,4 +523,3 @@ object CommandRouter {
         return Route(Intent.Camera, 0.85)
     }
 }
-

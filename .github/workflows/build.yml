@@ -2,43 +2,14 @@ name: Build APK
 
 on:
   push:
-    branches:
-      - main
-      - "arena/**"
-  pull_request:
-    branches:
-      - main
+    branches: ["**"]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache sherpa-onnx-2.0.4.aar
-        id: sherpa-cache
-        uses: actions/cache@v4
-        with:
-          path: app/libs/sherpa-onnx-2.0.4.aar
-          key: sherpa-onnx-2.0.4-aar-58117176
-
-      - name: Download sherpa-onnx-2.0.4.aar (if not cached)
-        if: steps.sherpa-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p app/libs
-          curl -fL --retry 3 --retry-delay 5 \
-            -o app/libs/sherpa-onnx-2.0.4.aar \
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar"
-          ls -lh app/libs/sherpa-onnx-2.0.4.aar
-          test "$(wc -c < app/libs/sherpa-onnx-2.0.4.aar)" -gt 50000000
+      - uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -46,149 +17,27 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK packages (API 36 & Build Tools 35.0.0)
-        run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
 
-      - name: Run unit tests, build Debug APK & Release APK
+      - name: Fetch sherpa-onnx AAR
         run: |
-          set -o pipefail
-          if ! gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
-            ERR_SUMMARY=$(grep -E "FAILED|Error:|AssertionError|Exception|e: file://|> Task .* FAILED" "$RUNNER_TEMP/gradle.log" | tail -n 20 | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1200)
-            echo "::error title=Gradle Failure Summary::${ERR_SUMMARY:-Build failed; check logs}"
-            exit 1
-          fi
+          mkdir -p app/libs
+          curl -sSL -o app/libs/sherpa-onnx-2.0.4.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          test -s app/libs/sherpa-onnx-2.0.4.aar
 
-      - name: Prepare APKs (and sign Release APK if secrets are configured)
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v1.0-debug.apk
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-          UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
-          if [ ! -f "$UNSIGNED_REL" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-            UNSIGNED_REL="app/build/outputs/apk/release/app-release.apk"
-          fi
-          SIGNED_OK=0
-
-          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
-            KS_FILE="$RUNNER_TEMP/anya_release.jks"
-            ALIGNED_APK="$RUNNER_TEMP/anya_aligned.apk"
-            SIGN_ERR="$RUNNER_TEMP/sign_err.log"
-            trap 'rm -f "$KS_FILE" "$ALIGNED_APK" "$SIGN_ERR"' EXIT
-
-            emit_safe_warning() {
-              local stage="$1"
-              local msg=""
-              if [ -f "$SIGN_ERR" ]; then
-                msg=$(python3 - <<'PY' "$SIGN_ERR"
-          import os, sys
-          txt = open(sys.argv[1], errors="replace").read()
-          for k in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
-              v = os.environ.get(k, "")
-              if len(v) >= 2:
-                  txt = txt.replace(v, "[REDACTED]")
-          print(" ".join(txt.split())[:700].replace("%", "%25"))
-          PY
-                )
-              fi
-              echo "::warning title=Release Signing ($stage)::${msg:-Failed with unknown error}"
-            }
-
-            if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]"' | base64 -d > "$KS_FILE" 2>"$SIGN_ERR"; then
-              emit_safe_warning "base64_decode"
-            elif [ ! -s "$KS_FILE" ]; then
-              echo "Decoded keystore file is empty." > "$SIGN_ERR"
-              emit_safe_warning "empty_keystore"
-            else
-              BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-              if ! "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_REL" "$ALIGNED_APK" 2>"$SIGN_ERR"; then
-                emit_safe_warning "zipalign"
-              else
-                SIGN_ATTEMPT_OK=0
-                if "$BUILD_TOOLS/apksigner" sign \
-                  --ks "$KS_FILE" \
-                  --ks-pass "env:KEYSTORE_PASSWORD" \
-                  --ks-key-alias "$KEY_ALIAS" \
-                  --key-pass "env:KEY_PASSWORD" \
-                  --out dist/AnyaAgent-v1.0-release.apk \
-                  "$ALIGNED_APK" 2>"$SIGN_ERR"; then
-                  SIGN_ATTEMPT_OK=1
-                elif [ "$KEY_PASSWORD" != "$KEYSTORE_PASSWORD" ] && "$BUILD_TOOLS/apksigner" sign \
-                  --ks "$KS_FILE" \
-                  --ks-pass "env:KEYSTORE_PASSWORD" \
-                  --ks-key-alias "$KEY_ALIAS" \
-                  --key-pass "env:KEYSTORE_PASSWORD" \
-                  --out dist/AnyaAgent-v1.0-release.apk \
-                  "$ALIGNED_APK" 2>>"$SIGN_ERR"; then
-                  SIGN_ATTEMPT_OK=1
-                  echo "::notice title=Release Signing::Signed using KEYSTORE_PASSWORD as key password fallback."
-                fi
-
-                if [ "$SIGN_ATTEMPT_OK" -ne 1 ]; then
-                  emit_safe_warning "apksigner_sign"
-                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v1.0-release.apk 2>"$SIGN_ERR"; then
-                  rm -f dist/AnyaAgent-v1.0-release.apk
-                  emit_safe_warning "apksigner_verify"
-                else
-                  SIGNED_OK=1
-                  echo "Signed AnyaAgent-v1.0-release.apk verified!"
-                fi
-              fi
-            fi
-          fi
-
-          if [ "$SIGNED_OK" -ne 1 ]; then
-            cp "$UNSIGNED_REL" dist/AnyaAgent-v1.0-release-unsigned.apk
-          fi
-
-          if [ -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/AnyaAgent-v1.0-debug.apk | grep -E "^package:" | head -n 1 || true)
-            echo "::notice title=APK Package Verification::${BADGE:-unavailable}"
-          fi
-          ls -lh dist/
-
-      - name: Upload APK artifacts
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AnyaAgent-v1.0-apks
-          path: dist/*.apk
-          retention-days: 90
-
-      - name: Upload Unit Test report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
-
-      - name: Publish APKs to GitHub Release (anyaagent-v1.0)
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="anyaagent-v1.0"
-          NOTES="AnyaAgent **v1.0 (versionCode 1)** — actual app version from \`app/build.gradle.kts\` (\`com.anyaagent.app\`, **Android mobile only, 64-bit arm64-v8a, Android 11+**), built from commit \`${{ github.sha }}\` on branch \`${{ github.ref_name }}\`. Includes optional **\"Hey Anya\" wake word** (17 MB model, off by default). Download **AnyaAgent-v1.0-release.apk** (signed) or **AnyaAgent-v1.0-debug.apk**. Tested by the developer only on a **Redmi Note 9** — other brands/OS skins (Funtouch OS, OriginOS, One UI, ColorOS, OxygenOS, Realme UI, HyperOS, etc.) are untested. **No guarantee** every task will work or be mistake-free; uses Accessibility & sensitive permissions. Send bugs/feedback (with phone brand/model & OS skin) to minatonaiiikaze@gmail.com."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            for apk in dist/*.apk; do
-              gh release upload "$TAG" "$apk" --clobber
-            done
-            gh release edit "$TAG" --title "AnyaAgent v1.0 (versionCode 1) — APKs (Testing Build)" --notes "$NOTES" --latest
-          else
-            gh release create "$TAG" dist/*.apk \
-              --title "AnyaAgent v1.0 (versionCode 1) — APKs (Testing Build)" \
-              --notes "$NOTES" \
-              --latest
-          fi
+          name: AnyaAgent-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

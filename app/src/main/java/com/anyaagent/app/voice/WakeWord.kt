@@ -134,9 +134,22 @@ class WakeWordListener(
                 return@Thread
             }
             val sampleRate = 16000
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.RECORD_AUDIO
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                onError("Wake word ke liye mic permission chahiye.")
+                running = false
+                return@Thread
+            }
             val minBuffer = AudioRecord.getMinBufferSize(
                 sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
+            if (minBuffer <= 0) {
+                onError("Mic start nahi hua.")
+                running = false
+                return@Thread
+            }
             val audio = runCatching {
                 AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -153,7 +166,13 @@ class WakeWordListener(
             }
             record = audio
             val stream = sp.createStream()
-            audio.startRecording()
+            if (!runCatching { audio.startRecording() }.isSuccess) {
+                onError("Mic start nahi hua.")
+                runCatching { audio.release() }
+                record = null
+                running = false
+                return@Thread
+            }
             val buffer = ShortArray(1600)
             try {
                 while (running) {
@@ -186,10 +205,18 @@ class WakeWordListener(
     fun destroy() {
         running = false
         runCatching { record?.stop() }
-        thread?.join(400)
-        thread = null
-        runCatching { spotter?.release() }
-        spotter = null
+        val t = thread
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(500) }
+            if (!t.isAlive) thread = null
+        } else {
+            // onWake() is called from this very thread; don't join ourselves or release
+            // the native spotter while it is still decoding.
+            thread = null
+        }
+        if (thread == null) {
+            runCatching { spotter?.release() }
+            spotter = null
+        }
     }
 }
-

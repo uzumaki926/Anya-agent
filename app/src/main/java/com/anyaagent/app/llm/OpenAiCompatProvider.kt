@@ -128,7 +128,7 @@ class OpenAiCompatProvider(
             id = "groq",
             label = "Groq (free tier)",
             baseUrl = "https://api.groq.com/openai/v1",
-            defaultModel = "qwen/qwen3.8-27b",
+            defaultModel = ProviderConfigs.groq.defaultModel,
             secure = secure
         )
 
@@ -139,7 +139,7 @@ class OpenAiCompatProvider(
             // A coding-plan key needs https://api.z.ai/api/coding/paas/v4 — the settings
             // screen can override the base URL, so both kinds of key work.
             baseUrl = baseUrlOverride.ifBlank { "https://api.z.ai/api/paas/v4" },
-            defaultModel = "glm-4.7-flash",
+            defaultModel = ProviderConfigs.zai.defaultModel,
             secure = secure
         )
 
@@ -147,7 +147,7 @@ class OpenAiCompatProvider(
             id = "openrouter",
             label = "OpenRouter (free models)",
             baseUrl = "https://openrouter.ai/api/v1",
-            defaultModel = "openrouter/free",
+            defaultModel = ProviderConfigs.openrouter.defaultModel,
             secure = secure,
             extraHeaders = mapOf(
                 "HTTP-Referer" to "https://github.com/uzumaki926/turbo-spork",
@@ -159,7 +159,7 @@ class OpenAiCompatProvider(
             id = "cloudflare",
             label = "Cloudflare Workers AI",
             baseUrl = "https://api.cloudflare.com/client/v4/accounts/$accountId/ai/v1",
-            defaultModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            defaultModel = ProviderConfigs.cloudflare.defaultModel,
             secure = secure
         )
 
@@ -180,4 +180,3 @@ internal fun ignoreIo(block: () -> Unit) {
         // deliberately ignored: the caller reports the failure it cares about
     }
 }
-

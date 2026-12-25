@@ -23,6 +23,7 @@ class AnyaApp : Application() {
         sessionLog = SessionLog(this)
         router = ModelRouter(prefs, secure)
         com.anyaagent.app.service.RecentEvents.init(this)
+        com.anyaagent.app.core.AppCatalog.refresh(this)
         createChannels()
     }
 
@@ -56,4 +57,3 @@ class AnyaApp : Application() {
             private set
     }
 }
-

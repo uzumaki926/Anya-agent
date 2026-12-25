@@ -122,7 +122,7 @@ fun OnboardingScreen(
                 .height(52.dp),
             shape = RoundedCornerShape(26.dp)
         ) {
-            Text(if (ready) "Shuru karo" else "Pehle key aur Screen Control chahiye")
+            Text(if (ready) "Shuru karo" else "Pehle Screen Control on karo")
         }
         Text(
             text = "Privacy: password fields, banking/UPI apps and OTPs never reach the model.",
@@ -178,4 +178,3 @@ private fun StepCard(
         }
     }
 }
-

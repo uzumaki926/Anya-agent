@@ -148,4 +148,3 @@ private fun Perm(name: String, why: String) {
         modifier = Modifier.padding(bottom = 8.dp)
     )
 }
-

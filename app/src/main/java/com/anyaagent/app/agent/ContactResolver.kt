@@ -10,39 +10,87 @@ import android.provider.ContactsContract
  */
 object ContactResolver {
 
-    /** Best matching number for [name], or null when nothing matches. */
+    /** Relationship words people actually say, mapped to names a contact may be saved as. */
+    private val ALIASES: Map<String, List<String>> = mapOf(
+        "papa" to listOf("papa", "dad", "father", "पापा", "पिताजी"),
+        "dad" to listOf("papa", "dad", "father", "पापा", "पिताजी"),
+        "father" to listOf("papa", "dad", "father", "पापा", "पिताजी"),
+        "mummy" to listOf("mummy", "mumma", "mom", "mother", "मम्मी", "माँ"),
+        "mom" to listOf("mummy", "mumma", "mom", "mother", "मम्मी", "माँ"),
+        "mother" to listOf("mummy", "mumma", "mom", "mother", "मम्मी", "माँ"),
+        "bhai" to listOf("bhai", "brother", "भाई"),
+        "brother" to listOf("bhai", "brother", "भाई"),
+        "didi" to listOf("didi", "sister", "बहन", "दीदी"),
+        "sister" to listOf("didi", "sister", "बहन", "दीदी"),
+        "bhaiya" to listOf("bhaiya", "bhai", "brother", "भैया")
+    )
+
+    /** Lowercase, no punctuation, single spaces. */
+    private fun norm(text: String): String =
+        text.lowercase().replace(Regex("[^a-z0-9\u0900-\u097F ]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+
+    /** Edit distance, capped: enough to say "Satyam" ~ "Satyaam". */
+    private fun near(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (kotlin.math.abs(a.length - b.length) > 2) return false
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            }
+            val t = prev; prev = cur; cur = t
+        }
+        return prev[b.length] <= 2
+    }
+
+    /**
+     * Best matching number for [name], or null when nothing matches.
+     * Four tiers (OpenDroid's idea): exact name, starts-with, contains, then a near match.
+     * Relationship words are expanded first, so "papa ko call karo" finds a contact saved
+     * as "Dad".
+     */
     fun resolve(context: Context, name: String): String? {
-        val wanted = name.trim().lowercase()
+        val wanted = norm(name)
         if (wanted.isEmpty()) return null
+        val variants = (listOf(wanted) + ALIASES[wanted].orEmpty()).distinct()
         return runCatching {
             val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
             val projection = arrayOf(
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                 ContactsContract.CommonDataKinds.Phone.NUMBER
             )
-            val cursor = context.contentResolver.query(
-                uri,
-                projection,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$name%"),
-                null
-            ) ?: return null
             var exact: String? = null
             var starts: String? = null
             var contains: String? = null
-            cursor.use {
-                while (it.moveToNext()) {
-                    val display = it.getString(0)?.lowercase().orEmpty()
-                    val number = it.getString(1)?.trim().orEmpty()
-                    if (number.isBlank()) continue
-                    when {
-                        display == wanted -> if (exact == null) exact = number
-                        display.startsWith(wanted) -> if (starts == null) starts = number
-                        display.contains(wanted) -> if (contains == null) contains = number
+            var fuzzy: String? = null
+            for (variant in variants) {
+                val cursor = context.contentResolver.query(
+                    uri,
+                    projection,
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                    arrayOf("%$variant%"),
+                    null
+                ) ?: continue
+                cursor.use {
+                    while (it.moveToNext()) {
+                        val display = norm(it.getString(0).orEmpty())
+                        val number = it.getString(1)?.trim().orEmpty()
+                        if (number.isBlank() || display.isEmpty()) continue
+                        when {
+                            display == variant -> if (exact == null) exact = number
+                            display.startsWith(variant) -> if (starts == null) starts = number
+                            display.contains(variant) -> if (contains == null) contains = number
+                            near(display, variant) -> if (fuzzy == null) fuzzy = number
+                        }
                     }
                 }
+                if (exact != null) break
             }
-            exact ?: starts ?: contains
+            exact ?: starts ?: contains ?: fuzzy
         }.getOrNull()
     }
 
@@ -70,4 +118,3 @@ object ContactResolver {
         }
     }
 }
-

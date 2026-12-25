@@ -19,7 +19,16 @@ class ModelRouter(
 ) {
 
     private val client = GeminiProvider.defaultClient()
-    private val cooldownUntil = mutableMapOf<String, Long>()
+    private val cooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Consecutive failures per provider: three in a row opens the circuit for five minutes. */
+    private val failStreak = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun noteFailure(id: String, base: Long) {
+        val streak = (failStreak[id] ?: 0) + 1
+        failStreak[id] = streak
+        val wait = if (streak >= 3) 5 * 60_000L else base
+        cooldownUntil[id] = System.currentTimeMillis() + wait
+    }
     private val limiter = RateLimiter(prefs)
 
     fun providers(): List<LlmProvider> {
@@ -85,21 +94,24 @@ class ModelRouter(
                     provider.chat(model, system, turns, image)
                 }
                 prefs.bumpRequestCount(provider.id, today())
+                failStreak.remove(provider.id)
                 return reply
             } catch (e: LlmException) {
                 failures += "${provider.label}: ${e.message}"
-                cooldownUntil[provider.id] = System.currentTimeMillis() + cooldownFor(e.failure)
+                noteFailure(provider.id, cooldownFor(e.failure))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 failures += "${provider.label}: network problem"
-                cooldownUntil[provider.id] = System.currentTimeMillis() + 20_000
+                noteFailure(provider.id, 20_000L)
             } catch (e: Exception) {
                 failures += "${provider.label}: ${e.message ?: "unknown error"}"
-                cooldownUntil[provider.id] = System.currentTimeMillis() + 20_000
+                noteFailure(provider.id, 20_000L)
             }
         }
         val message = when {
             tried == 0 && failures.isEmpty() ->
-                "Koi API key set nahi hai. Settings me Gemini, Groq ya OpenRouter ki free key daalo."
+                "Koi API key set nahi hai. Settings me Z.ai, Gemini, Groq, Cloudflare ya OpenRouter ki free key daalo."
             else -> "Sab providers fail hue:\n" + failures.joinToString("\n") { "• $it" }
         }
         throw LlmException(LlmFailure.NOT_CONFIGURED, message)
@@ -129,7 +141,6 @@ class ModelRouter(
         SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 
     companion object {
-        val SUPPORTED = listOf("gemini", "groq", "openrouter")
+        val SUPPORTED = ProviderConfigs.all.map { it.id }
     }
 }
-

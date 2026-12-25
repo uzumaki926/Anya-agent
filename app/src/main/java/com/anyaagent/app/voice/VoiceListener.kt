@@ -25,7 +25,6 @@ class VoiceListener(
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
-    private var offlineSpeech: OfflineSpeech? = null
     private var languageAttempt = 0
     /** Retries after the speech server drops the connection (error 11 on many phones). */
     private var recoverTries = 0
@@ -36,13 +35,22 @@ class VoiceListener(
      */
     var continuous: Boolean = false
 
+    /** Consecutive failures; after three the hands-free loop stops instead of spinning. */
+    private var errorStreak = 0
+
     private fun restartSoon() {
+        errorStreak++
+        if (errorStreak >= 3) {
+            continuous = false
+            onError("Voice input stopped after repeated errors.")
+            return
+        }
         main.postDelayed({
             if (continuous && !listening) {
                 languageAttempt = 0
                 startWith(languages.first())
             }
-        }, 350L)
+        }, 350L * errorStreak)
     }
 
     /**
@@ -53,20 +61,9 @@ class VoiceListener(
 
     fun start() {
         // Offline model downloaded? Then use it: it hears Hinglish better and stops by itself
-        // at the end of a sentence (endpoint), so the mic does not flip on and off.
-        if (OfflineAsr.isReady(context)) {
-            listening = true
-            offlineSpeech?.destroy()
-            offlineSpeech = OfflineSpeech(
-                context,
-                onPartial = { onPartial(it) },
-                onFinal = { text, alts -> onFinal(text, alts) },
-                onError = { onError(it) }
-            )
-            offlineSpeech?.start()
-            return
-        }
         languageAttempt = 0
+        recoverTries = 0
+        errorStreak = 0
         startWith(languages.first())
     }
 
@@ -99,7 +96,6 @@ class VoiceListener(
         main.post {
             listening = false
             runCatching { recognizer?.stopListening() }
-            offlineSpeech?.stop()
         }
     }
 
@@ -108,8 +104,6 @@ class VoiceListener(
             listening = false
             runCatching { recognizer?.destroy() }
             recognizer = null
-            offlineSpeech?.destroy()
-            offlineSpeech = null
         }
     }
 
@@ -153,6 +147,7 @@ class VoiceListener(
                 override fun onResults(results: Bundle?) {
                     listening = false
                     recoverTries = 0
+                    errorStreak = 0
                     val candidates = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         .orEmpty()
@@ -218,4 +213,3 @@ class VoiceListener(
         else -> "Speech error $code"
     }
 }
-

@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,7 +46,6 @@ import com.anyaagent.app.core.ChatMessage
 
 @Composable
 fun HomeScreen(
-    onOpenSettings: () -> Unit,
     onSend: (String) -> Unit,
     onListen: () -> Unit,
     onConfirm: () -> Unit,
@@ -144,9 +142,6 @@ fun HomeScreen(
                 color = AnyaAccent
             )
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = AnyaMuted)
-            }
         }
 
         AnyaAvatar(
@@ -318,4 +313,3 @@ private fun statusHint(status: AnyaStatus): String = when (status) {
     AnyaStatus.SPEAKING -> "Bata rahi hoon…"
     AnyaStatus.ERROR -> "Kuch theek nahi chala."
 }
-

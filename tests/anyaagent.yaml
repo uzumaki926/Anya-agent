@@ -6,7 +6,7 @@ tests:
     hint: If a permission or onboarding dialog appears, dismiss it with Back
     finalScreenAssertion: >-
       The home screen is visible. The title "Anya" is at the top and the text input
-      with the hint "Anya se kaho..." is at the bottom.
+      with the hint "Ask Anya…" is at the bottom.
 
 - displayName: Open Settings
   id: open-settings
@@ -48,7 +48,7 @@ tests:
   steps:
   - goal: Send a message in the chat
     hint: >-
-      Tap the text field that says "Anya se kaho...", type "torch on", then tap the
+      Tap the text field that says "Ask Anya…", type "torch on", then tap the
       round send button on the right
     finalScreenAssertion: >-
       A reply from Anya appears under the message. It either says the command was
@@ -70,7 +70,6 @@ tests:
   prerequisiteTestCaseId: chat-without-accessibility
   steps:
   - goal: Clear the chat
-    hint: Open Settings with the gear icon, scroll to "Chat saaf karo" and tap it, then press Back
+    hint: Open Settings with the gear icon, scroll to "Clear chat" and tap it, then press Back
     finalScreenAssertion: >-
       The home screen is visible again and the earlier chat messages are gone.
-

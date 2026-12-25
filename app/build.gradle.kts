@@ -11,10 +11,11 @@ android {
 
     defaultConfig {
         applicationId = "com.anyaagent.app"
+        // Android 11 (API 30) → Android 16 (API 36)
         minSdk = 30
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 36
+        versionCode = 8
+        versionName = "8.0"
         vectorDrawables { useSupportLibrary = true }
         // Only 64-bit phones: keeps the APK ~69 MB instead of ~110 MB with 4 ABIs.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -83,4 +84,3 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
-
