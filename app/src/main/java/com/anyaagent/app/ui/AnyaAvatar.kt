@@ -1,122 +1,206 @@
 package com.anyaagent.app.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawArc
-import androidx.compose.ui.graphics.drawscope.drawCircle
-import androidx.compose.ui.graphics.drawscope.inset
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyaagent.app.core.AnyaStatus
+import kotlinx.coroutines.delay
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
+/**
+ * Anya's face. This is the "body" she lives in inside the app: it breathes when
+ * idle, glows while listening, orbits while thinking and moves its mouth while
+ * speaking.
+ */
 @Composable
 fun AnyaAvatar(
     status: AnyaStatus,
-    size: Dp = 120.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    size: Dp = 168.dp
 ) {
-    val color = when (status) {
-        AnyaStatus.IDLE -> Color(0xFF00D2A0)
-        AnyaStatus.LISTENING -> Color(0xFF00D2A0)
-        AnyaStatus.THINKING -> Color(0xFFFFD54F)
-        AnyaStatus.ACTING -> Color(0xFFFF9100)
-        AnyaStatus.SPEAKING -> Color(0xFF00B8D4)
-        AnyaStatus.ERROR -> Color(0xFFFF5252)
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp)
-    ) {
-        Card(
-            modifier = Modifier
-                .size(size)
-                .align(Alignment.CenterHorizontally),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            shape = CircleShape
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = androidx.compose.ui.res.painterResource(
-                        com.anyaagent.app.R.drawable.ic_anya_face
-                    ),
-                    contentDescription = "Anya",
-                    tint = color,
-                    modifier = Modifier.size(size * 0.6f)
-                )
-                // Pulse ring when busy
-                if (status != AnyaStatus.IDLE) {
-                    PulseRing(color)
-                }
-            }
-        }
-        Text(
-            text = statusWord(status),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp)
-        )
-    }
-}
-
-@Composable
-private fun PulseRing(color: Color) {
-    var pulse by remember { mutableFloatArrayOf(0f, 0f) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    val transition = rememberInfiniteTransition(label = "anya")
+    val breathe by transition.animateFloat(
+        initialValue = 0.985f,
+        targetValue = 1.015f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breathe"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse"
+    )
+    var eyesClosed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
         while (true) {
-            pulse = floatArrayOf(0f, 1f)
-            androidx.compose.runtime.withFrameNanos {
-                // simple pulse
-            }
-            delay(1200)
+            delay(3200)
+            eyesClosed = true
+            delay(140)
+            eyesClosed = false
         }
     }
-    // Simple visual: a growing arc pulse drawn via Box
-    Box(
-        Modifier
-            .matchParentSize()
-            .drawBehind {
-                val center = size.center
-                val min = min(size.width, size.height)
-                drawArc(
-                    color = color,
-                    startAngle = -90f,
-                    sweepAngle = 120f,
-                    useCenter = false,
-                    topLeft = Offset((size.width - min) / 2, (size.height - min) / 2),
-                    size = min,
-                    style = androidx.compose.ui.graphics.DrawStyle(
-                        Cap.Round,
-                        StrokeWidth(4f)
+
+    val accent = when (status) {
+        AnyaStatus.LISTENING -> AnyaAccentSoft
+        AnyaStatus.THINKING -> Color(0xFF7FD4FF)
+        AnyaStatus.ACTING -> AnyaAccent
+        AnyaStatus.SPEAKING -> Color(0xFFFFD479)
+        AnyaStatus.ERROR -> AnyaDanger
+        AnyaStatus.IDLE -> AnyaAccent
+    }
+
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = min(w, h) / 2f * breathe
+
+        // soft glow behind the head
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.26f), Color.Transparent),
+                center = Offset(cx, cy),
+                radius = r
+            ),
+            radius = r,
+            center = Offset(cx, cy)
+        )
+
+        // halo ring, brighter while she listens
+        val ringAlpha = when (status) {
+            AnyaStatus.LISTENING -> 0.35f + 0.45f * pulse
+            AnyaStatus.THINKING -> 0.45f
+            else -> 0.35f
+        }
+        drawCircle(
+            color = accent.copy(alpha = ringAlpha),
+            radius = r * 0.86f,
+            center = Offset(cx, cy),
+            style = Stroke(width = r * 0.012f)
+        )
+
+        // hair
+        val hair = Path().apply {
+            moveTo(cx - r * 0.40f, cy + r * 0.06f)
+            cubicTo(
+                cx - r * 0.44f, cy - r * 0.62f,
+                cx + r * 0.44f, cy - r * 0.62f,
+                cx + r * 0.40f, cy + r * 0.06f
+            )
+            cubicTo(
+                cx + r * 0.30f, cy - r * 0.26f,
+                cx - r * 0.30f, cy - r * 0.26f,
+                cx - r * 0.40f, cy + r * 0.06f
+            )
+            close()
+        }
+        drawPath(hair, color = accent.copy(alpha = 0.85f))
+
+        // head
+        drawOval(
+            color = AnyaInk,
+            topLeft = Offset(cx - r * 0.34f, cy - r * 0.40f),
+            size = Size(r * 0.68f, r * 0.80f)
+        )
+
+        // eyes
+        val eyeHeight = if (eyesClosed) r * 0.012f else r * 0.10f
+        val eyeWidth = r * 0.085f
+        val eyeTop = cy - r * 0.06f
+        drawOval(
+            color = AnyaBg,
+            topLeft = Offset(cx - r * 0.20f, eyeTop),
+            size = Size(eyeWidth, eyeHeight)
+        )
+        drawOval(
+            color = AnyaBg,
+            topLeft = Offset(cx + r * 0.115f, eyeTop),
+            size = Size(eyeWidth, eyeHeight)
+        )
+
+        // mouth: a calm smile that opens a little while speaking
+        val mouthOpen = if (status == AnyaStatus.SPEAKING) 0.5f + 0.5f * pulse else 0f
+        if (mouthOpen > 0.05f) {
+            drawOval(
+                color = AnyaBg,
+                topLeft = Offset(cx - r * 0.10f, cy + r * 0.14f),
+                size = Size(r * 0.20f, r * 0.05f + r * 0.05f * mouthOpen)
+            )
+        } else {
+            drawArc(
+                color = AnyaBg,
+                startAngle = 25f,
+                sweepAngle = 130f,
+                useCenter = false,
+                topLeft = Offset(cx - r * 0.13f, cy + r * 0.09f),
+                size = Size(r * 0.26f, r * 0.14f),
+                style = Stroke(width = r * 0.014f, cap = StrokeCap.Round)
+            )
+        }
+
+        // orbiting dots while she thinks
+        if (status == AnyaStatus.THINKING) {
+            val radius = r * 0.98f
+            for (i in 0 until 3) {
+                val angle = (pulse * 2 * Math.PI + i * 2 * Math.PI / 3).toFloat()
+                drawCircle(
+                    color = accent.copy(alpha = 0.9f),
+                    radius = r * 0.035f,
+                    center = Offset(
+                        cx + radius * cos(angle),
+                        cy + radius * sin(angle)
                     )
                 )
             }
-    )
-}
+        }
 
-private fun statusWord(status: AnyaStatus): String = when (status) {
-    AnyaStatus.IDLE -> "ready"
-    AnyaStatus.LISTENING -> "sun rahi hoon"
-    AnyaStatus.THINKING -> "soch rahi hoon"
-    AnyaStatus.ACTING -> "kaam kar rahi hoon"
-    AnyaStatus.SPEAKING -> "bol rahi hoon"
-    AnyaStatus.ERROR -> "dikkat"
+        // sound bars while she speaks
+        if (status == AnyaStatus.SPEAKING) {
+            val baseY = cy + r * 0.72f
+            for (i in 0 until 5) {
+                val factor = 0.35f + 0.65f * kotlin.math.abs(
+                    sin((pulse * 2 * Math.PI + i).toFloat())
+                )
+                val barHeight = r * 0.16f * factor
+                drawLine(
+                    color = accent.copy(alpha = 0.9f),
+                    start = Offset(cx - r * 0.24f + i * r * 0.12f, baseY - barHeight / 2),
+                    end = Offset(cx - r * 0.24f + i * r * 0.12f, baseY + barHeight / 2),
+                    strokeWidth = r * 0.026f,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
 }
