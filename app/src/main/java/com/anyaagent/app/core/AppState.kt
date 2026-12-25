@@ -7,23 +7,18 @@ import com.anyaagent.app.agent.AgentAction
 
 enum class AnyaStatus { IDLE, LISTENING, THINKING, ACTING, SPEAKING, ERROR }
 
-/** Asks the user "did this work?" right after a task ends, so Anya can learn from it. */
 data class FeedbackPrompt(
     val goal: String,
     val actions: List<String>,
     val plan: List<String> = emptyList()
 )
 
-/** A step that waits for the user's yes before it runs. */
 data class PendingRun(
     val task: String,
     val steps: List<String>,
     val action: AgentAction
 )
 
-/**
- * The one place the UI and the services agree on what Anya is doing right now.
- */
 object AppState {
 
     private val _status = MutableStateFlow(AnyaStatus.IDLE)
@@ -32,25 +27,12 @@ object AppState {
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages
 
-    /** What Anya is doing at this second, shown under the avatar. */
     private val _caption = MutableStateFlow("")
     val caption: StateFlow<String> = _caption
 
-    /** Step progress shown in the floating panel: "2/5 done · 40%" + the current step. */
-    data class Progress(val total: Int, val done: Int, val step: String)
-
-    private val _progress = MutableStateFlow<Progress?>(null)
-    val progress: StateFlow<Progress?> = _progress
-
-    fun setProgress(progress: Progress?) {
-        _progress.value = progress
-    }
-
-    /** A step waiting for the user's confirmation. */
     private val _pending = MutableStateFlow<PendingRun?>(null)
     val pending: StateFlow<PendingRun?> = _pending
 
-    /** Set when a task ends and the user has not said yet whether it worked. */
     private val _feedback = MutableStateFlow<FeedbackPrompt?>(null)
     val feedback: StateFlow<FeedbackPrompt?> = _feedback
 

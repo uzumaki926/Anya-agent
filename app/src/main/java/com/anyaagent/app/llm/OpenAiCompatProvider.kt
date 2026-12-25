@@ -11,10 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
-/**
- * Works with every service that speaks the OpenAI chat-completions format.
- * Used for Groq, OpenRouter and any custom base URL.
- */
 class OpenAiCompatProvider(
     override val id: String,
     override val label: String,
@@ -77,9 +73,7 @@ class OpenAiCompatProvider(
             .put("messages", messages)
             .put("temperature", 0.2)
             .put("max_tokens", 600)
-        // Z.ai honours json_object (it silently ignores json_schema), and it costs nothing
-        // on the other OpenAI-compatible endpoints we use.
-        if (id == "zai" || id == "groq" || id == "openrouter") {
+        if (id == "groq" || id == "openrouter" || id == "kilo" || id == "grexlabs") {
             payload.put("response_format", JSONObject().put("type", "json_object"))
         }
 
@@ -111,8 +105,6 @@ class OpenAiCompatProvider(
         secure.get(id) ?: throw LlmException(LlmFailure.AUTH, "$label API key is not set")
 
     private fun mapError(code: Int, body: String): LlmException = when (code) {
-        // The provider's own words matter here: "key is not allowed" and "quota" look the same
-        // to a user, so the status and a slice of the body are shown.
         401, 403 -> LlmException(LlmFailure.AUTH, "$label key not allowed ($code): ${GeminiProvider.short(body)}")
         402 -> LlmException(LlmFailure.AUTH, "$label needs credit ($code): ${GeminiProvider.short(body)}")
         404 -> LlmException(LlmFailure.MODEL_MISSING, "$label model not found ($code): ${GeminiProvider.short(body)}")
@@ -128,18 +120,23 @@ class OpenAiCompatProvider(
             id = "groq",
             label = "Groq (free tier)",
             baseUrl = "https://api.groq.com/openai/v1",
-            defaultModel = ProviderConfigs.groq.defaultModel,
+            defaultModel = "qwen/qwen3.8-27b",
             secure = secure
         )
 
-        /** Z.ai GLM: free Flash models on an OpenAI-compatible endpoint. */
-        fun zai(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
-            id = "zai",
-            label = "Z.ai GLM (free Flash)",
-            // A coding-plan key needs https://api.z.ai/api/coding/paas/v4 — the settings
-            // screen can override the base URL, so both kinds of key work.
-            baseUrl = baseUrlOverride.ifBlank { "https://api.z.ai/api/paas/v4" },
-            defaultModel = ProviderConfigs.zai.defaultModel,
+        fun kilo(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
+            id = "kilo",
+            label = "Kilo AI Gateway (Nemotron)",
+            baseUrl = baseUrlOverride.ifBlank { "https://ai-gateway.kilo.ai/api/v1" },
+            defaultModel = "nvidia/nemotron-3-ultra-550b-a55b:free",
+            secure = secure
+        )
+
+        fun grexlabs(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
+            id = "grexlabs",
+            label = "GrexLabs (India, Nemotron)",
+            baseUrl = baseUrlOverride.ifBlank { "https://grexlabs.in/api/v1" },
+            defaultModel = "nvidia/nemotron-3-ultra-550b:free",
             secure = secure
         )
 
@@ -147,7 +144,7 @@ class OpenAiCompatProvider(
             id = "openrouter",
             label = "OpenRouter (free models)",
             baseUrl = "https://openrouter.ai/api/v1",
-            defaultModel = ProviderConfigs.openrouter.defaultModel,
+            defaultModel = "openrouter/free",
             secure = secure,
             extraHeaders = mapOf(
                 "HTTP-Referer" to "https://github.com/uzumaki926/turbo-spork",
@@ -159,7 +156,7 @@ class OpenAiCompatProvider(
             id = "cloudflare",
             label = "Cloudflare Workers AI",
             baseUrl = "https://api.cloudflare.com/client/v4/accounts/$accountId/ai/v1",
-            defaultModel = ProviderConfigs.cloudflare.defaultModel,
+            defaultModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
             secure = secure
         )
 
@@ -177,6 +174,5 @@ internal fun ignoreIo(block: () -> Unit) {
     try {
         block()
     } catch (_: IOException) {
-        // deliberately ignored: the caller reports the failure it cares about
     }
 }

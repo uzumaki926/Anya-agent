@@ -8,6 +8,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Tries the providers in the order the user chose and moves to the next one when
@@ -19,9 +20,9 @@ class ModelRouter(
 ) {
 
     private val client = GeminiProvider.defaultClient()
-    private val cooldownUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val cooldownUntil = ConcurrentHashMap<String, Long>()
     /** Consecutive failures per provider: three in a row opens the circuit for five minutes. */
-    private val failStreak = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val failStreak = ConcurrentHashMap<String, Int>()
 
     private fun noteFailure(id: String, base: Long) {
         val streak = (failStreak[id] ?: 0) + 1
@@ -33,7 +34,8 @@ class ModelRouter(
 
     fun providers(): List<LlmProvider> {
         val list = mutableListOf<LlmProvider>(
-            OpenAiCompatProvider.zai(secure, prefs.customBaseUrl("zai")),
+            OpenAiCompatProvider.kilo(secure, prefs.customBaseUrl("kilo")),
+            OpenAiCompatProvider.grexlabs(secure, prefs.customBaseUrl("grexlabs")),
             GeminiProvider(secure, client),
             OpenAiCompatProvider.groq(secure)
         )
@@ -111,7 +113,7 @@ class ModelRouter(
         }
         val message = when {
             tried == 0 && failures.isEmpty() ->
-                "Koi API key set nahi hai. Settings me Z.ai, Gemini, Groq, Cloudflare ya OpenRouter ki free key daalo."
+                "Koi API key set nahi hai. Settings me Kilo, Gemini, Groq, Cloudflare ya OpenRouter ki free key daalo."
             else -> "Sab providers fail hue:\n" + failures.joinToString("\n") { "• $it" }
         }
         throw LlmException(LlmFailure.NOT_CONFIGURED, message)

@@ -5,18 +5,22 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Request pacing. Free tiers limit three things at once — requests per minute,
  * tokens per minute and requests per day — so a burst of steps is exactly what
  * kills a task. This waits instead of hammering, and refuses early when the
  * day's allowance is already gone.
+ *
+ * Router calls can overlap (task loop + chit-chat), so these maps are thread-safe
+ * (ConcurrentHashMap) and rate-limit waits never block other providers.
  */
 class RateLimiter(private val prefs: Prefs) {
 
-    // Router calls can overlap (task loop + chit-chat), so these maps must be thread-safe.
-    private val lastCallAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val tokenWindow = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<Pair<Long, Int>>>()
+    // Thread-safe maps — router calls can overlap across coroutines.
+    private val lastCallAt = ConcurrentHashMap<String, Long>()
+    private val tokenWindow = ConcurrentHashMap<String, java.util.ArrayDeque<Pair<Long, Int>>>()
 
     /**
      * Blocks until this provider can take one more request of [tokens].
@@ -48,7 +52,7 @@ class RateLimiter(private val prefs: Prefs) {
 
         // Tokens per minute: wait until the oldest tokens fall out of the window.
         if (config.limits.tpm > 0) {
-            val window = tokenWindow.getOrPut(providerId) { ArrayDeque() }
+            val window = tokenWindow.getOrPut(providerId) { java.util.ArrayDeque() }
             while (true) {
                 val wait = synchronized(window) {
                     trim(window)
@@ -72,7 +76,7 @@ class RateLimiter(private val prefs: Prefs) {
         lastCallAt[providerId] = System.currentTimeMillis()
     }
 
-    private fun trim(window: ArrayDeque<Pair<Long, Int>>) {
+    private fun trim(window: java.util.ArrayDeque<Pair<Long, Int>>) {
         val cutoff = System.currentTimeMillis() - 60_000
         while (window.isNotEmpty() && window.first().first < cutoff) {
             window.removeFirst()

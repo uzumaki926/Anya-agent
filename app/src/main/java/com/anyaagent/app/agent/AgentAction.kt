@@ -2,7 +2,6 @@ package com.anyaagent.app.agent
 
 import org.json.JSONObject
 
-/** One thing Anya can do on the screen. */
 sealed interface AgentAction {
     data class Tap(val index: Int) : AgentAction
     data class TapAt(val x: Int, val y: Int) : AgentAction
@@ -30,7 +29,6 @@ sealed interface AgentAction {
     data class TapLabel(val label: String) : AgentAction
     data class TypeLabel(val label: String, val text: String) : AgentAction
 
-    /** Short code used by the recipe memory, e.g. "click:3" or "type:4:hello". */
     fun code(): String = when (this) {
         is Tap -> "click:$index"
         is TypeText -> "type:$index:$text"
@@ -46,10 +44,8 @@ sealed interface AgentAction {
         else -> ""
     }
 
-    /** True when the goal is finished or Anya must hand back to the user. */
     fun isTerminal(): Boolean = this is Done || this is Ask || this is Stop
 
-    /** Short words for the chat and the notification. */
     fun describe(): String = when (this) {
         is Tap -> "tap #$index"
         is TapAt -> "tap at $x,$y"
@@ -71,20 +67,14 @@ sealed interface AgentAction {
         is SmsRead -> "read sms"
         is SmsSend -> "send sms"
         is WaSend -> "send whatsapp"
+        is TapLabel -> "tap \"$label\""
+        is TypeLabel -> "type \"$text\" in \"$label\""
         is WaRead -> "read whatsapp"
         is WaReply -> "reply whatsapp"
         is Call -> "call ${to}"
-        is TapLabel -> "tap \"$label\""
-        is TypeLabel -> "type \"$text\" in \"$label\""
     }
 
-    /**
-     * Only money, messages to other people, and destructive buttons need a yes.
-     * Typing a search term, opening an app, scrolling or playing a video does not:
-     * Anya should finish the goal on her own.
-     */
     fun permissionReason(snapshot: ScreenSnapshot): String? {
-        // Only money needs a yes. Messages, deletes and everything else run without asking.
         val label = when (this) {
             is Tap -> snapshot.nodes.getOrNull(index)?.text
             is LongPress -> snapshot.nodes.getOrNull(index)?.text
@@ -106,21 +96,17 @@ sealed interface AgentAction {
             "pay", "buy", "order", "purchase", "checkout", "transfer",
             "place order", "book now", "bhejo paisa", "pay now"
         )
-        val MESSAGE = listOf("send", "share", "post", "forward", "publish")
-        val DESTRUCTIVE = listOf("delete", "remove", "uninstall", "clear data", "logout")
     }
 }
 
 data class AgentStep(
     val say: String,
     val action: AgentAction,
-    /** Steps the model planned for this same screen; they run locally, zero tokens. */
     val next: List<AgentAction> = emptyList()
 )
 
 object ActionParser {
 
-    /** A plan may carry at most this many steps; the loop still checks each one. */
     private const val MAX_PLAN_STEPS = 6
 
     fun parse(raw: String): AgentStep = try {
@@ -150,7 +136,6 @@ object ActionParser {
                 if (actionJson != null && !actionJson.has("actions")) {
                     return AgentStep(say, toAction(actionJson, say))
                 }
-                // New schema: {"say":"..","actions":[{"op":"click","id":3},..]}
                 val batch = parsed.optJSONArray("actions")
                 if (batch != null && batch.length() > 0) {
                     val planned = (0 until minOf(batch.length(), MAX_PLAN_STEPS))
@@ -159,12 +144,10 @@ object ActionParser {
                         return AgentStep(say, planned.first(), planned.drop(1))
                     }
                 }
-                // Planned batch: {"say":"..","steps":[{..},{..}]} — all on this screen.
                 val stepsArr = parsed.optJSONArray("steps")
                 if (stepsArr != null && stepsArr.length() > 0) {
                     val planned = (0 until minOf(stepsArr.length(), MAX_PLAN_STEPS))
                         .mapNotNull { i -> stepsArr.optJSONObject(i)?.let { toAction(it, say) } }
-                    // Keep a planned "done"/"ask"/"stop": it is how the task ends.
                     val cut = planned.indexOfFirst { it.isTerminal() }
                     val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
                     if (trimmed.isNotEmpty()) {
@@ -176,12 +159,10 @@ object ActionParser {
                 }
             }
         }
-        // Plain sentence, no JSON: treat it as Anya's final answer.
         val plain = cleaned.ifBlank { "Main kuch samajh nahi paayi, dobara bolo?" }
         return AgentStep(plain, AgentAction.Done(plain))
     }
 
-    /** The schema says "id"; older prompts said "index". Read both, id first. */
     private fun idOf(json: JSONObject): Int =
         json.optInt("id", json.optInt("index", -1))
 
@@ -219,7 +200,6 @@ object ActionParser {
         }
     }
 
-    /** Finds the outermost JSON object even when the model added text around it. */
     private fun extractObject(text: String): String? {
         val start = text.indexOf('{')
         if (start < 0) return null

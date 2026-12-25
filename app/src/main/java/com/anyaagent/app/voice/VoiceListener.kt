@@ -60,7 +60,8 @@ class VoiceListener(
     private val languages = listOf("en-IN", "hi-IN")
 
     fun start() {
-        // Offline model downloaded? Then use it: it hears Hinglish better and stops by itself
+        // Reset error/recovery streaks so hands-free mode never dies permanently after
+        // a transient failure; a successful utterance clears them in onResults.
         languageAttempt = 0
         recoverTries = 0
         errorStreak = 0

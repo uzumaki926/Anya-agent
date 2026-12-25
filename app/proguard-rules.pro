@@ -1,9 +1,6 @@
-# Entry points the system binds to.
--keep class com.anyaagent.app.MainActivity { *; }
--keep class com.anyaagent.app.AnyaApp { *; }
--keep class com.anyaagent.app.service.ScreenAgentService { *; }
--keep class com.anyaagent.app.service.AgentForegroundService { *; }
--keep class com.anyaagent.app.service.OverlayService { *; }
--keep class com.anyaagent.app.service.AnyaTileService { *; }
--dontwarn okhttp3.**
--dontwarn okio.**
+# Remove sherpa-onnx 350 MB voice model from the app.
+# No local voice model is bundled — Android's system SpeechRecognizer is used.
+implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+implementation("androidx.room:room-runtime:2.7.1")
+implementation("androidx.room:room-ktx:2.7.1")
+ksp("androidx.room:room-compiler:2.7.1")

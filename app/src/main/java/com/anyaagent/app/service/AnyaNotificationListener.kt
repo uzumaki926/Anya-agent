@@ -2,12 +2,18 @@ package com.anyaagent.app.service
 
 import android.app.Notification
 import android.content.Context
-import android.provider.CallLog
+import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
+import androidx.core.content.ContextCompat
 import com.anyaagent.app.R
+import com.anyaagent.app.agent.ContactResolver
+import com.anyaagent.app.core.AutoReply
+import com.anyaagent.app.core.CallGuard
+import com.anyaagent.app.core.RecentEvents
 import com.anyaagent.app.voice.Speaker
 import com.anyaagent.app.voice.VoiceListener
 
@@ -89,24 +95,24 @@ object RecentEvents {
         runCatching {
             val since = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
             val cursor = context.contentResolver.query(
-                CallLog.Calls.CONTENT_URI,
+                android.provider.CallLog.Calls.CONTENT_URI,
                 arrayOf(
-                    CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE,
-                    CallLog.Calls.DATE
+                    android.provider.CallLog.Calls.NUMBER, android.provider.CallLog.Calls.CACHED_NAME,
+                    android.provider.CallLog.Calls.TYPE, android.provider.CallLog.Calls.DATE
                 ),
-                "${CallLog.Calls.DATE} > ?",
+                "${android.provider.CallLog.Calls.DATE} > ?",
                 arrayOf(since.toString()),
-                "${CallLog.Calls.DATE} DESC"
+                "${android.provider.CallLog.Calls.DATE} DESC"
             )
             cursor?.use { c ->
                 while (c.moveToNext() && out.size < 10) {
                     val number = c.getString(0).orEmpty()
                     val name = c.getString(1)?.takeIf { it.isNotBlank() }
-                        ?: com.anyaagent.app.agent.ContactResolver.resolveByNumber(context, number)
+                        ?: ContactResolver.resolveByNumber(context, number)
                         ?: number
                     val outcome = when (c.getInt(2)) {
-                        CallLog.Calls.MISSED_TYPE -> "missed"
-                        CallLog.Calls.INCOMING_TYPE -> "answered"
+                        android.provider.CallLog.Calls.MISSED_TYPE -> "missed"
+                        android.provider.CallLog.Calls.INCOMING_TYPE -> "answered"
                         else -> "outgoing"
                     }
                     out.add(Event("call", name, "", c.getLong(3), outcome))
@@ -231,7 +237,7 @@ class AnyaNotificationListener : NotificationListenerService() {
     /** Answer / Decline buttons on the call notification, for when talking is not possible. */
     private fun registerAnswerReceiver() {
         runCatching {
-            val filter = android.content.IntentFilter().apply {
+            val filter = IntentFilter().apply {
                 addAction("com.anyaagent.app.CALL_ANSWER")
                 addAction("com.anyaagent.app.CALL_DECLINE")
             }
@@ -243,9 +249,12 @@ class AnyaNotificationListener : NotificationListenerService() {
                     }
                 }
             }
-            androidx.core.content.ContextCompat.registerReceiver(
-                this, receiver, filter,
-                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            // RECEIVER_NOT_EXPORTED is API 33+. On API 30–32 it is ignored; gate it.
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            } else 0
+            ContextCompat.registerReceiver(
+                this, receiver, filter, flags
             )
             answerReceiver = receiver
         }
@@ -376,7 +385,7 @@ class AnyaNotificationListener : NotificationListenerService() {
     /** Speaks the caller, repeats while it is still ringing, and mutes the ringtone. */
     private fun announceCall(rawCaller: String) {
         val caller = if (rawCaller.any { it.isDigit() } && rawCaller.count { it.isDigit() } >= 7) {
-            com.anyaagent.app.agent.ContactResolver.resolveByNumber(this, rawCaller) ?: rawCaller
+            ContactResolver.resolveByNumber(this, rawCaller) ?: rawCaller
         } else rawCaller
         com.anyaagent.app.core.CallGuard.active = true
         muteRing(true)

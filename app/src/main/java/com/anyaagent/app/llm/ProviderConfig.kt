@@ -18,6 +18,10 @@ data class ProviderConfig(
  * Saari limits ek file me, taaki badalna aasan ho. Ye numbers provider ke
  * published free-tier pages se hain (Dec 2026); apne account par exact value
  * provider ke dashboard me dikhti hai.
+ *
+ * z.ai REMOVED — it does not work reliably. Replaced with Kilo AI Gateway
+ * (Nemotron models, anonymous, no signup) and GrexLabs (India-based, Nemotron,
+ * no signup/key/card/phone).
  */
 object ProviderConfigs {
 
@@ -50,19 +54,31 @@ object ProviderConfigs {
     )
 
     /**
-     * Z.ai GLM Flash models are free (input, output and cached input at $0) and the API is
-     * OpenAI-compatible. Z.ai publishes no numeric free-tier limits, so the values here are
-     * deliberately conservative — Anya paces herself instead of hammering the endpoint.
-     * Text: glm-4.7-flash · Vision (screenshots): glm-4.6v-flash.
+     * Kilo AI Gateway — free models with no signup, no key, no phone, works in India.
+     * Includes NVIDIA Nemotron 3 Ultra, Nemotron 3.5 Lightning, Nemotron 3.5 Super VL.
+     * ~200 requests/hour per IP (anonymous). OpenAI-compatible.
+     * Catch: free models may train on your prompts — Anya already redacts OTP/card/phone.
      */
-    val zai = ProviderConfig(
-        id = "zai",
-        label = "Z.ai (GLM Flash)",
-        defaultModel = "glm-4.7-flash",
+    val kilo = ProviderConfig(
+        id = "kilo",
+        label = "Kilo AI Gateway (Nemotron)",
+        defaultModel = "nvidia/nemotron-3-ultra-550b-a55b:free",
         limits = Limits(rpm = 10, tpm = 0, rpd = 0)
     )
 
-    val all: List<ProviderConfig> = listOf(zai, gemini, groq, cloudflare, openrouter)
+    /**
+     * GrexLabs — India-based free provider. Nemotron 3 Ultra 550B, DeepSeek v4.
+     * No signup, no key, no card, no phone. 20 req/10s, 60/min, 100/day per IP.
+     * OpenAI-compatible.
+     */
+    val grexlabs = ProviderConfig(
+        id = "grexlabs",
+        label = "GrexLabs (India, Nemotron)",
+        defaultModel = "nvidia/nemotron-3-ultra-550b:free",
+        limits = Limits(rpm = 6, tpm = 0, rpd = 0)
+    )
+
+    val all: List<ProviderConfig> = listOf(kilo, grexlabs, gemini, groq, cloudflare, openrouter)
 
     fun byId(id: String): ProviderConfig? = all.firstOrNull { it.id == id }
 }

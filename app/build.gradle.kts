@@ -11,13 +11,12 @@ android {
 
     defaultConfig {
         applicationId = "com.anyaagent.app"
-        // Android 11 (API 30) → Android 16 (API 36)
         minSdk = 30
         targetSdk = 36
-        versionCode = 8
-        versionName = "8.0"
+        versionCode = 4
+        versionName = "1.2"
         vectorDrawables { useSupportLibrary = true }
-        // Only 64-bit phones: keeps the APK ~69 MB instead of ~110 MB with 4 ABIs.
+        // Only 64-bit phones: keeps the APK smaller.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -69,7 +68,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // On-device OCR via Play Services: same API, ~1 MB instead of a 47 MB bundled model
+    // On-device OCR via Play Services: ~1 MB instead of a bundled model
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 
     implementation("androidx.room:room-runtime:2.7.1")
@@ -78,9 +77,8 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.8.2")
 
-    // Offline speech recognition (sherpa-onnx) — local AAR, 64-bit only.
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
-    implementation("org.apache.commons:commons-compress:1.26.2")
+    // sherpo-onnx 350 MB voice model REMOVED — no local voice model bundled.
+    // No commons-compress needed anymore (was only for sherpa tar.bz2 extraction).
 
     testImplementation("junit:junit:4.13.2")
 }

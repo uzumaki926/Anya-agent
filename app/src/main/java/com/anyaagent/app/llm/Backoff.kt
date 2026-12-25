@@ -3,11 +3,6 @@ package com.anyaagent.app.llm
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
-/**
- * Exponential backoff with jitter. Blind retry (turant dobara) free tier par
- * limit aur jaldi khatam karta hai, isliye har retry pehle se lamba hota hai
- * aur thoda random — taaki teen provider ek saath na takraayein.
- */
 object Backoff {
 
     fun delayMs(attempt: Int, baseMs: Long = 800, maxMs: Long = 20_000): Long {
@@ -17,7 +12,6 @@ object Backoff {
         return capped + jitter
     }
 
-    /** Runs [block], retrying only on rate limits and server errors. */
     suspend fun <T> withRetry(
         attempts: Int = 2,
         block: suspend (attempt: Int) -> T

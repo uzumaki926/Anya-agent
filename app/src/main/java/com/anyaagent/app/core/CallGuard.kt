@@ -1,10 +1,6 @@
 package com.anyaagent.app.core
 
-/**
- * True while the phone is ringing or in a call. The agent loop pauses on this instead of
- * cancelling, so a call that arrives mid-task never kills the task.
- */
+/** Guard flag: true while a call is being announced, so voice is not treated as background noise. */
 object CallGuard {
-    @Volatile
-    var active: Boolean = false
+    @Volatile var active: Boolean = false
 }

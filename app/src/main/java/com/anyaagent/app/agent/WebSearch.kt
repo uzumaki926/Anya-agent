@@ -11,11 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/**
- * Answers "what happened / who won / how many" questions with Tavily search and keeps the
- * answer for a few hours, so the same question costs nothing the second time.
- * Nothing here touches the screen: one search, one answer.
- */
 object WebSearch {
 
     private const val TTL = 6 * 60 * 60 * 1000L
@@ -30,7 +25,6 @@ object WebSearch {
 
     private fun key(q: String) = q.lowercase().trim()
 
-    /** Reads the cache and drops everything older than six hours. */
     private fun load(context: Context): JSONArray {
         val raw = sp(context).getString("items", null) ?: return JSONArray()
         val old = runCatching { JSONArray(raw) }.getOrNull() ?: return JSONArray()
@@ -71,32 +65,6 @@ object WebSearch {
         sp(context).edit().putString("items", out.toString()).apply()
     }
 
-    /** Reads a page (a GitHub repo's README when it is a repo link) and returns its text. */
-    suspend fun fetchPage(url: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val repo = Regex("github\\.com/([^/]+)/([^/#?]+)").find(url)
-            val target = if (repo != null) {
-                "https://api.github.com/repos/${repo.groupValues[1]}/${repo.groupValues[2]}/readme"
-            } else url
-            val request = Request.Builder()
-                .url(target)
-                .header("Accept", if (repo != null) "application/vnd.github.raw" else "text/html")
-                .header("User-Agent", "AnyaAgent")
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val body = response.body?.string().orEmpty()
-                val text = if (repo != null) body else body
-                    .replace(Regex("<script[\\s\\S]*?</script>"), " ")
-                    .replace(Regex("<style[\\s\\S]*?</style>"), " ")
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), " ")
-                text.trim().take(4000).ifBlank { null }
-            }
-        }.getOrNull()
-    }
-
-    /** One Tavily call: returns the short answer (or a summary of the top results). */
     suspend fun tavily(context: Context, apiKey: String, query: String): String? =
         withContext(Dispatchers.IO) {
             runCatching {

@@ -4,11 +4,6 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * "Tabs" for tasks: every task Anya starts is remembered with the app it was working in,
- * what it was doing, and whether it finished. A new task parks the old one instead of
- * forgetting it, so "tasks" can list them and nothing is lost.
- */
 object TaskTabs {
 
     data class Tab(
@@ -16,7 +11,7 @@ object TaskTabs {
         val goal: String,
         val app: String,
         val steps: List<String>,
-        val status: String,   // running / done / not done
+        val status: String,
         val note: String,
         val at: Long
     )
@@ -56,7 +51,6 @@ object TaskTabs {
         sp(context).edit().putString("tabs", arr.toString()).apply()
     }
 
-    /** A new task opens a new tab; the earlier ones stay as they were. */
     fun open(context: Context, goal: String, app: String, steps: List<String>) {
         if (goal.isBlank()) return
         val tabs = list(context).filterNot { it.goal == goal }.toMutableList()
@@ -73,7 +67,6 @@ object TaskTabs {
         save(context, tabs)
     }
 
-    /** Spoken answer for "tasks" / "kaam list". */
     fun summary(context: Context): String {
         val tabs = list(context)
         if (tabs.isEmpty()) return "No tasks yet."

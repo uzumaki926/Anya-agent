@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps Anya alive while the user talks to her and while she works on a task.
+ * Wake-word (sherpa-onnx 350 MB) completely removed — no local voice model bundled.
  */
 class AgentForegroundService : Service() {
 
@@ -52,7 +53,7 @@ class AgentForegroundService : Service() {
     private lateinit var controller: AgentController
     private lateinit var bluetooth: BluetoothAudio
     private var voice: VoiceListener? = null
-    private var wakeListener: com.anyaagent.app.voice.WakeWordListener? = null
+    // wakeListener REMOVED — wake word (sherpa-onnx 350 MB) deleted from the app.
     private var busy = false
     private var taskJob: Job? = null
     private var lastGoal: String = ""
@@ -63,7 +64,6 @@ class AgentForegroundService : Service() {
     private lateinit var taskStore: TaskStore
 
     override fun onCreate() {
-        running = true
         super.onCreate()
         speaker = Speaker(this)
         bluetooth = BluetoothAudio(this)
@@ -76,7 +76,7 @@ class AgentForegroundService : Service() {
             taskStore = taskStore
         )
         startAsForeground(notification(getString(R.string.notification_title_idle)))
-        startWakeIfEnabled()
+        // startWakeIfEnabled() REMOVED — wake word deleted.
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -88,13 +88,6 @@ class AgentForegroundService : Service() {
             ACTION_MIC_OFF -> stopListeningOnly()
             ACTION_FB_YES -> answerFeedback(true)
             ACTION_FB_NO -> answerFeedback(false)
-            ACTION_CALL_LISTEN -> callListenFor()
-            ACTION_CALL_STOP -> callStopListening()
-            ACTION_WAKE -> startWakeIfEnabled()
-            ACTION_WAKE_OFF -> {
-                wakeListener?.destroy()
-                wakeListener = null
-            }
         }
         return START_STICKY
     }
@@ -102,11 +95,7 @@ class AgentForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        running = false
-        wakeListener?.destroy()
-        wakeListener = null
-        callVoice?.destroy()
-        callVoice = null
+        // wakeListener?.destroy() REMOVED — wake word deleted.
         bluetooth.endSession()
         voice?.destroy()
         speaker.shutdown()
@@ -116,12 +105,8 @@ class AgentForegroundService : Service() {
 
     // ------------------------------------------------------------- listening
 
-    private fun beginListening(fromWake: Boolean = false) {
-        wakeSession = fromWake
-        // While we listen for a command, the wake word listener stays quiet.
-        wakeListener?.destroy()
-        wakeListener = null
-        // Listening stays open while a task runs, so the user can correct it mid-way.
+    private fun beginListening() {
+        // voice?.destroy() already handled below; no wake listener to destroy.
         voice?.destroy()
         voice = VoiceListener(
             context = this,
@@ -129,17 +114,12 @@ class AgentForegroundService : Service() {
             onFinal = { text, alternatives ->
                 voiceAlternatives = alternatives
                 AppState.setStatus(AnyaStatus.LISTENING, text)
-                if (isSleepPhrase(text)) {
-                    // "sleep" / "so jao" closes the mic at once.
-                    stopListeningOnly()
-                } else if (handsFree && !screenReady()) {
-                    // Only the person holding the phone: a locked screen means the voice is
-                    // background noise (someone else talking, TV, pocket), so it is ignored.
+                // Only the person holding the phone: a locked screen means the voice is
+                // background noise (someone else talking, TV, pocket), so it is ignored.
+                if (handsFree && !screenReady()) {
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
-                    if (wakeSession) armWakeWindow()
                 } else {
                     runTask(text)
-                    if (wakeSession) armWakeWindow()
                 }
             },
             onError = { message ->
@@ -181,58 +161,11 @@ class AgentForegroundService : Service() {
 
     // ------------------------------------------------------------------ task
 
-    /**
-     * Phone on, screen off, no password/PIN/pattern: Anya wakes the screen herself and can
-     * work. With a secure lock she cannot — Android blocks accessibility there.
-     */
-    private fun wakeScreenIfUnlocked() {
-        runCatching {
-            val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            if (power.isInteractive) return
-            val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
-            if (keyguard.isDeviceSecure) return
-            val lock = power.newWakeLock(
-                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    android.os.PowerManager.ON_AFTER_RELEASE,
-                "anya:wake"
-            )
-            lock.acquire(12_000L)
-        }
-    }
-
     private fun runTask(text: String) {
-        wakeScreenIfUnlocked()
-        voiceAlternatives = emptyList()
         // A new instruction while a task is running ("let me ride ko thoda hatao") is a
         // correction to the goal, not a second task: stop the current run and carry on
         // with the updated goal from the screen that is open right now.
-        // While a task is running the new text is handed to the loop, which folds it into
-        // the goal at the next step. The task is never cancelled: a background voice must
-        // not be able to stop Anya's work.
         if (busy) {
-            // A friendly line while working is answered, not treated as a new instruction.
-            if (com.anyaagent.app.agent.CommandRouter.isChitChat(text)) {
-                AppState.addUser(text)
-                scope.launch {
-                    val canned = com.anyaagent.app.agent.DeviceActions.run(
-                        this@AgentForegroundService,
-                        com.anyaagent.app.agent.Intent.Chat(text)
-                    )
-                    val line = canned ?: runCatching {
-                        AnyaApp.router.chat(
-                            system = com.anyaagent.app.agent.Prompts.CHAT,
-                            turns = listOf(com.anyaagent.app.llm.LlmTurn(fromUser = true, text = text)),
-                            image = null
-                        ).text.trim()
-                    }.getOrNull().orEmpty()
-                    if (line.isNotBlank()) {
-                        AppState.addAnya(line)
-                        speaker.speak(line)
-                    }
-                }
-                return
-            }
             if (text.isNotBlank()) controller.pendingCorrection = text
             AppState.addUser(text)
             AppState.addAnya("Noted — I will apply that from the next step.")
@@ -299,9 +232,8 @@ class AgentForegroundService : Service() {
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                     voice?.continuous = true
                     voice?.start()
-                    if (wakeSession) armWakeWindow()
                 } else {
-                    startWakeIfEnabled()
+                    // startWakeIfEnabled() REMOVED — wake word deleted.
                 }
             }
         }
@@ -353,86 +285,11 @@ class AgentForegroundService : Service() {
 
     /** Turns the microphone off but keeps the service alive for the next task. */
     private fun stopListeningOnly() {
-        cancelWakeWindow()
-        wakeSession = false
         handsFree = false
         voice?.continuous = false
         voice?.stop()
         AppState.setStatus(AnyaStatus.IDLE, "Mic off")
         updateNotification(getString(R.string.notification_title_idle))
-    }
-
-    /** Starts "Hey Anya" listening when the user turned it on and the model is downloaded. */
-    /** True while the mic was opened by the wake word (not by the mic button). */
-    private var wakeSession = false
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var wakeWindow: Runnable? = null
-
-    /** After "Hey Anya" the mic stays open for 30 s and then closes on its own. */
-    private fun armWakeWindow(ms: Long = 30_000L) {
-        cancelWakeWindow()
-        val r = Runnable {
-            if (!busy) {
-                stopListeningOnly()
-                AppState.addAnya("Mic band — 30 second me kuch nahi suna. \"Hey Anya\" phir bolo.")
-            }
-        }
-        wakeWindow = r
-        mainHandler.postDelayed(r, ms)
-    }
-
-    private fun cancelWakeWindow() {
-        wakeWindow?.let { mainHandler.removeCallbacks(it) }
-        wakeWindow = null
-    }
-
-    private fun isSleepPhrase(text: String): Boolean {
-        val t = text.lowercase().trim()
-        return listOf("sleep", "so jao", "sojao", "mic band", "mic off", "stop listening", "chup")
-            .any { t == it || t.startsWith("$it ") }
-    }
-
-    /** One-shot voice listener for "answer" / "decline" while a call is ringing. */
-    private var callVoice: VoiceListener? = null
-
-    private fun callListenFor() {
-        callVoice?.destroy()
-        callVoice = VoiceListener(
-            context = this,
-            onPartial = { },
-            onFinal = { said, _ ->
-                val line = com.anyaagent.app.core.CallActions.handle(this, said)
-                if (line != null) {
-                    speaker.speak(line)
-                    callVoice?.destroy()
-                    callVoice = null
-                }
-            },
-            onError = { }
-        )
-        callVoice?.start()
-    }
-
-    private fun callStopListening() {
-        callVoice?.destroy()
-        callVoice = null
-    }
-
-    private fun startWakeIfEnabled() {
-        if (!AnyaApp.prefs.wakeWordEnabled) return
-        if (!com.anyaagent.app.voice.WakeWord.isReady(this)) return
-        if (wakeListener != null) return
-        wakeListener = com.anyaagent.app.voice.WakeWordListener(
-            context = this,
-            onWake = {
-                wakeListener?.destroy()
-                wakeListener = null
-                beginListening(fromWake = true)
-                armWakeWindow()
-            },
-            onError = { }
-        )
-        wakeListener?.start()
     }
 
     private fun confirmPending() {
@@ -456,7 +313,6 @@ class AgentForegroundService : Service() {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Without this, one error left `busy` true and Anya stopped answering forever.
                 AppState.addAnya("Something went wrong: ${e.message ?: "unknown error"}", error = true)
             } finally {
                 busy = false
@@ -488,15 +344,13 @@ class AgentForegroundService : Service() {
 
     // ---------------------------------------------------------- notification
 
+    /** Starts the service as foreground with safe FGS type fallback. Never crashes on Android 12–16. */
     private fun startAsForeground(notification: Notification) {
         val micAllowed = androidx.core.content.ContextCompat.checkSelfPermission(
             this, android.Manifest.permission.RECORD_AUDIO
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val candidates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // Android 14+ requires an explicit FGS type. A microphone-type service needs
-            // RECORD_AUDIO and while-in-use mic access; if the system refuses it (for
-            // example when started from the background), fall back to specialUse so the
-            // service still becomes foreground instead of being killed a few seconds later.
+            // Android 14+ requires an explicit FGS type. Try microphone first, then specialUse.
             buildList {
                 if (micAllowed) {
                     add(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
@@ -573,43 +427,18 @@ class AgentForegroundService : Service() {
         const val ACTION_MIC_OFF = "com.anyaagent.app.MIC_OFF"
         const val ACTION_FB_YES = "com.anyaagent.app.FB_YES"
         const val ACTION_FB_NO = "com.anyaagent.app.FB_NO"
-        const val ACTION_CALL_LISTEN = "com.anyaagent.app.CALL_LISTEN"
-        const val ACTION_CALL_STOP = "com.anyaagent.app.CALL_STOP"
-        const val ACTION_WAKE = "com.anyaagent.app.WAKE"
-        const val ACTION_WAKE_OFF = "com.anyaagent.app.WAKE_OFF"
         const val FEEDBACK_ID = 2001
         const val EXTRA_TEXT = "text"
 
-        /** True while the foreground service is alive — a running one can be told to start a task. */
-        @Volatile
-        var running: Boolean = false
-
         /**
-         * Android 12+ can reject startForegroundService from the background (and Android 15+
-         * narrows the SYSTEM_ALERT_WINDOW exemption to apps with a visible overlay). Report
-         * it in the chat instead of crashing the caller.
+         * Safe foreground-service start: tries startForegroundService, and if Android blocks
+         * it from the background, falls back to startService when the service is already
+         * foreground. Reports blocked launches in chat instead of crashing.
          */
-        private fun startFgs(context: Context, intent: Intent, userHint: String = ""): Boolean {
-            val ok = runCatching { context.startForegroundService(intent) }.isSuccess
-            if (ok) return true
-            if (running) {
-                // The service is already foreground: a normal startService delivers the
-                // action without needing a new background FGS launch.
-                return runCatching { context.startService(intent) }.isSuccess
-            }
-            AppState.setStatus(AnyaStatus.ERROR, "Background launch blocked by Android")
-            AppState.addAnya(
-                if (userHint.isNotBlank()) userHint
-                else "Android blocked a background start. Open Anya or tap her floating bubble once, then try again.",
-                error = true
-            )
-            return false
-        }
-
-        fun listen(context: Context): Boolean {
+        fun listen(context: Context) {
             val intent = Intent(context, AgentForegroundService::class.java)
                 .setAction(ACTION_LISTEN)
-            return startFgs(context, intent)
+            startFgs(context, intent)
         }
 
         fun run(context: Context, text: String) {
@@ -625,45 +454,37 @@ class AgentForegroundService : Service() {
             startFgs(context, intent)
         }
 
-        /**
-         * Opens the microphone from the foreground service for an incoming call, so
-         * "answer" / "decline" can be heard even while the app is in the background.
-         */
-        fun callListen(context: Context, caller: String) {
-            val intent = Intent(context, AgentForegroundService::class.java)
-                .setAction(ACTION_CALL_LISTEN)
-                .putExtra(EXTRA_TEXT, caller)
-            startFgs(context, intent)
-        }
-
-        fun callStop(context: Context) {
-            val intent = Intent(context, AgentForegroundService::class.java)
-                .setAction(ACTION_CALL_STOP)
-            runCatching { context.startService(intent) }
-        }
-
-        /** Starts (or stops) the "Hey Anya" wake word listener right away. */
-        fun wake(context: Context, on: Boolean) {
-            val intent = Intent(context, AgentForegroundService::class.java)
-                .setAction(if (on) ACTION_WAKE else ACTION_WAKE_OFF)
-            if (on) startFgs(context, intent)
-            else runCatching { context.startService(intent) }
-        }
-
         fun stop(context: Context) {
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_STOP)
+            // If the service is not running, do NOT start a background foreground service —
+            // Android 12+ would reject it. Just report idle.
             if (!running) {
-                // Nothing to stop — do not create a background foreground service just
-                // to deliver ACTION_STOP (Android 12+ would reject it from the background).
                 AppState.setStatus(AnyaStatus.IDLE, "")
                 AppState.clearPending()
                 return
             }
-            val intent = Intent(context, AgentForegroundService::class.java)
-                .setAction(ACTION_STOP)
-            // The service is already foreground, so startService delivers the stop action
-            // without needing a new background FGS launch — works on Android 16 too.
             runCatching { context.startService(intent) }
                 .onFailure { startFgs(context, intent) }
+        }
+
+        /** True while the foreground service is alive. */
+        @Volatile
+        var running: Boolean = false
+
+        private fun startFgs(context: Context, intent: Intent) {
+            val ok = runCatching { context.startForegroundService(intent) }.isSuccess
+            if (ok) return
+            if (running) {
+                // Service already foreground: normal startService delivers the action.
+                runCatching { context.startService(intent) }
+            } else {
+                AppState.setStatus(AnyaStatus.ERROR, "Background launch blocked by Android")
+                AppState.addAnya(
+                    "Android blocked a background start. Open Anya or tap her floating bubble once, then try again.",
+                    error = true
+                )
+            }
         }
     }
 }
