@@ -49,7 +49,7 @@ object Redactor {
     private val CARD = Regex("""\b(?:\d[ -]?){13,19}\b""")
     private val UPI = Regex("""\b[\w.\-]{2,}@[a-zA-Z]{2,}\b""")
     private val EMAIL = Regex("""\b[\w.\-]+@[\w\-]+\.[a-zA-Z]{2,}\b""")
-    private val PHONE = Regex("""(?:\+91[-\s]?)?\b[6-9]\d{9}\b""")
+    private val PHONE = Regex("""(?:(?:\+?91|0)[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b""")
 
     private val SECRET_WORDS = listOf(
         "otp", "one time password", "verification code", "cvv", "pin", "password",
@@ -61,7 +61,7 @@ object Redactor {
     /** True when the text around a field suggests a secret. */
     fun looksSecret(hint: String, text: String): Boolean {
         val haystack = "$hint $text".lowercase()
-        return SECRET_WORDS.any { haystack.contains(it) }
+        return SECRET_WORDS.any { w -> Regex("\\b" + Regex.escape(w) + "\\b").containsMatchIn(haystack) }
     }
 
     /** Masks anything that looks private but still keeps the sentence readable. */
@@ -77,4 +77,3 @@ object Redactor {
         return out
     }
 }
-

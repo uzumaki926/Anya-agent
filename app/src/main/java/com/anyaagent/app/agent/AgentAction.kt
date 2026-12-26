@@ -71,8 +71,6 @@ sealed interface AgentAction {
         is SmsRead -> "read sms"
         is SmsSend -> "send sms"
         is WaSend -> "send whatsapp"
-        is TapLabel -> "tap label"
-        is TypeLabel -> "type label"
         is WaRead -> "read whatsapp"
         is WaReply -> "reply whatsapp"
         is Call -> "call ${to}"
@@ -245,4 +243,3 @@ object ActionParser {
         return null
     }
 }
-

@@ -42,6 +42,9 @@ object DeviceActions {
         // Handled by the controller with a web search, not here.
         is Intent.AskInfo -> null
         Intent.ListTabs -> com.anyaagent.app.core.TaskTabs.summary(context)
+        is Intent.Chat -> chatReply(intent.text)
+        is Intent.ReadLink -> null
+        is Intent.ShareFile -> shareFile(context, intent.kind, intent.text)
         is Intent.Navigate -> navigate(context, intent.place)
         Intent.Camera -> camera(context)
         is Intent.OpenApp -> openApp(intent.name)
@@ -144,6 +147,108 @@ object DeviceActions {
         }.getOrElse { "Could not open YouTube." }
     }
 
+    /** Copies the newest photo / video / apk (or a contact) into the share cache and
+     *  hands it to WhatsApp's share sheet. Payment is never involved here. */
+    private fun shareFile(context: Context, kind: String, text: String): String? {
+        return try {
+            val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+            val target: java.io.File = when (kind) {
+                "photo" -> latestFrom(context, android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, dir, "photo") ?: return "No photo found on the phone."
+                "video" -> latestFrom(context, android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, dir, "video") ?: return "No video found on the phone."
+                "apk" -> latestApk(context, dir) ?: return "No APK found in Downloads."
+                else -> contactVcard(context, dir, text) ?: return "Contact not found."
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", target)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = when (kind) {
+                    "photo" -> "image/*"
+                    "video" -> "video/*"
+                    "apk" -> "application/vnd.android.package-archive"
+                    else -> "text/x-vcard"
+                }
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                `package` = "com.whatsapp"
+            }
+            context.startActivity(send)
+            "Sharing the $kind on WhatsApp — pick the chat."
+        } catch (e: Exception) {
+            "Could not share the $kind: ${e.message}"
+        }
+    }
+
+    private fun latestFrom(
+        context: Context,
+        uri: android.net.Uri,
+        dir: java.io.File,
+        prefix: String
+    ): java.io.File? {
+        val projection = arrayOf(android.provider.MediaStore.MediaColumns.DATA)
+        context.contentResolver.query(uri, projection, null, null, "date_added DESC LIMIT 1")?.use { c ->
+            if (c.moveToFirst()) {
+                val path = c.getString(0) ?: return null
+                val src = java.io.File(path)
+                if (!src.exists()) return null
+                val out = java.io.File(dir, prefix + "_" + src.name)
+                src.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                return out
+            }
+        }
+        return null
+    }
+
+    private fun latestApk(context: Context, dir: java.io.File): java.io.File? {
+        val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        val apk = downloads.listFiles { f -> f.isFile && f.name.endsWith(".apk", true) }
+            ?.maxByOrNull { it.lastModified() } ?: return null
+        val out = java.io.File(dir, apk.name)
+        apk.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+        return out
+    }
+
+    private fun contactVcard(context: Context, dir: java.io.File, text: String): java.io.File? {
+        val name = text.replace(Regex("(?i)(whatsapp|par|ko|contact|number|bhej[oa]?|send|karo|do)"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val lookup = context.contentResolver.query(
+            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            ), null, null, null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val n = c.getString(0) ?: continue
+                val num = c.getString(1) ?: continue
+                if (name.isNotBlank() && n.contains(name, true)) return@use n to num
+                if (name.any { it.isDigit() } && num.replace(" ", "").contains(name.replace(" ", ""))) return@use n to num
+            }
+            null
+        } ?: return null
+        val file = java.io.File(dir, "contact.vcf")
+        file.writeText("BEGIN:VCARD\nVERSION:3.0\nFN:${lookup.first}\nTEL;TYPE=CELL:${lookup.second}\nEND:VCARD\n")
+        return file
+    }
+
+    /** Canned answers for the common friendly lines: no API call at all. */
+    private fun chatReply(text: String): String? {
+        val t = text.lowercase()
+        return when {
+            t.contains("thank") || t.contains("shukriya") -> "Anytime."
+            t.contains("kaise ho") || t.contains("kaisi ho") || t.contains("kya haal") ||
+                t.contains("how are you") -> "I'm fine — what should I do?"
+            t.contains("tum kaun") || t.contains("your name") || t.contains("tumhara naam") ->
+                "I'm Anya, your phone agent."
+            t.contains("good morning") -> "Good morning."
+            t.contains("good night") -> "Good night."
+            t.contains("good evening") -> "Good evening."
+            t.contains("kya kar rahi") -> "Just waiting for your next task."
+            t.contains("hello") || t.contains("hi") || t.contains("hey") || t.contains("namaste") ||
+                t.contains("नमस्ते") || t.contains("हैलो") || t.contains("हाय") ->
+                "Hello! What should I do?"
+            else -> null
+        }
+    }
+
     private fun webSearch(context: Context, query: String): String {
         val intent = android.content.Intent(
             android.content.Intent.ACTION_VIEW,
@@ -203,10 +308,14 @@ object DeviceActions {
     }
 
     private fun dial(context: Context, name: String): String {
-        val intent = android.content.Intent(android.content.Intent.ACTION_DIAL).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val number = com.anyaagent.app.agent.ContactResolver.resolve(context, name)
+        val intent = android.content.Intent(android.content.Intent.ACTION_DIAL)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!number.isNullOrBlank()) intent.data = android.net.Uri.parse("tel:" + android.net.Uri.encode(number))
         return runCatching {
             context.startActivity(intent)
-            "Dialer opened — $name ko call kar lo."
+            if (number.isNullOrBlank()) "Dialer opened — $name ka number nahi mila."
+            else "Dialer opened for $name."
         }.getOrElse { "Dialer nahi khul paya." }
     }
 
@@ -388,4 +497,3 @@ object DeviceActions {
 
     private fun two(value: Int): String = if (value < 10) "0$value" else "$value"
 }
-

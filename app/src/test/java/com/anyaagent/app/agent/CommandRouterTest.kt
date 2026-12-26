@@ -58,7 +58,8 @@ class CommandRouterTest {
 
     @Test
     fun openEndedRequestGoesToTheModel() {
-        assertNull(local("kya haal hai bhai"))
+        // Small talk is answered by the chat path, not by the screen agent.
+        assertEquals(Intent.Chat("kya haal hai bhai"), local("kya haal hai bhai"))
         assertNull(local("mujhe ek video chalao youtube par"))
     }
 
@@ -67,5 +68,45 @@ class CommandRouterTest {
         val route = CommandRouter.route("alarm lagao")
         assertTrue(route != null && route.confidence < CommandRouter.THRESHOLD)
     }
-}
 
+    @Test
+    fun greetingDoesNotSwallowACommand() {
+        // "hi" inside a real command must not turn it into small talk.
+        assertTrue(!CommandRouter.isChitChat("hi, open whatsapp"))
+        assertEquals(Intent.OpenApp("whatsapp"), local("hi, open whatsapp"))
+    }
+
+    @Test
+    fun devanagariCommandsAreLocalToo() {
+        assertEquals(Intent.Time, local("कितने बजे हैं"))
+        assertEquals(Intent.Torch, local("टॉर्च जलाओ"))
+        assertEquals(Intent.Battery, local("बैटरी कितनी है"))
+        assertEquals(Intent.OpenApp("व्हाट्सएप"), local("व्हाट्सएप खोलो"))
+    }
+
+    @Test
+    fun compoundCommandIsSplitIntoParts() {
+        assertEquals(
+            listOf("torch on karo", "7 baje ka alarm lagao"),
+            CommandRouter.splitCompound("torch on karo aur 7 baje ka alarm lagao")
+        )
+        assertEquals(
+            listOf("open whatsapp"),
+            CommandRouter.splitCompound("open whatsapp")
+        )
+    }
+
+    @Test
+    fun twoLetterGreetingIsChatNotATask() {
+        // "hi" used to fall through the length guard and start the screen agent.
+        assertEquals(Intent.Chat("hi"), local("hi"))
+        assertEquals(Intent.Chat("namaste"), local("namaste"))
+    }
+
+    @Test
+    fun shortGreetingAloneIsChitChat() {
+        assertTrue(CommandRouter.isChitChat("hi"))
+        assertTrue(CommandRouter.isChitChat("hello"))
+        assertTrue(!CommandRouter.isChitChat("which app is this"))
+    }
+}

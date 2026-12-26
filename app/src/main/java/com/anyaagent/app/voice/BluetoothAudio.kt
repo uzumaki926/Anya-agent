@@ -143,4 +143,3 @@ class BluetoothAudio(private val context: Context) {
         }
     }
 }
-

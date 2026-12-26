@@ -29,4 +29,3 @@ interface LlmProvider {
         image: LlmImage?
     ): LlmReply
 }
-

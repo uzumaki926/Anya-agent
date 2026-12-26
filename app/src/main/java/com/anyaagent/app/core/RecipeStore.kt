@@ -62,11 +62,20 @@ class RecipeStore(context: Context) {
         val fills = newWords.filter { it !in recipeSet }
         if (slots.isEmpty() || slots.size != fills.size) return null
         val map = slots.zip(fills).toMap()
+        if (fills.any { it.length < 3 }) return null
         val steps = best.plan.map { step ->
             map.entries.fold(step) { acc, (slot, fill) ->
                 acc.replace(slot, fill, ignoreCase = true)
             }
         }
+        // A half-swapped plan is worse than no plan: if a step still names an old word,
+        // the words did not line up, so let the planner write it fresh.
+        val stillOld = steps.any { step ->
+            map.keys.any { slot ->
+                Regex("(?i)\\b" + Regex.escape(slot) + "\\b").containsMatchIn(step)
+            }
+        }
+        if (stillOld) return null
         return best to steps
     }
 
@@ -78,6 +87,9 @@ class RecipeStore(context: Context) {
         find(goal)?.takeIf { !it.ok && it.note.isNotBlank() }?.note
 
     fun clear() = sp.edit().remove(KEY).apply()
+
+    /** Every stored recipe, newest first (for the Tasks screen). */
+    fun list(): List<Recipe> = load().sortedByDescending { it.at }
 
     fun count(): Int = load().size
 
@@ -126,4 +138,3 @@ class RecipeStore(context: Context) {
         const val MAX = 50
     }
 }
-

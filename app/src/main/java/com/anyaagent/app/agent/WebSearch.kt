@@ -71,6 +71,31 @@ object WebSearch {
         sp(context).edit().putString("items", out.toString()).apply()
     }
 
+    /** Reads a page (a GitHub repo's README when it is a repo link) and returns its text. */
+    suspend fun fetchPage(url: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val repo = Regex("github\\.com/([^/]+)/([^/#?]+)").find(url)
+            val target = if (repo != null) {
+                "https://api.github.com/repos/${repo.groupValues[1]}/${repo.groupValues[2]}/readme"
+            } else url
+            val request = Request.Builder()
+                .url(target)
+                .header("Accept", if (repo != null) "application/vnd.github.raw" else "text/html")
+                .header("User-Agent", "AnyaAgent")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body?.string().orEmpty()
+                val text = if (repo != null) body else body
+                    .replace(Regex("<script[\\s\\S]*?</script>"), " ")
+                    .replace(Regex("<style[\\s\\S]*?</style>"), " ")
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                text.trim().take(4000).ifBlank { null }
+            }
+        }.getOrNull()
+    }
+
     /** One Tavily call: returns the short answer (or a summary of the top results). */
     suspend fun tavily(context: Context, apiKey: String, query: String): String? =
         withContext(Dispatchers.IO) {
@@ -100,4 +125,3 @@ object WebSearch {
             }.getOrNull()
         }
 }
-

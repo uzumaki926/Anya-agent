@@ -38,6 +38,16 @@ class ScreenAgentService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val type = event?.eventType ?: return
+        // A touch that is not one of our own gestures: the user took the phone back.
+        if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+            val pkg = event.packageName?.toString().orEmpty()
+            if (pkg != packageName &&
+                SystemClock.elapsedRealtime() - lastGestureAt > 1500L
+            ) {
+                com.anyaagent.app.core.UserPause.touch()
+            }
+            return
+        }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             type == AccessibilityEvent.TYPE_VIEW_SCROLLED ||
@@ -607,6 +617,13 @@ class ScreenAgentService : AccessibilityService() {
         KNOWN_PACKAGES[wanted]?.let { pkg ->
             if (launchPackage(pkg)) return true
         }
+        // "music app kholo" — pick whichever music app is actually installed on this phone.
+        val generic = listOf("music", "video", "chat", "maps", "shopping", "browser")
+            .firstOrNull { wanted.contains(it) }
+        if (generic != null) {
+            val pkg = com.anyaagent.app.core.AppCatalog.firstPackageIn(this, generic)
+            if (pkg != null && launchPackage(pkg)) return true
+        }
         val pm = packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(intent, 0)
@@ -619,10 +636,12 @@ class ScreenAgentService : AccessibilityService() {
     private fun launchPackage(pkg: String): Boolean {
         val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching {
-            startActivity(intent)
-            true
-        }.getOrDefault(false)
+        val first = runCatching { startActivity(intent); true }.getOrDefault(false)
+        if (first) return true
+        // Android 10+ blocks a background activity start. Coming home first (an
+        // accessibility action the system allows) and trying again works on most phones.
+        runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+        return runCatching { startActivity(intent); true }.getOrDefault(false)
     }
 
     fun openUrl(url: String): Boolean {
@@ -636,7 +655,11 @@ class ScreenAgentService : AccessibilityService() {
         }.getOrDefault(false)
     }
 
+    /** When the last gesture of ours was dispatched, so a user touch can be told apart. */
+    private var lastGestureAt = 0L
+
     private fun gesture(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
+        lastGestureAt = SystemClock.elapsedRealtime()
         val path = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
@@ -789,4 +812,3 @@ class ScreenAgentService : AccessibilityService() {
         )
     }
 }
-

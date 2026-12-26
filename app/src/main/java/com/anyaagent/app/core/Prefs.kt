@@ -54,13 +54,18 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean("vision_enabled", value).apply()
 
     /**
-     * Ask before money/message/delete steps. Off by default: the user wants Anya to do what
-     * was said without a question every time. Password/OTP fields and banking apps stay
-     * blocked regardless — those are hard stops, not this switch.
+     * Whether a mid-task question from the model is shown to the user. Off by default: Anya
+     * decides her own questions. Payments are refused regardless, and password/OTP fields
+     * and banking apps stay blocked — those are hard stops, not this switch.
      */
     var confirmBeforeSend: Boolean
-        get() = sp.getBoolean("confirm_send", true)
+        get() = sp.getBoolean("confirm_send", false)
         set(value) = sp.edit().putBoolean("confirm_send", value).apply()
+
+    /** Dry run: plan the task and say the plan, but never tap the screen. */
+    var dryRun: Boolean
+        get() = sp.getBoolean("dry_run", false)
+        set(value) = sp.edit().putBoolean("dry_run", value).apply()
 
     /** Read the answer out loud. */
     /** "system" (phone voice) or "voicerss" / "google" / "elevenlabs" with a key in SecureStore. */
@@ -119,4 +124,3 @@ class Prefs(context: Context) {
         const val DEFAULT_ORDER = "zai,gemini,groq,openrouter"
     }
 }
-

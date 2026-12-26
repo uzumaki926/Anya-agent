@@ -36,6 +36,16 @@ object AppState {
     private val _caption = MutableStateFlow("")
     val caption: StateFlow<String> = _caption
 
+    /** Step progress shown in the floating panel: "2/5 done · 40%" + the current step. */
+    data class Progress(val total: Int, val done: Int, val step: String)
+
+    private val _progress = MutableStateFlow<Progress?>(null)
+    val progress: StateFlow<Progress?> = _progress
+
+    fun setProgress(progress: Progress?) {
+        _progress.value = progress
+    }
+
     /** A step waiting for the user's confirmation. */
     private val _pending = MutableStateFlow<PendingRun?>(null)
     val pending: StateFlow<PendingRun?> = _pending
@@ -95,4 +105,3 @@ object AppState {
         AnyaApp.sessionLog.clear()
     }
 }
-

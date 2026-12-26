@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
+import com.anyaagent.app.R
 import com.anyaagent.app.voice.Speaker
 import com.anyaagent.app.voice.VoiceListener
 
@@ -22,8 +23,9 @@ object RecentNotifications {
 }
 
 /**
- * Calls, missed calls and messages seen by Anya, kept in memory for the "report" command.
- * Nothing is written to disk and nothing leaves the phone.
+ * Calls, missed calls and messages seen by Anya, for the "report" command. The last 40 are
+ * kept in a private SharedPreferences file on the phone (never sent anywhere), and the
+ * message text is cut to 200 characters.
  */
 object RecentEvents {
     data class Event(
@@ -125,6 +127,9 @@ object RecentEvents {
         persist()
     }
 
+    /** Every call and message kept for the report, newest first (for the Activity screen). */
+    fun all(): List<Event> = events.toList()
+
     fun lastCall(): Event? = events.firstOrNull { it.kind == "call" }
 
     /** Short spoken summary of the last day: calls first, then messages. */
@@ -136,15 +141,22 @@ object RecentEvents {
             .filter { it.at >= cutoff }
         if (recent.isEmpty()) return "No calls or messages in the last 24 hours."
         val parts = mutableListOf<String>()
-        recent.filter { it.kind == "call" }.take(5).forEach { e ->
-            val what = when (e.outcome) {
-                "answered" -> "you answered"
-                "declined" -> "you declined"
-                "missed" -> "you missed it"
-                else -> "missed"
+        // Three calls from the same person are one sentence, not three.
+        recent.filter { it.kind == "call" }
+            .groupBy { it.who.trim().ifBlank { "Unknown number" } }
+            .entries.take(5)
+            .forEach { (who, list) ->
+                val missed = list.count { it.outcome == "missed" }
+                val answered = list.count { it.outcome == "answered" }
+                val declined = list.count { it.outcome == "declined" }
+                val what = buildList {
+                    if (missed > 0) add("you missed ${if (missed == 1) "it" else "$missed"}")
+                    if (answered > 0) add("you answered ${if (answered == 1) "it" else "$answered"}")
+                    if (declined > 0) add("you declined ${if (declined == 1) "it" else "$declined"}")
+                }.joinToString(", ").ifBlank { "missed" }
+                val times = if (list.size > 1) " called ${list.size} times" else " called"
+                parts += "$who$times — $what"
             }
-            parts += "${e.who} called — $what"
-        }
         val msgs = recent.filter { it.kind == "message" }
         if (msgs.isNotEmpty()) {
             parts += "${msgs.size} new message${if (msgs.size > 1) "s" else ""}: " +
@@ -163,10 +175,103 @@ class AnyaNotificationListener : NotificationListenerService() {
     private var speaker: Speaker? = null
     private var listener: VoiceListener? = null
     private var announcedFor: String = ""
+    private var phoneStateListener: android.telephony.PhoneStateListener? = null
+    @Volatile
+    private var ringingNow: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         speaker = Speaker(this)
+        registerCallState()
+        registerAnswerReceiver()
+    }
+
+    /**
+     * Some phones do not post a notification for an incoming call, so the call state itself is
+     * watched too. RINGING -> announce; IDLE -> the call ended.
+     */
+    @Suppress("DEPRECATION")
+    private fun registerCallState() {
+        runCatching {
+            val tm = getSystemService(android.telephony.TelephonyManager::class.java) ?: return
+            phoneStateListener = object : android.telephony.PhoneStateListener() {
+                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                    when (state) {
+                        android.telephony.TelephonyManager.CALL_STATE_RINGING -> {
+                            val who = phoneNumber?.takeIf { it.isNotBlank() } ?: "Someone"
+                            ringingNow = true
+                            if (who != announcedFor) {
+                                announcedFor = who
+                                com.anyaagent.app.core.CallGuard.active = true
+                                muteRing(true)
+                                RecentEvents.add(
+                                    RecentEvents.Event("call", who, "", System.currentTimeMillis(), "ringing")
+                                )
+                                announceCall(who)
+                            }
+                        }
+                        android.telephony.TelephonyManager.CALL_STATE_IDLE -> {
+                            ringingNow = false
+                            com.anyaagent.app.core.CallGuard.active = false
+                            com.anyaagent.app.service.AgentForegroundService.callStop(this@AnyaNotificationListener)
+                            stopAnnouncing()
+                            if (announcedFor.isNotEmpty()) {
+                                announcedFor = ""
+                                RecentEvents.ringStopped()
+                            }
+                        }
+                    }
+                }
+            }
+            tm.listen(phoneStateListener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE)
+        }
+    }
+
+    /** Answer / Decline buttons on the call notification, for when talking is not possible. */
+    private fun registerAnswerReceiver() {
+        runCatching {
+            val filter = android.content.IntentFilter().apply {
+                addAction("com.anyaagent.app.CALL_ANSWER")
+                addAction("com.anyaagent.app.CALL_DECLINE")
+            }
+            androidx.core.content.ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                    when (intent?.action) {
+                        "com.anyaagent.app.CALL_ANSWER" -> handleAnswer("answer")
+                        "com.anyaagent.app.CALL_DECLINE" -> handleAnswer("decline")
+                    }
+                }
+            }, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+    }
+
+    private fun showCallNotification(caller: String) {
+        runCatching {
+            fun action(code: String): android.app.PendingIntent =
+                android.app.PendingIntent.getBroadcast(
+                    this,
+                    code.hashCode(),
+                    android.content.Intent(code).setPackage(packageName),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            val n = androidx.core.app.NotificationCompat.Builder(this, "anya_calls")
+                .setSmallIcon(R.drawable.ic_anya_face)
+                .setContentTitle("$caller is calling")
+                .setContentText("Answer or decline?")
+                .setAutoCancel(true)
+                .addAction(0, "Answer", action("com.anyaagent.app.CALL_ANSWER"))
+                .addAction(0, "Decline", action("com.anyaagent.app.CALL_DECLINE"))
+                .build()
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            runCatching {
+                nm?.createNotificationChannel(
+                    android.app.NotificationChannel(
+                        "anya_calls", "Incoming calls", android.app.NotificationManager.IMPORTANCE_HIGH
+                    )
+                )
+            }
+            nm?.notify(2002, n)
+        }
     }
 
     override fun onDestroy() {
@@ -208,12 +313,16 @@ class AnyaNotificationListener : NotificationListenerService() {
                 pkg.contains("sms") || pkg.contains("telegram")
             if (isMessage && text.isNotBlank() && !text.contains("new message", true)) {
                 RecentEvents.add(RecentEvents.Event("message", title.ifBlank { "Unknown" }, text, System.currentTimeMillis(), ""))
+                val isGroup = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+                com.anyaagent.app.core.AutoReply.onMessage(this, title, text, isGroup)
             }
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (announcedFor.isNotEmpty()) {
+        val pkg = sbn?.packageName?.lowercase().orEmpty()
+        val callPkg = pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("incallui") || pkg.contains("phone")
+        if (announcedFor.isNotEmpty() && callPkg) {
             announcedFor = ""
             RecentEvents.ringStopped()
             // The ring stays muted: Anya announces every call herself instead of the ringtone.
@@ -239,46 +348,67 @@ class AnyaNotificationListener : NotificationListenerService() {
         }
     }
 
+    private var announceRunnable: Runnable? = null
+    private var announceCount = 0
+
+    /** Speaks the caller, repeats while it is still ringing, and mutes the ringtone. */
     private fun announceCall(rawCaller: String) {
-        // A number in the title becomes the contact's name when we know it.
         val caller = if (rawCaller.any { it.isDigit() } && rawCaller.count { it.isDigit() } >= 7) {
             com.anyaagent.app.agent.ContactResolver.resolveByNumber(this, rawCaller) ?: rawCaller
         } else rawCaller
-        // The ringtone is silenced and Anya says it instead.
+        com.anyaagent.app.core.CallGuard.active = true
         muteRing(true)
-        speaker?.speak("$caller is calling. Should I answer or decline?")
-        listener?.destroy()
-        listener = VoiceListener(
-            context = this,
-            onPartial = { },
-            onFinal = { said, _ -> handleAnswer(said) },
-            onError = { }
-        )
-        listener?.start()
+
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        stopAnnouncing()
+        announceCount = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!com.anyaagent.app.core.CallGuard.active) return
+                // A call that cuts after one or two rings is a missed call: no speech.
+                if (announceCount == 0 && !stillRinging()) return
+                announceCount++
+                if (announceCount == 1) {
+                    speaker?.speak("$caller is calling. Tap Answer or Decline on the notification.")
+                    showCallNotification(caller)
+                    // Voice answer needs the microphone, and Android 14+ only allows that
+                    // while the app is in the foreground. Offer it only when Anya's service
+                    // is already running; otherwise the notification buttons are the way.
+                    if (com.anyaagent.app.service.AgentForegroundService.running) {
+                        com.anyaagent.app.service.AgentForegroundService.callListen(
+                            this@AnyaNotificationListener, caller
+                        )
+                    }
+                } else {
+                    speaker?.speak("$caller is still calling. Tap Answer or Decline.")
+                }
+                muteRing(true)
+                handler.postDelayed(this, 5000L)
+            }
+        }
+        announceRunnable = runnable
+        // Wait a moment first: a single ring that ends at once is just a missed call.
+        handler.postDelayed(runnable, 2600L)
     }
 
+    private fun stopAnnouncing() {
+        announceRunnable?.let { r ->
+            android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(r)
+        }
+        announceRunnable = null
+    }
+
+    private fun stillRinging(): Boolean = ringingNow
+
+
     private fun handleAnswer(said: String) {
-        val t = said.lowercase()
-        val answer = listOf("answer", "attend", "utha", "uthao", "haan", "ha", "le lo", "pick", "receive", "ji", "yes")
-        val reject = listOf("reject", "kato", "kaat", "cut", "nahi", "na", "decline", "band", "no")
-        val telecom = getSystemService(TelecomManager::class.java)
-        when {
-            reject.any { t.contains(it) } -> {
-                runCatching { telecom?.endCall() }
-                RecentEvents.markCallOutcome("declined")
-                speaker?.speak("Call declined.")
-            }
-            answer.any { t.contains(it) } -> {
-                val ok = runCatching { telecom?.acceptRingingCall() }.isSuccess
-                RecentEvents.markCallOutcome(if (ok) "answered" else "missed")
-                speaker?.speak(if (ok) "Answering the call." else "Could not answer the call — pick it up on screen.")
-            }
-            t.contains("kiska") || t.contains("kaun") || t.contains("who") -> {
-                speaker?.speak("It is $announcedFor.")
-            }
+        val line = com.anyaagent.app.core.CallActions.handle(this, said)
+        if (line != null) {
+            speaker?.speak(line)
+        } else if (said.contains("kiska") || said.contains("kaun") || said.contains("who")) {
+            speaker?.speak("It is $announcedFor.")
         }
         listener?.destroy()
         listener = null
     }
 }
-

@@ -28,8 +28,9 @@ reports back when the task is done — and says why when it is not.
   default.
 - **API keys** — encrypted with a key held in the Android Keystore (AES-GCM). Never written
   in plain text, never included in logs or debug files.
-- **Offline speech model** — a 305 MB voice-recognition model that you download once from
-  Settings → Voice. Speech is recognised on the phone; no audio is uploaded.
+- **Wake-word model** — a 17 MB "Hey Anya" model that you download once from
+  Settings → Voice. The word is detected on the phone; no audio is uploaded. There is no
+  offline speech-recognition model: speech goes through the phone's own recogniser.
 - **Debug dump** — only created when an error happens or when you tap "Share debug file".
   It contains the error, the prompt, the screen text (phone numbers, emails, card numbers
   and API keys are masked) and is shared only when you choose to share it.
@@ -93,7 +94,25 @@ The app is not directed at children under 13.
 
 If this policy changes, the "Last updated" date above changes with it.
 
-## 9. Contact
+
+## 9. What Anya does on your behalf
+
+- **Auto reply (off by default).** You pick the people in Settings → Auto reply. If one of
+  them writes a one-to-one message and you have not replied for 3 minutes, Anya sends:
+  "Main Anya hoon, inki assistant. Boss abhi busy hain, thodi der me aapko reply karenge."
+  Groups are never answered, and nobody outside your list is ever written to.
+- **Links you share.** A link you send ("ye repo dekho …") is read (public GitHub README or
+  the page text) so Anya can tell you what it is.
+- **Phone with no lock.** If your phone has no PIN, pattern or password, Anya may wake the
+  screen, open the app, type the message, send it, close the app and note it in the report.
+  With a secure lock this is not possible and Anya does not try.
+- **Money is never sent.** Anya refuses every payment step, in every app, for everyone. You
+  pay yourself.
+- **Calls.** The ringtone is muted and Anya announces the caller herself (name from your
+  contacts, else the number), repeating while it rings; a call that ends within a couple of
+  rings is recorded as a missed call and not announced. A task running when a call arrives
+  is paused, not cancelled.
+
+## 10. Contact
 
 AnyaAgent developer
-

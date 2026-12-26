@@ -23,7 +23,7 @@ class GeminiProvider(
 
     override val id = "gemini"
     override val label = "Google Gemini (free tier)"
-    override val defaultModel = "gemini-2.5-flash"
+    override val defaultModel: String get() = ProviderConfigs.gemini.defaultModel
 
     override fun hasKey(): Boolean = secure.has(id)
 
@@ -147,4 +147,3 @@ class GeminiProvider(
 
 /** Wraps an [IOException] so the router can treat it as a network failure. */
 fun ioFailure(e: IOException): LlmException = LlmException(LlmFailure.NETWORK, e.message ?: "Network error")
-

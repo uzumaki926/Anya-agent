@@ -24,6 +24,8 @@ class Speaker(context: Context) {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var player: MediaPlayer? = null
+    /** Text asked for before the engine finished starting; spoken as soon as it is ready. */
+    private var pendingText: String? = null
 
     init {
         tts = TextToSpeech(appContext) { status ->
@@ -37,6 +39,10 @@ class Speaker(context: Context) {
                     tts?.setLanguage(Locale.ENGLISH)
                 }
                 tts?.setSpeechRate(1.02f)
+                pendingText?.let { text ->
+                    pendingText = null
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "anya")
+                }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
                     override fun onDone(utteranceId: String?) = Unit
@@ -70,7 +76,12 @@ class Speaker(context: Context) {
     }
 
     private fun speakSystem(clean: String) {
-        if (!ready) return
+        if (!ready) {
+            // The engine is still starting (first reply after launch): keep the line and
+            // speak it from the init callback instead of dropping it silently.
+            pendingText = clean
+            return
+        }
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "anya")
     }
 
@@ -108,4 +119,3 @@ class Speaker(context: Context) {
         ready = false
     }
 }
-

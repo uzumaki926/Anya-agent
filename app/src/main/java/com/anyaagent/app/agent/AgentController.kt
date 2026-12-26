@@ -92,12 +92,16 @@ class AgentController(
         )
     }
 
+    /** Start time of the running task, for the one-line latency log. */
+    private var taskStartedAt = 0L
+
     private suspend fun runInner(
         task: String,
         carrySteps: List<String> = emptyList(),
         resumeWith: AgentAction? = null,
         alternatives: List<String> = emptyList()
     ): RunResult {
+        taskStartedAt = android.os.SystemClock.elapsedRealtime()
         val steps = carrySteps.toMutableList()
         var pending: AgentAction? = resumeWith
         var spentTokens = 0
@@ -106,10 +110,67 @@ class AgentController(
 
         // 1. Router: jo command fixed hai uske liye model ko bhejna hi nahi.
         if (pending == null && steps.isEmpty()) {
+            // "torch on karo aur 7 baje ka alarm lagao": two local commands in one sentence.
+            val parts = CommandRouter.splitCompound(task)
+            if (parts.size > 1) {
+                val routes = parts.map { CommandRouter.route(it) }
+                val allLocal = routes.all {
+                    it != null && it.confidence >= CommandRouter.THRESHOLD &&
+                        it.intent !is com.anyaagent.app.agent.Intent.Chat
+                }
+                if (allLocal) {
+                    val replies = mutableListOf<String>()
+                    for (r in routes) {
+                        DeviceActions.run(context, r!!.intent)?.let { replies += it }
+                    }
+                    if (replies.isNotEmpty()) {
+                        val both = replies.joinToString(" ")
+                        speak(both)
+                        taskStore.clear()
+                        return finish(both, null, steps, finished = true)
+                    }
+                }
+            }
             val route = CommandRouter.route(task)
             if (route != null && route.confidence >= CommandRouter.THRESHOLD) {
                 // A question ("aaj ka match kya hai") is answered by one Tavily search,
                 // and the answer is kept for six hours so asking again costs nothing.
+                if (route.intent is com.anyaagent.app.agent.Intent.ReadLink) {
+                    val url = route.intent.url
+                    val page = WebSearch.fetchPage(url)
+                    if (!page.isNullOrBlank()) {
+                        val summary = runCatching {
+                            router.chat(
+                                system = Prompts.LINK_READER,
+                                turns = listOf(
+                                    LlmTurn(fromUser = true, text = "LINK: $url\n\n$page")
+                                ),
+                                image = null
+                            ).text.trim()
+                        }.getOrNull().orEmpty()
+                        if (summary.isNotBlank()) {
+                            speak(summary)
+                            taskStore.clear()
+                            return finish(summary, null, steps, finished = true)
+                        }
+                    }
+                }
+                if (route.intent is com.anyaagent.app.agent.Intent.Chat) {
+                    val canned = DeviceActions.run(context, route.intent)
+                    val line = canned ?: runCatching {
+                        router.chat(
+                            system = Prompts.CHAT,
+                            turns = listOf(LlmTurn(fromUser = true, text = route.intent.text)),
+                            image = null
+                        ).text.trim()
+                    }.getOrNull().orEmpty()
+                    // A greeting is always answered in words. It must never fall through to
+                    // the screen agent, which would start opening apps and typing.
+                    val reply = line.ifBlank { "Hello! What should I do?" }
+                    speak(reply)
+                    taskStore.clear()
+                    return finish(reply, null, steps, finished = true)
+                }
                 if (route.intent is com.anyaagent.app.agent.Intent.AskInfo) {
                     var q = route.intent.query
                     // A long request has filler in it. One tiny call pulls out the words
@@ -182,6 +243,13 @@ class AgentController(
             RegexOption.IGNORE_CASE
         )
         val needsPlan = task.trim().split(Regex("\\s+")).size > 6 || referenceWords.containsMatchIn(task)
+        val skill = com.anyaagent.app.core.Skills.match(context, task)
+        if (skill != null) {
+            // A user-written skill matched: its steps are the plan, no planner call.
+            planGoal = skill.name
+            planList = skill.steps
+            steps += "plan (skill: ${skill.name})"
+        } else {
         val savedRecipe = recipes.find(task)
         if (savedRecipe != null && savedRecipe.ok && savedRecipe.plan.isNotEmpty()) {
             // Same goal worked before: reuse its steps instead of spending a planner call.
@@ -196,6 +264,7 @@ class AgentController(
                 planList = tpl.second
                 steps += "plan (template): " + planList.joinToString(" | ")
             }
+        }
         }
         if (planList.isEmpty() && needsPlan) {
             val planned = runCatching {
@@ -224,6 +293,9 @@ class AgentController(
             }
         }
         lastPlan = planList
+        AppState.setProgress(
+            if (planList.isNotEmpty()) AppState.Progress(planList.size, 0, planList.first()) else null
+        )
         runActions.clear()
         var failures = 0
         var asked = 0
@@ -241,6 +313,16 @@ class AgentController(
         var planDone = 0
 
         for (round in 0 until stepLimit) {
+            // A call is ringing or going on: wait, do not cancel the task.
+            while (com.anyaagent.app.core.CallGuard.active) delay(600L)
+            // The user touched the screen: pause and say so, do not fight them.
+            if (com.anyaagent.app.core.UserPause.take()) {
+                runCatching { taskStore.save(planGoal, planList, steps) }
+                return finish(
+                    "Paused — you touched the screen. Say \"aage badho\" to continue from here.",
+                    null, steps
+                )
+            }
             pendingCorrection?.let { c ->
                 pendingCorrection = null
                 if (c.isNotBlank()) {
@@ -340,7 +422,7 @@ class AgentController(
                     // taps did nothing.
                     val strict = prefs.strictPrivacy
                     val secretOnScreen = snapshot.nodes.any { it.sensitive }
-                    val blockCapture = strict && (secretOnScreen || snapshot.blocked)
+                    val blockCapture = snapshot.blocked || (strict && secretOnScreen)
                     val actionable = snapshot.nodes.count { it.clickable || it.editable || it.scrollable }
                     val poorTree = actionable <= 3 || snapshot.nodes.isEmpty()
                     val needVision = poorTree || failures >= 1
@@ -372,7 +454,7 @@ class AgentController(
                         else -> null
                     }
                     if (failures >= 1) {
-                        steps += "Reflect before acting: the last attempt did not change the screen — choose a different element or scroll"
+                        steps += "No visible change on the last step. Do not repeat that input — choose a different element or scroll"
                     }
                     val prompt = ContextManager.buildPrompt(
                         goal = planGoal,
@@ -381,7 +463,8 @@ class AgentController(
                         screen = if (!ocr.isNullOrBlank()) "$beforeText\nOCR: ${ocr.take(600)}" else beforeText,
                         vision = image != null,
                         hint = hint,
-                        userNote = prefs.userNote
+                        userNote = prefs.userNote,
+                        appsLine = com.anyaagent.app.core.AppCatalog.promptLine(context)
                     )
                     spentTokens += (Prompts.SYSTEM.length + prompt.length) / 4 + 40
                     AppState.setCaption("step ${round + 1} · ~${spentTokens} tokens")
@@ -502,6 +585,7 @@ class AgentController(
                 // A number can be messaged directly. A NAME cannot: guessing a contact is
                 // worse than doing the work, so open the app and keep the loop going.
                 is AgentAction.WaSend -> {
+                    com.anyaagent.app.core.AutoReply.noteUserReply(context)
                     // Number ho to seedha. Naam ho to contacts me dhoondo, phir wa.me link se
                     // chat khulti hai text prefilled ke saath aur send button khud dab jata hai —
                     // OpenDroid ka tareeka, bina WhatsApp me search karne ke.
@@ -543,13 +627,32 @@ class AgentController(
                 else -> Unit
             }
 
-            if (prefs.confirmBeforeSend) {
-                val reason = action.permissionReason(snapshot)
-                if (reason != null) {
-                    val question = "Agla step $reason ke liye hai (${action.describe()}). Kar doon? 'haan' say."
-                    speak(question)
-                    return finish(question, action, steps)
-                }
+            // Money is never sent by Anya, whatever the settings say. This runs on every
+            // step, outside the confirmBeforeSend switch.
+            val reason = action.permissionReason(snapshot)
+            if (reason != null) {
+                val refused = "Payment wala step main nahi karungi (${action.describe()}). Paisa aap khud bhejiye."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+
+            // A step that cannot be taken back needs the user's own sentence to justify it.
+            // The check reads the task, never the model's JSON, so the model cannot approve
+            // itself. A step the request never asked for is blocked, not questioned.
+            val stepKind = com.anyaagent.app.core.Policy.kindOf(
+                com.anyaagent.app.core.Policy.labelOf(action, snapshot)
+            )
+            if (stepKind != null && !com.anyaagent.app.core.Policy.askedFor(task, stepKind)) {
+                val refused = "Ye step (${action.describe()}) aapne nahi maanga tha, isliye main ise nahi karungi."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+            if (action is AgentAction.TypeText && stepKind == null &&
+                com.anyaagent.app.core.Policy.isDestructiveCommand(action.text)
+            ) {
+                val refused = "Ye command delete ya control chheenta hai — aapke bina nahi chalaungi."
+                speak(refused)
+                return finish(refused, null, steps)
             }
 
             if (action is AgentAction.TypeText) {
@@ -564,6 +667,15 @@ class AgentController(
                         null, steps
                     )
                 }
+            }
+
+            // Dry run: show the plan, touch nothing on the screen.
+            if (prefs.dryRun) {
+                val planText = if (planList.isNotEmpty())
+                    "Dry run — plan: " + planList.joinToString(" → ")
+                else "Dry run — next step: ${action.describe()}"
+                speak(planText)
+                return finish(planText, null, steps, finished = true)
             }
 
             AppState.setStatus(AnyaStatus.ACTING, action.describe())
@@ -610,11 +722,20 @@ class AgentController(
             }
             steps += when {
                 !ok -> "$label → fail"
-                !changed -> "$label → tap went through but the screen did not change"
+                !changed -> "$label → no visible change. Do not repeat this input — pick another element or scroll"
                 else -> "$label → ok"
             }
             failures = if (ok && changed) 0 else failures + 1
             if (ok && planDone < planList.size) planDone++
+            if (planList.isNotEmpty()) {
+                AppState.setProgress(
+                    AppState.Progress(
+                        planList.size,
+                        planDone.coerceAtMost(planList.size),
+                        planList.getOrElse(planDone) { planList.last() }
+                    )
+                )
+            }
 
             // "vidmate kholo" jab app hi na ho: 5 failures ka intezaar karne ki jagah
             // seedha batao, taaki quota barbaad na ho.
@@ -642,6 +763,27 @@ class AgentController(
             // 4. Checkpoint: har step disk par, taaki resume ho sake.
             runCatching { taskStore.save(task, emptyList(), steps) }
 
+            if (failures >= 2) {
+                // A cheap second opinion: one small question instead of another full step.
+                val doneNow = runCatching {
+                    router.chat(
+                        system = Prompts.DECISION,
+                        turns = listOf(
+                            LlmTurn(
+                                fromUser = true,
+                                text = "GOAL: $task\nSCREEN:\n" + snapshot.asPrompt().take(1200)
+                            )
+                        ),
+                        image = null
+                    ).text.trim().uppercase().startsWith("YES")
+                }.getOrDefault(false)
+                if (doneNow) {
+                    val text = "Ho gaya — screen par goal poora dikh raha hai."
+                    speak(text)
+                    taskStore.clear()
+                    return finish(text, null, steps, finished = true)
+                }
+            }
             if (failures >= 3) {
                 steps += "note: last $failures actions failed, pick a different element"
             }
@@ -729,6 +871,13 @@ class AgentController(
         finished: Boolean = false
     ): RunResult {
         AppState.setStatus(AnyaStatus.IDLE, "")
+        AppState.setProgress(null)
+        if (taskStartedAt > 0L) {
+            val ms = android.os.SystemClock.elapsedRealtime() - taskStartedAt
+            // One line per task: how long it took and how many steps it cost.
+            android.util.Log.d("AnyaAgent", "task finished: ${steps.size} steps, $ms ms, done=$finished")
+            taskStartedAt = 0L
+        }
         return RunResult(text, pending, steps, finished, runActions.toList())
     }
 
@@ -739,4 +888,3 @@ class AgentController(
         )
     }
 }
-
