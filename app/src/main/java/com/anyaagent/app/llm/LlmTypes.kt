@@ -19,6 +19,7 @@ interface LlmProvider {
 
     fun hasKey(): Boolean
 
+    /** Model IDs the account can actually call. Empty list when the call fails. */
     suspend fun listModels(): List<String>
 
     suspend fun chat(

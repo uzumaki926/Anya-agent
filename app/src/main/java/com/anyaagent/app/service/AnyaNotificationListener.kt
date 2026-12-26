@@ -2,18 +2,12 @@ package com.anyaagent.app.service
 
 import android.app.Notification
 import android.content.Context
-import android.content.IntentFilter
+import android.provider.CallLog
 import android.media.AudioManager
-import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
-import androidx.core.content.ContextCompat
 import com.anyaagent.app.R
-import com.anyaagent.app.agent.ContactResolver
-import com.anyaagent.app.core.AutoReply
-import com.anyaagent.app.core.CallGuard
-import com.anyaagent.app.core.RecentEvents
 import com.anyaagent.app.voice.Speaker
 import com.anyaagent.app.voice.VoiceListener
 
@@ -95,24 +89,24 @@ object RecentEvents {
         runCatching {
             val since = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
             val cursor = context.contentResolver.query(
-                android.provider.CallLog.Calls.CONTENT_URI,
+                CallLog.Calls.CONTENT_URI,
                 arrayOf(
-                    android.provider.CallLog.Calls.NUMBER, android.provider.CallLog.Calls.CACHED_NAME,
-                    android.provider.CallLog.Calls.TYPE, android.provider.CallLog.Calls.DATE
+                    CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE,
+                    CallLog.Calls.DATE
                 ),
-                "${android.provider.CallLog.Calls.DATE} > ?",
+                "${CallLog.Calls.DATE} > ?",
                 arrayOf(since.toString()),
-                "${android.provider.CallLog.Calls.DATE} DESC"
+                "${CallLog.Calls.DATE} DESC"
             )
             cursor?.use { c ->
                 while (c.moveToNext() && out.size < 10) {
                     val number = c.getString(0).orEmpty()
                     val name = c.getString(1)?.takeIf { it.isNotBlank() }
-                        ?: ContactResolver.resolveByNumber(context, number)
+                        ?: com.anyaagent.app.agent.ContactResolver.resolveByNumber(context, number)
                         ?: number
                     val outcome = when (c.getInt(2)) {
-                        android.provider.CallLog.Calls.MISSED_TYPE -> "missed"
-                        android.provider.CallLog.Calls.INCOMING_TYPE -> "answered"
+                        CallLog.Calls.MISSED_TYPE -> "missed"
+                        CallLog.Calls.INCOMING_TYPE -> "answered"
                         else -> "outgoing"
                     }
                     out.add(Event("call", name, "", c.getLong(3), outcome))
@@ -182,7 +176,6 @@ class AnyaNotificationListener : NotificationListenerService() {
     private var listener: VoiceListener? = null
     private var announcedFor: String = ""
     private var phoneStateListener: android.telephony.PhoneStateListener? = null
-    private var answerReceiver: android.content.BroadcastReceiver? = null
     @Volatile
     private var ringingNow: Boolean = false
 
@@ -237,26 +230,18 @@ class AnyaNotificationListener : NotificationListenerService() {
     /** Answer / Decline buttons on the call notification, for when talking is not possible. */
     private fun registerAnswerReceiver() {
         runCatching {
-            val filter = IntentFilter().apply {
+            val filter = android.content.IntentFilter().apply {
                 addAction("com.anyaagent.app.CALL_ANSWER")
                 addAction("com.anyaagent.app.CALL_DECLINE")
             }
-            val receiver = object : android.content.BroadcastReceiver() {
+            androidx.core.content.ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
                 override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
                     when (intent?.action) {
                         "com.anyaagent.app.CALL_ANSWER" -> handleAnswer("answer")
                         "com.anyaagent.app.CALL_DECLINE" -> handleAnswer("decline")
                     }
                 }
-            }
-            // RECEIVER_NOT_EXPORTED is API 33+. On API 30–32 it is ignored; gate it.
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            } else 0
-            ContextCompat.registerReceiver(
-                this, receiver, filter, flags
-            )
-            answerReceiver = receiver
+            }, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         }
     }
 
@@ -290,22 +275,6 @@ class AnyaNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        stopAnnouncing()
-        com.anyaagent.app.core.CallGuard.active = false
-        // Never leave the phone's ringtone muted if the listener is stopped mid-call.
-        if (ringingNow || announcedFor.isNotEmpty()) muteRing(false)
-        runCatching {
-            getSystemService(android.app.NotificationManager::class.java)?.cancel(2002)
-        }
-        phoneStateListener?.let { psl ->
-            runCatching {
-                getSystemService(android.telephony.TelephonyManager::class.java)
-                    ?.listen(psl, android.telephony.PhoneStateListener.LISTEN_NONE)
-            }
-        }
-        phoneStateListener = null
-        answerReceiver?.let { runCatching { unregisterReceiver(it) } }
-        answerReceiver = null
         listener?.destroy()
         speaker?.shutdown()
         super.onDestroy()
@@ -385,7 +354,7 @@ class AnyaNotificationListener : NotificationListenerService() {
     /** Speaks the caller, repeats while it is still ringing, and mutes the ringtone. */
     private fun announceCall(rawCaller: String) {
         val caller = if (rawCaller.any { it.isDigit() } && rawCaller.count { it.isDigit() } >= 7) {
-            ContactResolver.resolveByNumber(this, rawCaller) ?: rawCaller
+            com.anyaagent.app.agent.ContactResolver.resolveByNumber(this, rawCaller) ?: rawCaller
         } else rawCaller
         com.anyaagent.app.core.CallGuard.active = true
         muteRing(true)

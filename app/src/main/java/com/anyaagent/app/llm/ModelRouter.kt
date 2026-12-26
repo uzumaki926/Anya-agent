@@ -8,7 +8,6 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Tries the providers in the order the user chose and moves to the next one when
@@ -20,9 +19,9 @@ class ModelRouter(
 ) {
 
     private val client = GeminiProvider.defaultClient()
-    private val cooldownUntil = ConcurrentHashMap<String, Long>()
+    private val cooldownUntil = mutableMapOf<String, Long>()
     /** Consecutive failures per provider: three in a row opens the circuit for five minutes. */
-    private val failStreak = ConcurrentHashMap<String, Int>()
+    private val failStreak = mutableMapOf<String, Int>()
 
     private fun noteFailure(id: String, base: Long) {
         val streak = (failStreak[id] ?: 0) + 1
@@ -34,8 +33,7 @@ class ModelRouter(
 
     fun providers(): List<LlmProvider> {
         val list = mutableListOf<LlmProvider>(
-            OpenAiCompatProvider.kilo(secure, prefs.customBaseUrl("kilo")),
-            OpenAiCompatProvider.grexlabs(secure, prefs.customBaseUrl("grexlabs")),
+            OpenAiCompatProvider.zai(secure, prefs.customBaseUrl("zai")),
             GeminiProvider(secure, client),
             OpenAiCompatProvider.groq(secure)
         )
@@ -113,7 +111,7 @@ class ModelRouter(
         }
         val message = when {
             tried == 0 && failures.isEmpty() ->
-                "Koi API key set nahi hai. Settings me Kilo, Gemini, Groq, Cloudflare ya OpenRouter ki free key daalo."
+                "Koi API key set nahi hai. Settings me Gemini, Groq ya OpenRouter ki free key daalo."
             else -> "Sab providers fail hue:\n" + failures.joinToString("\n") { "• $it" }
         }
         throw LlmException(LlmFailure.NOT_CONFIGURED, message)
@@ -143,6 +141,6 @@ class ModelRouter(
         SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 
     companion object {
-        val SUPPORTED = ProviderConfigs.all.map { it.id }
+        val SUPPORTED = listOf("gemini", "groq", "openrouter")
     }
 }

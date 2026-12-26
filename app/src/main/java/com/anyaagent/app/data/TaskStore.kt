@@ -2,6 +2,10 @@ package com.anyaagent.app.data
 
 import android.content.Context
 
+/**
+ * Room ke upar ek patli parat: task ka checkpoint aur repeat-command cache.
+ * Dono disk par rehte hain, isliye app band hone par bhi bache rehte hain.
+ */
 class TaskStore(context: Context) {
 
     private val database = AnyaDatabase.get(context)
@@ -39,6 +43,7 @@ class TaskStore(context: Context) {
 
     suspend fun cacheAction(key: String, action: String) {
         cacheDao.put(CacheEntity(cacheKey = key, action = action, createdAt = System.currentTimeMillis()))
+        // 7 din se purane cache hata do
         cacheDao.prune(System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000)
     }
 }

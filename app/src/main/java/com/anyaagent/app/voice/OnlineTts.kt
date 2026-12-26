@@ -7,6 +7,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/**
+ * Online voices, for when the phone's own TTS sounds flat. Every provider here has a free
+ * tier; the user pastes their own key in Settings and the key stays in the Keystore.
+ *
+ *  - VoiceRSS      free 350 requests/day   https://www.voicerss.org/pricing/
+ *  - Google Cloud  free 1M chars/month     https://cloud.google.com/text-to-speech/pricing
+ *  - ElevenLabs    free 10k chars/month    https://elevenlabs.io/pricing
+ */
 object OnlineTts {
 
     private val client = OkHttpClient.Builder()
@@ -14,6 +22,7 @@ object OnlineTts {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    /** MP3 bytes for [text], or null when the provider refuses (then the phone voice is used). */
     fun fetch(provider: String, key: String, text: String): ByteArray? = runCatching {
         when (provider) {
             "voicerss" -> voiceRss(key, text)
@@ -30,6 +39,7 @@ object OnlineTts {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val bytes = response.body?.bytes() ?: return null
+            // VoiceRSS answers errors as text starting with "ERROR"
             if (bytes.size < 2000 && String(bytes).startsWith("ERROR")) return null
             return bytes
         }

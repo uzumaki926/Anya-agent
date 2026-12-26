@@ -1,4 +1,4 @@
-# AnyaAgent (v4.2)
+# AnyaAgent (v1.0)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -46,6 +46,8 @@ Please include these details in your email so the issue can be understood and fi
   - Call/message `report` (local call log & SMS summary) and `tasks` (list recent task tabs)
 - **Multi-provider AI failover (bring your own API key)** — supports **Z.ai (GLM Flash)**, **Google Gemini (AI Studio)**, **Groq**, **Cloudflare Workers AI**, **OpenRouter**, or a custom OpenAI-compatible URL. If one provider hits a rate limit or error, it attempts to fall back to the next.
 - **Optional web search answers (Tavily)** — if you add a Tavily key in Settings → Search, Anya can answer factual questions via Tavily and caches answers locally for 6 hours.
+- **Offline speech recognition (`sherpa-onnx`) + voice options** — optional 305 MB on-device speech model download (Settings → Voice) so speech recognition can run offline after one-time download; also supports Android TTS or optional online TTS (VoiceRSS, Google Cloud TTS, ElevenLabs) and attempts Bluetooth SCO headset routing.
+- **"Hey Anya" wake word (off by default)** — optional 17 MB on-device `sherpa-onnx` keyword-spotting model (Settings → Voice). When turned on, it keeps the microphone open to listen for `"Hey Anya"` locally (nothing is recorded or uploaded), which uses extra battery.
 - **Incoming call announcements & notification access** — uses Notification Listener & TelecomManager to read notifications locally, announce incoming calls, and attempt answering/rejecting on voice command.
 - **Task tabs & recipe memory** — keeps the last 10 task tabs (running / done / not done) and stores successful task steps locally to reduce repeat AI calls.
 - **Floating overlay & Quick Settings tile** — shows a floating Anya bubble, status captions, a notification with Stop/Mic controls, and a Quick Settings tile.
@@ -70,7 +72,7 @@ Please include these details in your email so the issue can be understood and fi
 | Notifications (`POST_NOTIFICATIONS`) | Show running status, Stop button, and prompts |
 | Foreground Service (`microphone`, `specialUse`) | Keep listening / running tasks in the background |
 | Ignore Battery Optimisations | Reduce Android killing the background service / Accessibility |
-| Internet / Network State | Talk to your chosen AI provider, optional Tavily/TTS |
+| Internet / Network State | Talk to your chosen AI provider, optional Tavily/TTS, and one-time offline model download |
 
 You can review or revoke permissions anytime from Android Settings or inside AnyaAgent (**Settings → Permissions**). See [`docs/privacy-policy.md`](docs/privacy-policy.md) for the full privacy policy.
 
@@ -87,9 +89,19 @@ You can review or revoke permissions anytime from Android Settings or inside Any
 
 ### Download APK (Testing Build)
 
-Built APKs (`versionName "4.2"` / `versionCode 5`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v4.2-apks`** artifact on each workflow run, and published to GitHub Release **`anyaagent-v4.2-vc5`**: `AnyaAgent-v4.2-debug.apk` and the release APK.
+Built debug APK (`versionName "1.0"` / `versionCode 1`) is produced by GitHub Actions (`.github/workflows/build.yml`), uploaded as the **`AnyaAgent-debug-apk`** artifact, and published to GitHub Release **`anyaagent-v1.0-v7.2`** as `AnyaAgent-v1.0-debug.apk`.
 
 ### Build From Source
+
+`app/libs/sherpa-onnx-2.0.4.aar` (~58 MB) and `gradle/wrapper/gradle-wrapper.jar` are binary files not stored in Git.
+
+Before running a local Gradle build, download the AAR into `app/libs/`:
+
+```bash
+mkdir -p app/libs
+curl -fL -o app/libs/sherpa-onnx-2.0.4.aar \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+```
 
 Then build with Gradle `8.11.1` (JDK 17+, Android SDK 36):
 
@@ -98,7 +110,7 @@ gradle :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 gradle :app:assembleRelease   # unsigned release build
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) runs unit tests, builds Debug & Release APKs, and uploads them as Artifacts.
+GitHub Actions (`.github/workflows/build.yml`) automatically downloads & caches `sherpa-onnx-2.0.4.aar`, runs unit tests, builds Debug & signed Release APKs, uploads Artifacts, and publishes them to GitHub Releases.
 
 ---
 
@@ -113,7 +125,7 @@ GitHub Actions (`.github/workflows/build.yml`) runs unit tests, builds Debug & R
 - **Untested outside Redmi Note 9:** Aggressive background killing, Accessibility shutdowns, Bluetooth SCO quirks, and permission screens behave very differently on Funtouch OS, OriginOS, ColorOS, Realme UI, One UI, OxygenOS, HyperOS, etc.
 - **Not every app is readable:** Games, DRM video, some custom UIs, and blocked apps (banking/UPI/password managers/system dialogs) cannot be controlled by Anya.
 - **Free-tier API limits:** Long or multi-step tasks can exhaust daily/minute quotas quickly.
-- **Voice:** No offline speech model is bundled in this build; speech recognition uses the Android system/online options, and Bluetooth routing varies across devices.
+- **Voice & offline model:** The optional offline speech model (`sherpa-onnx`) is ~305 MB; online/system speech recognition and Bluetooth routing vary across devices.
 - **Model IDs change often:** Use **Models laao** in Settings to refresh the provider's current model list.
 
 ---

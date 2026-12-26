@@ -1,21 +1,40 @@
 package com.anyaagent.app.core
 
 import android.content.Context
+import android.telecom.TelecomManager
+import com.anyaagent.app.service.RecentEvents
 
-/** What to do when the user taps Answer/Decline on a call notification. */
+/**
+ * One place that answers or declines a ringing call. Called from the call-announce voice
+ * listener (inside AgentForegroundService) and from the Answer / Decline buttons on the
+ * call notification, so both paths behave the same.
+ */
 object CallActions {
 
-    /** Handles an answer or decline command spoken during an incoming call. */
+    private val ANSWER = listOf(
+        "answer", "attend", "utha", "uthao", "haan", "ha", "le lo", "pick", "receive", "ji", "yes"
+    )
+    private val REJECT = listOf(
+        "reject", "kato", "kaat", "cut", "nahi", "na", "decline", "band", "no"
+    )
+
+    /** Returns the sentence to speak, or null when the words were not a call command. */
     fun handle(context: Context, said: String): String? {
-        val lower = said.lowercase()
-        return if (lower.contains("answer") || lower.contains("uthao") || lower.contains("uth")) {
-            // Android does not let a third-party app answer calls directly on most versions;
-            // the notification buttons are the supported path.
-            "Answer button is on the notification — tap it, or say 'Hey Anya answer'."
-        } else if (lower.contains("decline") || lower.contains("kate") || lower.contains("reject")) {
-            "Decline button is on the notification — tap it, or say 'Hey Anya decline'."
-        } else {
-            null
+        val t = said.lowercase().trim()
+        if (t.isEmpty()) return null
+        val telecom = context.getSystemService(TelecomManager::class.java)
+        return when {
+            REJECT.any { t.contains(it) } -> {
+                runCatching { telecom?.endCall() }
+                RecentEvents.markCallOutcome("declined")
+                "Call declined."
+            }
+            ANSWER.any { t.contains(it) } -> {
+                val ok = runCatching { telecom?.acceptRingingCall() }.isSuccess
+                RecentEvents.markCallOutcome(if (ok) "answered" else "missed")
+                if (ok) "Answering the call." else "Could not answer the call — pick it up on screen."
+            }
+            else -> null
         }
     }
 }

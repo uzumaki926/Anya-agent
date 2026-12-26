@@ -4,15 +4,27 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** One finished task: what was asked, what Anya did, and whether the user said it worked. */
 data class Recipe(
     val goal: String,
     val actions: List<String>,
     val ok: Boolean,
     val note: String = "",
     val at: Long = System.currentTimeMillis(),
+    /** The planner's steps when the user said it worked: replay them next time, no call. */
     val plan: List<String> = emptyList()
 )
 
+/**
+ * Anya's memory of finished tasks.
+ *
+ * A task the user marked "haan" is stored as a recipe and offered to the model next time the
+ * same thing is asked ("last time this worked"). A task marked "nahi" stores the reason, so
+ * the next attempt is told what went wrong instead of repeating it.
+ *
+ * Kept in SharedPreferences on purpose: small, no schema migration, and it can be wiped from
+ * Settings in one call.
+ */
 class RecipeStore(context: Context) {
 
     private val sp = context.getSharedPreferences("anya_recipes", Context.MODE_PRIVATE)
@@ -27,6 +39,12 @@ class RecipeStore(context: Context) {
         persist(list.sortedByDescending { it.at }.take(MAX))
     }
 
+    /**
+     * Same task, different name or message: "whatsapp par ratna ko msg karo hi" and
+     * "whatsapp par aayush ko msg karo main ghar se nikal diya hu" are the same shape.
+     * Returns the stored recipe and its steps with the old words swapped for the new ones,
+     * so the planner does not have to be called again.
+     */
     fun findTemplate(task: String): Pair<Recipe, List<String>>? {
         val newWords = normalize(task).split(" ").filter { it.isNotBlank() }
         if (newWords.size < 3) return null
@@ -44,21 +62,34 @@ class RecipeStore(context: Context) {
         val fills = newWords.filter { it !in recipeSet }
         if (slots.isEmpty() || slots.size != fills.size) return null
         val map = slots.zip(fills).toMap()
+        if (fills.any { it.length < 3 }) return null
         val steps = best.plan.map { step ->
             map.entries.fold(step) { acc, (slot, fill) ->
                 acc.replace(slot, fill, ignoreCase = true)
             }
         }
+        // A half-swapped plan is worse than no plan: if a step still names an old word,
+        // the words did not line up, so let the planner write it fresh.
+        val stillOld = steps.any { step ->
+            map.keys.any { slot ->
+                Regex("(?i)\\b" + Regex.escape(slot) + "\\b").containsMatchIn(step)
+            }
+        }
+        if (stillOld) return null
         return best to steps
     }
 
     fun find(goal: String): Recipe? =
         load().firstOrNull { normalize(it.goal) == normalize(goal) }
 
+    /** The last failure note for this goal, so the next try does not repeat it. */
     fun lastFailure(goal: String): String? =
         find(goal)?.takeIf { !it.ok && it.note.isNotBlank() }?.note
 
     fun clear() = sp.edit().remove(KEY).apply()
+
+    /** Every stored recipe, newest first (for the Tasks screen). */
+    fun list(): List<Recipe> = load().sortedByDescending { it.at }
 
     fun count(): Int = load().size
 

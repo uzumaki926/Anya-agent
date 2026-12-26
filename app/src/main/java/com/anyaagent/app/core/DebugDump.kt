@@ -5,12 +5,18 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
+import com.anyaagent.app.agent.Redactor
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.anyaagent.app.agent.Redactor
 
+/**
+ * When Anya cannot understand a command, this writes one small text file with everything
+ * needed to fix it: the exact error, the file and line from the stack trace, the raw model
+ * reply, the prompt that was sent, and the screen text. The user shares that file instead
+ * of hunting through logcat.
+ */
 object DebugDump {
 
     private const val KEEP = 10
@@ -30,6 +36,7 @@ object DebugDump {
                 appendLine(Redactor.mask(detail))
             }
         )
+        // Keep the folder small: only the last few dumps matter.
         dir.listFiles()
             ?.sortedByDescending { it.lastModified() }
             ?.drop(KEEP)
@@ -43,6 +50,7 @@ object DebugDump {
             ?.maxByOrNull { it.lastModified() }
     }.getOrNull()
 
+    /** Share sheet for the newest dump, so the file reaches the developer in one tap. */
     fun shareLatest(context: Context): Boolean {
         val file = latest(context) ?: return false
         return runCatching {

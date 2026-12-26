@@ -10,6 +10,10 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/**
+ * API keys are encrypted with a key that never leaves the Android Keystore.
+ * Nothing is written to disk in plain text.
+ */
 class SecureStore(context: Context) {
 
     private val sp = context.getSharedPreferences("anya_secrets", Context.MODE_PRIVATE)
@@ -59,6 +63,7 @@ class SecureStore(context: Context) {
 
     fun has(provider: String): Boolean = !get(provider).isNullOrBlank()
 
+    /** Shows only the last four characters, for the settings screen. */
     fun masked(provider: String): String {
         val key = get(provider) ?: return ""
         if (key.length <= 4) return "••••"

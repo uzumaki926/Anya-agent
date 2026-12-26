@@ -12,6 +12,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/**
+ * Google AI Studio free tier. Vision works on the free Flash models, so the
+ * screenshot of the phone screen can be sent along with the text.
+ */
 class GeminiProvider(
     private val secure: SecureStore,
     private val client: OkHttpClient = defaultClient()
@@ -19,7 +23,7 @@ class GeminiProvider(
 
     override val id = "gemini"
     override val label = "Google Gemini (free tier)"
-    override val defaultModel = "gemini-3.8-flash"
+    override val defaultModel: String get() = ProviderConfigs.gemini.defaultModel
 
     override fun hasKey(): Boolean = secure.has(id)
 
@@ -141,4 +145,5 @@ class GeminiProvider(
     }
 }
 
+/** Wraps an [IOException] so the router can treat it as a network failure. */
 fun ioFailure(e: IOException): LlmException = LlmException(LlmFailure.NETWORK, e.message ?: "Network error")

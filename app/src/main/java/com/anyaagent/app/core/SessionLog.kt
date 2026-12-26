@@ -11,6 +11,7 @@ data class ChatMessage(
     val error: Boolean = false
 )
 
+/** Keeps the conversation on the device so it is still there after a restart. */
 class SessionLog(context: Context) {
 
     private val sp = context.getSharedPreferences("anya_session", Context.MODE_PRIVATE)

@@ -60,11 +60,8 @@ class VoiceListener(
     private val languages = listOf("en-IN", "hi-IN")
 
     fun start() {
-        // Reset error/recovery streaks so hands-free mode never dies permanently after
-        // a transient failure; a successful utterance clears them in onResults.
+        // Offline model downloaded? Then use it: it hears Hinglish better and stops by itself
         languageAttempt = 0
-        recoverTries = 0
-        errorStreak = 0
         startWith(languages.first())
     }
 
@@ -148,7 +145,6 @@ class VoiceListener(
                 override fun onResults(results: Bundle?) {
                     listening = false
                     recoverTries = 0
-                    errorStreak = 0
                     val candidates = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         .orEmpty()
