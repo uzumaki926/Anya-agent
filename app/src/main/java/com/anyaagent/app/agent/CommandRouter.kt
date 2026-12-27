@@ -171,7 +171,7 @@ object CommandRouter {
     // ------------------------------------------------------------------ reminders
 
     private fun reminder(text: String): Route? {
-        if (Regex("(?:show|list|kya|mere)\\s+reminders?|reminders?\\s+(?:dikhao|batao|list)").containsMatchIn(text)) {
+        if (Regex("(?:show|list|kya|mere)\\s+(?:all\\s+|my\\s+)?reminders?|reminders?\\s+(?:dikhao|batao|list)").containsMatchIn(text)) {
             return Route(Intent.ListReminders, 0.9)
         }
         val cancelMatch = Regex("(?:cancel|delete|remove|hatao)\\s+(?:my\\s+)?reminder(?:s)?(?:\\s+(?:for|about|ka))?\\s*(.*)")

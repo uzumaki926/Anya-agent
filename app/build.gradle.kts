@@ -105,9 +105,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.8.2")
 }
 
-tasks.withType<Test>().configureEach {
-    systemProperty("http.proxyHost", "127.0.0.1")
-    systemProperty("http.proxyPort", "3128")
-    systemProperty("https.proxyHost", "127.0.0.1")
-    systemProperty("https.proxyPort", "3128")
+if (System.getenv("CI") != "true" && System.getenv("TERMUX_VERSION") != null) {
+    tasks.withType<Test>().configureEach {
+        systemProperty("http.proxyHost", "127.0.0.1")
+        systemProperty("http.proxyPort", "3128")
+        systemProperty("https.proxyHost", "127.0.0.1")
+        systemProperty("https.proxyPort", "3128")
+    }
 }
