@@ -335,6 +335,10 @@ class AgentController(
         val budget = prefs.taskTokenBudget
         val timeLimit = prefs.taskTimeLimitSeconds
         val deadline = if (timeLimit > 0) System.currentTimeMillis() + timeLimit * 1000L else Long.MAX_VALUE
+        // Batch from the model for one screen: run it locally (0 tokens). It is dropped as soon
+        // as the screen changes, and a "done" in it ends the task without another model call.
+        val queue = kotlin.collections.ArrayDeque<AgentAction>()
+        var queueScreen = ""
         for (round in 0 until stepLimit) {
             // A call is ringing or going on: wait, do not cancel the task.
             while (com.anyaagent.app.core.CallGuard.active) delay(600L)
@@ -417,7 +421,11 @@ class AgentController(
             if (pending != null) {
                 action = pending
                 pending = null
+            } else if (queue.isNotEmpty() && (queue.first().isTerminal() || beforeText == queueScreen)) {
+                action = queue.removeFirst()
+                AppState.setCaption("ek saath · 0 token")
             } else {
+                queue.clear()
                 // 2. Cache: isi goal + isi screen ka action pehle se pata hai?
                 val cacheKey = ContextManager.cacheKey(task, beforeText)
                 val cached = runCatching { taskStore.cachedAction(cacheKey) }.getOrNull()
@@ -541,6 +549,13 @@ class AgentController(
                     }
                     spentTokens += reply.text.length / 4
                     action = step.action
+                    if (!unusable) {
+                        val batch = step.next
+                        val cut = batch.indexOfFirst { it.isTerminal() }
+                        queue.clear()
+                        queue.addAll(if (cut >= 0) batch.take(cut + 1) else batch)
+                        queueScreen = beforeText
+                    }
                     if (!unusable && !step.action.isTerminal()) {
                         runCatching { taskStore.cacheAction(cacheKey, reply.text) }
                     }

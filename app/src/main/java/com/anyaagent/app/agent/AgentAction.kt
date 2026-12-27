@@ -144,7 +144,18 @@ object ActionParser {
     private const val MAX_PLAN_STEPS = 6
 
     fun parse(raw: String): AgentStep = try {
-        parseInner(raw)
+        val step = parseInner(raw)
+        // {"done": true, "actions": [...]}: the model says the goal is reached after this batch.
+        // Add a Done at the end, so the task stops without asking the model again.
+        val finished = runCatching {
+            val cleaned = raw.replace("```json", "").replace("```", "").trim()
+            extractObject(cleaned)?.let { JSONObject(it).optBoolean("done", false) } ?: false
+        }.getOrDefault(false)
+        if (finished && !step.action.isTerminal() && step.next.none { it.isTerminal() }) {
+            step.copy(next = step.next + AgentAction.Done(step.say.ifBlank { "Ho gaya." }))
+        } else {
+            step
+        }
     } catch (e: Exception) {
         AgentStep(
             "",

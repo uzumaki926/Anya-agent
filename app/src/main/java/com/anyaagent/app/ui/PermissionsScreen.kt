@@ -57,6 +57,15 @@ fun PermissionsScreen(onBack: () -> Unit) {
     val callAssistantOn = roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
     // The permission dialog result bumps `tick`; reading it here makes the rows recompose.
     val permissionTick = tick
+    // Back from a Settings page (accessibility, overlay, role...): refresh the rows too.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun granted(perm: String): Boolean =
         androidx.core.content.ContextCompat.checkSelfPermission(ctx, perm) ==
@@ -76,6 +85,19 @@ fun PermissionsScreen(onBack: () -> Unit) {
         )
     } else {
         arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    val allRuntimePerms = buildList {
+        add(android.Manifest.permission.RECORD_AUDIO)
+        if (sdk >= android.os.Build.VERSION_CODES.TIRAMISU) add(android.Manifest.permission.POST_NOTIFICATIONS)
+        add(android.Manifest.permission.READ_CONTACTS)
+        add(android.Manifest.permission.READ_PHONE_STATE)
+        add(android.Manifest.permission.ANSWER_PHONE_CALLS)
+        add(android.Manifest.permission.CALL_PHONE)
+        add(android.Manifest.permission.READ_CALL_LOG)
+        add(android.Manifest.permission.READ_SMS)
+        addAll(photoPerms)
+        if (sdk >= android.os.Build.VERSION_CODES.S) add(android.Manifest.permission.BLUETOOTH_CONNECT)
     }
 
     fun open(action: String) {
@@ -98,6 +120,14 @@ fun PermissionsScreen(onBack: () -> Unit) {
     ) {
         AnyaTopBar(title = "Permissions", onBack = onBack)
         Spacer(Modifier.height(LocalSpacing.current.sm))
+
+        // One dialog for every runtime permission that is still missing (like Rox).
+        TextButton(onClick = {
+            val missing = allRuntimePerms.filter { !granted(it) }
+            if (missing.isNotEmpty()) launcher.launch(missing.toTypedArray())
+        }) {
+            Text("Sab permissions ek saath do")
+        }
 
         PermissionRow(
             "Microphone",

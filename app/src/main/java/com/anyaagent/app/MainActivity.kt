@@ -117,9 +117,10 @@ class MainActivity : ComponentActivity() {
         var gate by remember {
             mutableStateOf(
                 when {
-                    prefs.onboardingDone -> "app"
+                    // Rox-style: the app opens right after consent. Permissions are asked when a
+                    // feature needs them (or with "Sab permissions ek saath do" in Settings).
                     !prefs.privacyAccepted -> "privacy_consent"
-                    else -> "onboarding"
+                    else -> "app"
                 }
             )
         }
@@ -177,7 +178,7 @@ class MainActivity : ComponentActivity() {
                 consent = true,
                 onAccept = {
                     prefs.privacyAccepted = true
-                    gate = "onboarding"
+                    gate = "app"
                 }
             )
         } else if (gate == "onboarding") {
