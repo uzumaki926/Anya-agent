@@ -171,7 +171,12 @@ class AgentController(
                     val canned = DeviceActions.run(context, route.intent)
                     val line = canned ?: runCatching {
                         router.chat(
-                            system = Prompts.withUserMemory(Prompts.CHAT, prefs.userNote),
+                            system = Prompts.withUserMemory(Prompts.CHAT, prefs.userNote).let { base ->
+                                // Purani baat ka short summary (folded chat) bhi system me.
+                                val older = com.anyaagent.app.core.Conversation.summaryBlock()
+                                if (older.isBlank()) base
+                                else base + "\n\nEARLIER CHAT (summary, oldest first):\n" + older
+                            },
                             // Pichhli baatein bhi saath: "iska matlab kya hai" ka jawab mile.
                             turns = com.anyaagent.app.core.Conversation.turns() +
                                 LlmTurn(fromUser = true, text = route.intent.text),

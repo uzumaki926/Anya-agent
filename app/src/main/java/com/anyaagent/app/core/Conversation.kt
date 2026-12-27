@@ -1,5 +1,6 @@
 package com.anyaagent.app.core
 
+import com.anyaagent.app.AnyaApp
 import com.anyaagent.app.llm.LlmTurn
 
 /**
@@ -24,6 +25,12 @@ object Conversation {
         return list.takeLast(limit).map { m -> LlmTurn(fromUser = m.fromUser, text = m.text) }
     }
 
+    /**
+     * Older chat, folded into short lines (see ConversationSummary). Empty when there is none.
+     * Goes into the system prompt so Anya remembers the thread beyond the last few turns.
+     */
+    fun summaryBlock(): String = AnyaApp.sessionLog.loadSummary()
+
     /** The last thing the user said that is not the current message. */
     fun lastUserLine(): String =
         AppState.messages.value.lastOrNull { it.fromUser && it.text.isNotBlank() }?.text.orEmpty()
@@ -34,6 +41,8 @@ object Conversation {
      * into the prompt.
      */
     fun contextBlock(userNote: String = "", limit: Int = 6): String = buildString {
+        val older = summaryBlock()
+        if (older.isNotBlank()) append("earlier chat: ").append(older.replace("\n", " | ")).append(". ")
         val recent = AppState.messages.value.takeLast(limit)
         if (recent.isNotEmpty()) {
             append("conversation: ")

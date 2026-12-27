@@ -46,9 +46,17 @@ class SessionLog(context: Context) {
         sp.edit().putString(KEY, array.toString()).apply()
     }
 
-    fun clear() = sp.edit().remove(KEY).apply()
+    /** Rolling summary of the messages that were folded out of the chat (see ConversationSummary). */
+    fun loadSummary(): String = sp.getString(SUMMARY_KEY, null).orEmpty()
+
+    fun saveSummary(summary: String) {
+        sp.edit().putString(SUMMARY_KEY, summary).apply()
+    }
+
+    fun clear() = sp.edit().remove(KEY).remove(SUMMARY_KEY).apply()
 
     companion object {
         private const val KEY = "messages"
+        private const val SUMMARY_KEY = "summary"
     }
 }

@@ -80,13 +80,25 @@ object AppState {
     }
 
     fun load() {
-        _messages.value = AnyaApp.sessionLog.load()
+        _messages.value = foldOld(AnyaApp.sessionLog.load())
     }
 
     fun addMessage(message: ChatMessage) {
-        val next = _messages.value + message
+        val next = foldOld(_messages.value + message)
         _messages.value = next
         AnyaApp.sessionLog.save(next)
+    }
+
+    /**
+     * Moves the oldest messages into the rolling summary once the chat is long, so the
+     * prompt stays small but the thread is not lost.
+     */
+    private fun foldOld(list: List<ChatMessage>): List<ChatMessage> {
+        val (old, keep) = ConversationSummary.split(list)
+        if (old.isEmpty()) return list
+        val summary = ConversationSummary.fold(AnyaApp.sessionLog.loadSummary(), old)
+        AnyaApp.sessionLog.saveSummary(summary)
+        return keep
     }
 
     fun addAnya(text: String, error: Boolean = false) {
