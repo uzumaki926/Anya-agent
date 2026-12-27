@@ -15,11 +15,6 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean("privacy_accepted", value).apply()
 
     /** A line or two about the user (name, language, habits) that goes into every prompt. */
-    /** "Hey Anya" wake word. Off by default: it keeps the mic open and costs battery. */
-    var wakeWordEnabled: Boolean
-        get() = sp.getBoolean("wake_word", false)
-        set(value) = sp.edit().putBoolean("wake_word", value).apply()
-
     var userNote: String
         get() = sp.getString("user_note", "") ?: ""
         set(value) = sp.edit().putString("user_note", value.take(200)).apply()
@@ -32,7 +27,11 @@ class Prefs(context: Context) {
         get() = sp.getString("provider_order", DEFAULT_ORDER) ?: DEFAULT_ORDER
         set(value) = sp.edit().putString("provider_order", value).apply()
 
-    fun enabled(provider: String): Boolean = sp.getBoolean("enabled_$provider", true)
+    /** Kilo and GrexLabs need no key; they stay OFF until the user turns them on. */
+    private val KEYLESS = setOf("kilo", "grexlabs")
+
+    fun enabled(provider: String): Boolean =
+        sp.getBoolean("enabled_$provider", provider !in KEYLESS)
     fun setEnabled(provider: String, value: Boolean) =
         sp.edit().putBoolean("enabled_$provider", value).apply()
 
@@ -61,11 +60,6 @@ class Prefs(context: Context) {
     var confirmBeforeSend: Boolean
         get() = sp.getBoolean("confirm_send", false)
         set(value) = sp.edit().putBoolean("confirm_send", value).apply()
-
-    /** Dry run: plan the task and say the plan, but never tap the screen. */
-    var dryRun: Boolean
-        get() = sp.getBoolean("dry_run", false)
-        set(value) = sp.edit().putBoolean("dry_run", value).apply()
 
     /** Read the answer out loud. */
     /** "system" (phone voice) or "voicerss" / "google" / "elevenlabs" with a key in SecureStore. */
@@ -121,6 +115,8 @@ class Prefs(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_ORDER = "zai,gemini,groq,openrouter"
+        // Key-based free tiers first (Gemini, Groq, OpenRouter, DeepSeek); the keyless
+        // gateways (Kilo, GrexLabs) are last and off by default.
+        const val DEFAULT_ORDER = "gemini,groq,openrouter,deepseek,kilo,grexlabs"
     }
 }

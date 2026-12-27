@@ -1,11 +1,14 @@
 package com.anyaagent.app
 
+import com.anyaagent.app.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,7 +42,6 @@ import com.anyaagent.app.llm.ModelRouter
 import com.anyaagent.app.service.AgentForegroundService
 import com.anyaagent.app.service.OverlayService
 import com.anyaagent.app.service.ScreenAgentService
-import com.anyaagent.app.ui.AnyaTheme
 import com.anyaagent.app.ui.HomeScreen
 import com.anyaagent.app.ui.OnboardingScreen
 import com.anyaagent.app.ui.PermissionsScreen
@@ -48,30 +50,43 @@ import com.anyaagent.app.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
 
+    private var startListeningOnLaunch = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 15/16 enforce edge-to-edge (no opt-out on API 36). Draw edge to edge
+        // and let Scaffold/insets keep controls clear of the status and gesture bars.
+        enableEdgeToEdge()
         AppState.load()
+        startListeningOnLaunch = intent?.getBooleanExtra(EXTRA_START_LISTENING, false) == true
         setContent {
             AnyaTheme { AnyaRoot() }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_START_LISTENING, false)) {
+            startListeningOnLaunch = true
+            maybeStartListeningFromTile()
         }
     }
 
     override fun onResume() {
         super.onResume()
         maybeStartOverlay()
-        maybeRestartWake()
+        maybeStartListeningFromTile()
     }
 
-    /**
-     * "Hey Anya" lives in the foreground service. If Android stopped the service, opening
-     * the app brings it back instead of leaving the switch on with nothing listening.
-     */
-    private fun maybeRestartWake() {
-        val prefs = AnyaApp.prefs
-        if (!prefs.wakeWordEnabled) return
-        if (!com.anyaagent.app.voice.WakeWord.isReady(this)) return
-        if (AgentForegroundService.running) return
-        AgentForegroundService.wake(this, true)
+    /** Fallback path when the Quick Settings tile could not start the FGS in background. */
+    private fun maybeStartListeningFromTile() {
+        if (!startListeningOnLaunch) return
+        startListeningOnLaunch = false
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            AgentForegroundService.listen(this)
+        }
     }
 
     private fun maybeStartOverlay() {
@@ -148,28 +163,14 @@ class MainActivity : ComponentActivity() {
         // (SMS, call log, contacts, phone state) are asked for separately, on their own
         // button in Settings -> Permissions, so consent is per purpose.
         val askMic: () -> Unit = {
-            permissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.RECORD_AUDIO,
-                    Manifest.permission.POST_NOTIFICATIONS
-                )
-            )
-        }
-        val askPhone: () -> Unit = {
-            val wanted = mutableListOf(
-                Manifest.permission.READ_SMS,
-                Manifest.permission.READ_CALL_LOG,
-                Manifest.permission.READ_CONTACTS,
-                Manifest.permission.CALL_PHONE,
-                Manifest.permission.READ_PHONE_STATE,
-                Manifest.permission.ANSWER_PHONE_CALLS
-            )
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                wanted.add(Manifest.permission.BLUETOOTH_CONNECT)
+            // POST_NOTIFICATIONS exists from Android 13 (API 33); on Android 11/12
+            // notifications are controlled by the app's system setting instead.
+            val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                wanted.add(Manifest.permission.POST_NOTIFICATIONS)
             }
             permissionLauncher.launch(wanted.toTypedArray())
         }
-
         if (gate == "privacy_consent") {
             PrivacyScreen(
                 onBack = { },
@@ -237,11 +238,9 @@ class MainActivity : ComponentActivity() {
                     AppState.clearPending()
                     AppState.setStatus(AnyaStatus.IDLE)
                     AppState.addAnya("Theek hai, ruk gayi.")
-                },
-                onAskPhone = askPhone
+                }
             )
         }
-        tick.hashCode()
     }
 
     /**
@@ -262,85 +261,124 @@ class MainActivity : ComponentActivity() {
         onListen: () -> Unit,
         onConfirm: () -> Unit,
         onCancelPending: () -> Unit,
-        onAskPhone: () -> Unit
     ) {
-        androidx.compose.material3.Scaffold(
-            containerColor = com.anyaagent.app.ui.AnyaBg,
-            bottomBar = {
-                androidx.compose.material3.NavigationBar(
-                    containerColor = com.anyaagent.app.ui.AnyaSurface,
-                    tonalElevation = 0.dp
-                ) {
-                    listOf(
-                        Triple("home", "Home", Icons.Default.Home),
-                        Triple("tasks", "Tasks", Icons.Default.List),
-                        Triple(
-                            "activity", "Activity",
-                            Icons.Default.Notifications
-                        ),
-                        Triple("settings", "Settings", Icons.Default.Settings)
-                    ).forEach { (id, label, icon) ->
-                        NavigationBarItem(
-                            selected = tab == id && sub == null,
-                            onClick = { onTab(id) },
-                            icon = {
-                                androidx.compose.material3.Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (tab == id) com.anyaagent.app.ui.AnyaAccent
-                                    else com.anyaagent.app.ui.AnyaMuted
-                                )
-                            },
-                            label = {
-                                androidx.compose.material3.Text(
-                                    text = label,
-                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                    color = if (tab == id) com.anyaagent.app.ui.AnyaAccent
-                                    else com.anyaagent.app.ui.AnyaMuted
-                                )
-                            },
-                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                                indicatorColor = com.anyaagent.app.ui.AnyaAccent.copy(alpha = 0.16f)
-                            )
-                        )
-                    }
+        val animationsOn = animationsEnabled(LocalContext.current)
+        val tabs = listOf(
+            Triple("home", "Home", Icons.Default.Home),
+            Triple("tasks", "Tasks", Icons.Default.List),
+            Triple("activity", "Activity", Icons.Default.Notifications),
+            Triple("settings", "Settings", Icons.Default.Settings)
+        )
+        val page: @Composable () -> Unit = {
+            // A short cross-fade when the tab or the sub-screen changes.
+            androidx.compose.animation.Crossfade(
+                targetState = (sub ?: tab),
+                animationSpec = if (animationsOn) Motion.short() else androidx.compose.animation.core.tween(0),
+                label = "anya-page"
+            ) { pageId ->
+                when {
+                    pageId == "privacy" -> PrivacyScreen(onBack = { onTab(tab) })
+                    pageId == "permissions" -> PermissionsScreen(onBack = { onTab(tab) })
+                    pageId == "tasks" -> com.anyaagent.app.ui.TasksScreen(tick)
+                    pageId == "activity" -> com.anyaagent.app.ui.ActivityScreen(tick)
+                    pageId == "settings" -> SettingsScreen(
+                        prefs = prefs,
+                        secure = secure,
+                        router = router,
+                        onBack = null,
+                        onOpenPrivacy = { onSub("privacy") },
+                        onOpenPermissions = { onSub("permissions") }
+                    )
+                    else -> HomeScreen(
+                        onSend = onSend,
+                        onListen = onListen,
+                        onConfirm = onConfirm,
+                        onCancelPending = onCancelPending
+                    )
                 }
             }
-        ) { padding ->
-            androidx.compose.foundation.layout.Box(
-                modifier = androidx.compose.ui.Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-            ) {
-                // A short cross-fade when the tab or the sub-screen changes.
-                androidx.compose.animation.Crossfade(
-                    targetState = (sub ?: tab),
-                    animationSpec = androidx.compose.animation.core.tween(180),
-                    label = "anya-page"
-                ) { page ->
-                    when {
-                        page == "privacy" -> PrivacyScreen(onBack = { onTab(tab) })
-                        page == "permissions" -> PermissionsScreen(
-                            onBack = { onTab(tab) },
-                            onAskPhone = onAskPhone
-                        )
-                        page == "tasks" -> com.anyaagent.app.ui.TasksScreen(tick)
-                        page == "activity" -> com.anyaagent.app.ui.ActivityScreen(tick)
-                        page == "settings" -> SettingsScreen(
-                            prefs = prefs,
-                            secure = secure,
-                            router = router,
-                            onBack = null,
-                            onOpenPrivacy = { onSub("privacy") },
-                            onOpenPermissions = { onSub("permissions") }
-                        )
-                        else -> HomeScreen(
-                            onSend = onSend,
-                            onListen = onListen,
-                            onConfirm = onConfirm,
-                            onCancelPending = onCancelPending
-                        )
+        }
+
+        // Phone: bottom NavigationBar. Wide window (tablet / foldable unfolded): a
+        // NavigationRail on the side, the same four destinations.
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            modifier = androidx.compose.ui.Modifier.fillMaxSize()
+        ) {
+            if (maxWidth >= 600.dp) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                ) {
+                    androidx.compose.material3.NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        tabs.forEach { (id, label, icon) ->
+                            androidx.compose.material3.NavigationRailItem(
+                                selected = tab == id && sub == null,
+                                onClick = { onTab(id) },
+                                icon = {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = if (tab == id) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                label = {
+                                    androidx.compose.material3.Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
                     }
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    ) { page() }
+                }
+            } else {
+                androidx.compose.material3.Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    bottomBar = {
+                        androidx.compose.material3.NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            tonalElevation = 0.dp
+                        ) {
+                            tabs.forEach { (id, label, icon) ->
+                                NavigationBarItem(
+                                    selected = tab == id && sub == null,
+                                    onClick = { onTab(id) },
+                                    icon = {
+                                        androidx.compose.material3.Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (tab == id) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    label = {
+                                        androidx.compose.material3.Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (tab == id) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                ) { padding ->
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier
+                            .padding(padding)
+                            .fillMaxSize()
+                    ) { page() }
                 }
             }
         }
@@ -368,5 +406,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         AgentForegroundService.run(context, text)
+    }
+
+    companion object {
+        /** Sent by the Quick Settings tile when its background FGS start was refused. */
+        const val EXTRA_START_LISTENING = "com.anyaagent.app.START_LISTENING"
     }
 }

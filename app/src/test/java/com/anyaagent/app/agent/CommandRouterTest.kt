@@ -104,6 +104,30 @@ class CommandRouterTest {
     }
 
     @Test
+    fun playSongWorksWithTheVerbFirst() {
+        // "play parvati song" — the verb first form was missing, so the request went to
+        // the slow model loop instead of the one-step YouTube search.
+        assertEquals(Intent.YouTubeSearch("parvati"), local("play parvati song"))
+        assertEquals(Intent.YouTubeSearch("parvati"), local("parvati song play karo"))
+        assertEquals(Intent.YouTubeSearch("kesariya"), local("bajao kesariya"))
+    }
+
+    @Test
+    fun followUpTapsTheRightResultRow() {
+        // "pehla wala lagao" / "iske neeche wala" point at the result list already on screen.
+        com.anyaagent.app.core.LastResult.clear()
+        assertNull(local("pehla wala video lagao"))   // no list on screen yet
+
+        com.anyaagent.app.core.LastResult.markList("chalrey chalrey")
+        assertEquals(Intent.TapResult(0), local("pehla wala video lagao"))
+        assertEquals(Intent.TapResult(1), local("doosra video lagao"))
+        assertEquals(Intent.TapResult(0), local("iske neeche wala video lagao"))
+        com.anyaagent.app.core.LastResult.tapped(0)
+        assertEquals(Intent.TapResult(1), local("iske neeche wala video lagao"))
+        com.anyaagent.app.core.LastResult.clear()
+    }
+
+    @Test
     fun shortGreetingAloneIsChitChat() {
         assertTrue(CommandRouter.isChitChat("hi"))
         assertTrue(CommandRouter.isChitChat("hello"))

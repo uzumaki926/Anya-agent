@@ -24,6 +24,16 @@ object Prompts {
         {"op":"wa_send","to":"name_or_number","text":"..."}
         {"op":"call","to":"name_or_number"}
 
+        Tools (same names as the tool list; "click"/"type" still work):
+        {"op":"read_screen"} | {"op":"look_at_screen"} | {"op":"getrox"}
+        {"op":"tap","id":N} | {"op":"tap","label":"..."}
+        {"op":"type_text","id":N,"text":"..."} | {"op":"type_text","label":"...","text":"..."}
+        {"op":"scroll","dir":"up|down"} | {"op":"swipe","direction":"up|down|left|right"}
+        {"op":"wait_for_text","text":"..."} | {"op":"scroll_to_text","text":"..."}
+        {"op":"web_search","query":"..."}   (internet par search kholta hai)
+        getrox = the context: last conversation turns, the last result list, remembered facts.
+        Use getrox when the user says "iska", "wahi", "phir se" and you are not sure what they mean.
+
         Screen lines look like: [3]>btn"Send"   (> clickable, * text field, ~ scrollable)
 
         Rules:
@@ -85,6 +95,11 @@ object Prompts {
         not giving a task. Reply in ONE short line, in the user's language.
         No lists, no tools, no questions back unless asked.
     """.trimIndent()
+
+    /** Adds the remembered "About you" facts to a chat-style system prompt. */
+    fun withUserMemory(system: String, note: String?): String =
+        if (note.isNullOrBlank()) system
+        else system.trimEnd() + "\n\nABOUT THE USER (remembered; use only when relevant): " + note.trim().take(300)
 
     /**
      * The fast decision call (Freefall's "is the step done?"): one word back, cheap model,

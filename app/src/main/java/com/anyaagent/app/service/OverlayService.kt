@@ -73,6 +73,15 @@ class OverlayService : Service() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /** Visible window bounds (API 30+): accounts for gesture bars, cutouts and foldables. */
+    private fun windowBounds(): android.graphics.Rect = runCatching {
+        (getSystemService(WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+    }.getOrDefault(
+        android.graphics.Rect(
+            0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels
+        )
+    )
+
     private fun rounded(color: Int, radiusDp: Int = 18, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -165,13 +174,14 @@ class OverlayService : Service() {
             } else {
                 WindowManager.LayoutParams.TYPE_PHONE
             },
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            // No FLAG_LAYOUT_NO_LIMITS on Android 11+: it draws the bubble over the
+            // status bar / camera cutout and makes it easy to lose off-screen.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(10)
-            y = resources.displayMetrics.heightPixels / 3
+            y = windowBounds().height() / 3
         }
 
         var initialX = 0
@@ -198,9 +208,9 @@ class OverlayService : Service() {
                     val dy = (event.rawY - touchY).toInt()
                     if (kotlin.math.abs(dx) > 12 || kotlin.math.abs(dy) > 12) moved = true
                     // Keep the bubble reachable: never let a drag push it off the screen.
-                    val metrics = resources.displayMetrics
-                    val maxX = (metrics.widthPixels - column.width).coerceAtLeast(0)
-                    val maxY = (metrics.heightPixels - column.height).coerceAtLeast(0)
+                    val bounds = windowBounds()
+                    val maxX = (bounds.width() - column.width).coerceAtLeast(0)
+                    val maxY = (bounds.height() - column.height).coerceAtLeast(0)
                     layout.x = (initialX + dx).coerceIn(0, maxX)
                     layout.y = (initialY + dy).coerceIn(0, maxY)
                     runCatching { windowManager?.updateViewLayout(column, layout) }
@@ -224,7 +234,13 @@ class OverlayService : Service() {
 
         root = column
         params = layout
-        runCatching { windowManager?.addView(column, layout) }
+        val added = runCatching { windowManager?.addView(column, layout) }.isSuccess
+        if (!added) {
+            // Overlay permission revoked, or Android refused the window (e.g. foldable
+            // resize). Don't leave a windowless service running: Android 15+ only grants
+            // the background foreground-service exemption while this window is visible.
+            stopSelf()
+        }
     }
 
     private fun panelButton(label: String, onClick: () -> Unit): TextView =

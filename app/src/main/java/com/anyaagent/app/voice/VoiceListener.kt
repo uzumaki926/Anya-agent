@@ -62,6 +62,8 @@ class VoiceListener(
     fun start() {
         // Offline model downloaded? Then use it: it hears Hinglish better and stops by itself
         languageAttempt = 0
+        recoverTries = 0
+        errorStreak = 0
         startWith(languages.first())
     }
 
@@ -145,6 +147,7 @@ class VoiceListener(
                 override fun onResults(results: Bundle?) {
                     listening = false
                     recoverTries = 0
+                    errorStreak = 0
                     val candidates = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         .orEmpty()

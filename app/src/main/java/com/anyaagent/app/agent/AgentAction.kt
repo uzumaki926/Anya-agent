@@ -21,6 +21,21 @@ sealed interface AgentAction {
     data class Stop(val reason: String) : AgentAction
     data object Enter : AgentAction
     data object ReadScreen : AgentAction
+
+    /** look_at_screen: take a screenshot on purpose and look at it on the next step. */
+    data object LookAtScreen : AgentAction
+
+    /** getrox: the conversation context (last turns, last result list, remembered facts). */
+    data object GetContext : AgentAction
+
+    /** wait_for_text: ruko jab tak ye text screen par na aa jaye (Rox: screenWaitForText). */
+    data class WaitForText(val text: String, val timeoutMs: Int = 4000) : AgentAction
+
+    /** scroll_to_text: scroll karte jao jab tak ye text na mil jaye (Rox: screenScrollToText). */
+    data class ScrollToText(val text: String, val maxScrolls: Int = 4) : AgentAction
+
+    /** web_search: internet par search kholo (Rox ka performSearch). */
+    data class WebSearch(val query: String) : AgentAction
     data class SmsRead(val filter: String) : AgentAction
     data class SmsSend(val to: String, val text: String) : AgentAction
     data class WaSend(val to: String, val text: String) : AgentAction
@@ -76,6 +91,11 @@ sealed interface AgentAction {
         is Call -> "call ${to}"
         is TapLabel -> "tap \"$label\""
         is TypeLabel -> "type \"$text\" in \"$label\""
+        LookAtScreen -> "look at screen"
+        GetContext -> "get context"
+        is WaitForText -> "wait for \"$text\""
+        is ScrollToText -> "scroll to \"$text\""
+        is WebSearch -> "search the web for \"$query\""
     }
 
     /**
@@ -207,7 +227,28 @@ object ActionParser {
             "ask", "question" -> AgentAction.Ask(json.optString("question").ifBlank { say })
             "done", "finish" -> AgentAction.Done(json.optString("text").ifBlank { say })
             "enter", "ime_enter" -> AgentAction.Enter
-            "read_screen", "read" -> AgentAction.ReadScreen
+            "read_screen", "read", "readscreentool", "read_screen_tool" -> AgentAction.ReadScreen
+            "look_at_screen", "lookatscreen", "lookatscreentool", "screenshot", "look" -> AgentAction.LookAtScreen
+            "getrox", "get_context", "getcontext", "context", "memory" -> AgentAction.GetContext
+            "wait_for_text", "waitfortext", "wait_text" -> AgentAction.WaitForText(
+                json.optString("text"),
+                json.optInt("timeout", json.optInt("timeout_ms", 4000)).coerceIn(500, 15000)
+            )
+            "web_search", "websearch", "search_web", "google" -> AgentAction.WebSearch(
+                json.optString("query").ifBlank { json.optString("text") }
+            )
+            "scroll_to_text", "scrolltotext", "find_scroll" -> AgentAction.ScrollToText(
+                json.optString("text"),
+                json.optInt("max", json.optInt("max_scrolls", 4)).coerceIn(1, 12)
+            )
+            "taptool", "tap_tool" -> if (json.optString("label").isNotBlank()) AgentAction.TapLabel(json.optString("label")) else AgentAction.Tap(idOf(json))
+            "typetexttool", "typetext", "type_text_tool" ->
+                if (json.optString("label").isNotBlank())
+                    AgentAction.TypeLabel(json.optString("label"), json.optString("text"))
+                else
+                    AgentAction.TypeText(idOf(json), json.optString("text"))
+            "scrolltool", "scroll_tool" -> AgentAction.Scroll(json.optString("direction", json.optString("dir", "down")))
+            "swipetool", "swipe_tool" -> AgentAction.Swipe(json.optString("direction", json.optString("dir", "up")))
             "sms_read" -> AgentAction.SmsRead(json.optString("filter", "latest"))
             "sms_send" -> AgentAction.SmsSend(json.optString("to"), json.optString("text"))
             "wa_send", "whatsapp_send" -> AgentAction.WaSend(json.optString("to"), json.optString("text"))

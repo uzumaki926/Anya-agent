@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +29,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,9 +58,14 @@ private data class ProviderInfo(
 
 private val PROVIDERS = listOf(
     ProviderInfo(
-        "zai", "Z.ai GLM (free)",
-        "z.ai se free key · glm-4.7-flash (text), glm-4.6v-flash (screenshot)",
-        "https://z.ai/manage-apikey/apikey-list"
+        "kilo", "Kilo AI Gateway (free, no key)",
+        "koi key/signup nahi · Nemotron Super VL (text + screenshot)",
+        "https://ai-gateway.kilo.ai"
+    ),
+    ProviderInfo(
+        "grexlabs", "GrexLabs (India, free, no key)",
+        "koi key/signup nahi · DeepSeek V4 :free",
+        "https://www.grexlabs.in"
     ),
     ProviderInfo(
         "gemini", "Google Gemini", "aistudio.google.com se free key",
@@ -71,9 +81,26 @@ private val PROVIDERS = listOf(
         "https://dash.cloudflare.com/profile/api-tokens"
     ),
     ProviderInfo(
+        "deepseek", "DeepSeek", "platform.deepseek.com se key (paid, bahut sasta)",
+        "https://platform.deepseek.com/api_keys"
+    ),
+    ProviderInfo(
         "openrouter", "OpenRouter", "openrouter.ai se free key",
         "https://openrouter.ai/keys"
     )
+)
+
+/** Settings sections, in the order they appear in the tab row. */
+private val SECTIONS = listOf(
+    "models" to "Models",
+    "behaviour" to "Behaviour",
+    "session" to "Session",
+    "voice" to "Voice",
+    "search" to "Search (Tavily)",
+    "autoreply" to "Auto reply",
+    "permissions" to "Permissions",
+    "doctor" to "Doctor",
+    "about" to "About and GitHub"
 )
 
 @Composable
@@ -87,62 +114,35 @@ fun SettingsScreen(
 ) {
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
+    // Read here, at the top of the screen: a switch flips at once (before this, only the
+    // Models section read `refresh`, so a toggle in Behaviour stayed stale until you
+    // left the screen and came back).
+    val refreshTick = refresh
     var section by remember { mutableStateOf("models") }
-    var menuOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AnyaBg)
+            .widthIn(max = 640.dp)
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(LocalSpacing.current.md)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = AnyaInk)
-                }
-            } else {
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                text = "Settings",
-                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-                color = AnyaInk,
-                modifier = Modifier.weight(1f)
-            )
-            androidx.compose.foundation.layout.Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    androidx.compose.material3.Icon(
-                        Icons.Default.Menu,
-                        contentDescription = "Sections",
-                        tint = AnyaInk
-                    )
-                }
-                androidx.compose.material3.DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false }
-                ) {
-                    listOf(
-                        "models" to "Models",
-                        "behaviour" to "Behaviour",
-                        "session" to "Session",
-                        "voice" to "Voice",
-                        "search" to "Search (Tavily)",
-                        "autoreply" to "Auto reply",
-                        "permissions" to "Permissions",
-                        "doctor" to "Doctor",
-                        "about" to "About and GitHub"
-                    ).forEach { (id, label) ->
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(if (section == id) "• $label" else label) },
-                            onClick = {
-                                section = id
-                                menuOpen = false
-                            }
-                        )
-                    }
-                }
+        AnyaTopBar(title = "Settings", onBack = onBack)
+
+        // Sections are tabs now: which one is open is visible at a glance, and nothing is
+        // hidden behind a menu button.
+        androidx.compose.material3.ScrollableTabRow(
+            selectedTabIndex = SECTIONS.indexOfFirst { it.first == section }.coerceAtLeast(0),
+            edgePadding = LocalSpacing.current.xs,
+            containerColor = MaterialTheme.colorScheme.background
+        ) {
+            SECTIONS.forEach { (id, label) ->
+                androidx.compose.material3.Tab(
+                    selected = section == id,
+                    onClick = { section = id },
+                    text = { Text(label, style = MaterialTheme.typography.labelLarge) }
+                )
             }
         }
 
@@ -185,11 +185,6 @@ fun SettingsScreen(
             checked = prefs.overlayBubble
         ) { prefs.overlayBubble = it; refresh++ }
         ToggleRow(
-            title = "Dry run",
-            body = "Anya plans the task and says the plan, but never taps the screen. Good for a first try.",
-            checked = prefs.dryRun
-        ) { prefs.dryRun = it; refresh++ }
-        ToggleRow(
             title = "Block screenshots on secret screens",
             body = "On: no screenshot is taken while a password field is visible. Off: a screenshot may be sent when a password field is on screen. Banking, UPI and password-manager apps are never captured either way.",
             checked = prefs.strictPrivacy
@@ -198,8 +193,8 @@ fun SettingsScreen(
         Text(
             text = if (prefs.taskTokenBudget == 0) "Token budget: no limit" else "Token budget: ${prefs.taskTokenBudget} per task",
             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = AnyaInk,
-            modifier = Modifier.padding(top = 12.dp)
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(top = LocalSpacing.current.sm)
         )
         androidx.compose.material3.Slider(
             value = prefs.taskTokenBudget.toFloat(),
@@ -212,8 +207,8 @@ fun SettingsScreen(
         Text(
             text = "When the budget runs out Anya stops cleanly instead of leaving work half done. A smaller budget spends less but a long task may stop early.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted,
-            modifier = Modifier.padding(bottom = 4.dp)
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
         )
         }
 
@@ -232,17 +227,69 @@ fun SettingsScreen(
             colors = androidx.compose.material3.TextFieldDefaults.colors(
                 focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                 unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                focusedIndicatorColor = AnyaAccent,
-                unfocusedIndicatorColor = AnyaMuted
+                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
             ),
             modifier = Modifier.fillMaxWidth()
         )
         Button(
             onClick = { AppState.clearMessages() },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp)
+            shape = MaterialTheme.shapes.medium
         ) {
             Text("Clear chat")
+        }
+
+        // Backup: settings + recipes, encrypted with a passphrase you choose. API keys
+        // are never in the file.
+        var backupPass by remember { mutableStateOf("") }
+        var backupMessage by remember { mutableStateOf("") }
+        val ctx = LocalContext.current
+        val pickBackup = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                backupMessage = runCatching {
+                    com.anyaagent.app.core.Backup.importFrom(ctx, uri, backupPass)
+                }.getOrElse { "Import nahi hua: ${it.message ?: "file galat hai"}" }
+                refresh++
+            }
+        }
+        Text(
+            text = "Backup (settings + recipes)",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(top = LocalSpacing.current.md)
+        )
+        androidx.compose.material3.OutlinedTextField(
+            value = backupPass,
+            onValueChange = { backupPass = it },
+            label = { Text("[ Passphrase — yaad rakhna ]") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(
+                enabled = backupPass.length >= 4,
+                onClick = {
+                    backupMessage = runCatching {
+                        val file = com.anyaagent.app.core.Backup.exportFile(ctx, backupPass)
+                        com.anyaagent.app.core.Backup.share(ctx, file)
+                        "Backup file bana di — share karke kahin bhi rakh lo."
+                    }.getOrElse { "Backup nahi bana: ${it.message}" }
+                }
+            ) { Text("Backup banao") }
+            TextButton(
+                enabled = backupPass.length >= 4,
+                onClick = { pickBackup.launch(arrayOf("*/*")) }
+            ) { Text("Import karo") }
+        }
+        if (backupMessage.isNotEmpty()) {
+            Text(
+                text = backupMessage,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         // Online voice: phone TTS is the default, these need a free key.
@@ -251,67 +298,23 @@ fun SettingsScreen(
         GroupDivider()
         if (section == "voice") {
         SectionHeader("Voice")
-        val voiceCtx = androidx.compose.ui.platform.LocalContext.current
-        val dlProgress by com.anyaagent.app.voice.ModelDownload.progress.collectAsState()
-        val dlFinished by com.anyaagent.app.voice.ModelDownload.finished.collectAsState()
-        val wakeReady = com.anyaagent.app.voice.WakeWord.isReady(voiceCtx)
-
-        // One message per finished download, then it is cleared so it is shown once.
-        val wakeResult = dlFinished[com.anyaagent.app.voice.ModelDownload.WAKE]
-        androidx.compose.runtime.LaunchedEffect(wakeResult) {
-            if (wakeResult != null) {
-                android.widget.Toast.makeText(
-                    voiceCtx,
-                    if (wakeResult) "Hey Anya installed ✓ — say \"Hey Anya\"" else "Wake word download failed",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-                if (wakeResult && prefs.wakeWordEnabled) {
-                    com.anyaagent.app.service.AgentForegroundService.wake(voiceCtx, true)
-                }
-                com.anyaagent.app.voice.ModelDownload.clearFinished(com.anyaagent.app.voice.ModelDownload.WAKE)
-                refresh++
-            }
-        }
-
-        ToggleRow(
-            title = "Hey Anya (wake word)",
-            body = when {
-                wakeReady -> if (com.anyaagent.app.service.AgentForegroundService.running)
-                    "Listening for \"Hey Anya\" now. Stays on while Anya's service is running; the mic closes 30 s after a command or on \"sleep\"."
-                else
-                    "Model installed. Turn it on — it listens while Anya's service is running (open Anya once after a reboot)."
-                dlProgress[com.anyaagent.app.voice.ModelDownload.WAKE] != null ->
-                    "Downloading wake word model… ${dlProgress[com.anyaagent.app.voice.ModelDownload.WAKE]}%"
-                else -> "Needs a 17 MB model. Turning it on downloads it once. Keeps the mic open — battery."
-            },
-            checked = prefs.wakeWordEnabled,
-            onChange = { on ->
-                prefs.wakeWordEnabled = on
-                if (on) {
-                    if (com.anyaagent.app.voice.WakeWord.isReady(voiceCtx)) {
-                        com.anyaagent.app.service.AgentForegroundService.wake(voiceCtx, true)
-                    } else {
-                        com.anyaagent.app.voice.ModelDownload.start(
-                            voiceCtx, com.anyaagent.app.voice.ModelDownload.WAKE
-                        )
-                    }
-                } else {
-                    com.anyaagent.app.service.AgentForegroundService.wake(voiceCtx, false)
-                }
-                refresh++
-            }
-        )
-
         Text(
-            "Speech recognition uses the phone's own recogniser (en-IN, then hi-IN). There is no offline speech model: the 305 MB one understood only English, so it was removed.",
+            "Wake word (\"Hey Anya\") was removed together with the 350 MB sherpa-onnx model. " +
+                "Speak with the mic button, the floating bubble or the Quick Settings tile.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(LocalSpacing.current.sm))
+        Text(
+            "Speech recognition uses the phone's own recogniser online (en-IN, then hi-IN). No offline speech model is bundled — that keeps the app small instead of ~350 MB.",
+            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(LocalSpacing.current.sm))
         Text(
             "Call answering: the notification's Answer / Decline buttons work always. Voice answer works only while Anya is open — Android 14+ does not let a background app open the microphone.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         listOf(
             "system" to "Phone voice",
@@ -325,7 +328,7 @@ fun SettingsScreen(
             }) {
                 Text(
                     (if (prefs.ttsProvider == id) "✓ " else "   ") + label,
-                    color = if (prefs.ttsProvider == id) AnyaAccent else AnyaInk
+                    color = if (prefs.ttsProvider == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -338,8 +341,8 @@ fun SettingsScreen(
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
                     focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                     unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = AnyaAccent,
-                    unfocusedIndicatorColor = AnyaMuted
+                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
             modifier = Modifier.fillMaxWidth()
         )
@@ -353,7 +356,7 @@ fun SettingsScreen(
         Text(
             text = "Free keys: voicerss.org · console.cloud.google.com (Text-to-Speech) · elevenlabs.io",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // Device care: MIUI / Vivo kill background apps unless these are set.
@@ -377,14 +380,14 @@ fun SettingsScreen(
                 Text(
                     "No one added yet.",
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = AnyaMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             people.forEach { who ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         who,
-                        color = AnyaInk,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = {
@@ -410,7 +413,7 @@ fun SettingsScreen(
             Text(
                 "Anya says: \"" + com.anyaagent.app.core.AutoReply.TEXT + "\"",
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = AnyaMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -425,8 +428,8 @@ fun SettingsScreen(
             colors = androidx.compose.material3.TextFieldDefaults.colors(
                 focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                 unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                focusedIndicatorColor = AnyaAccent,
-                unfocusedIndicatorColor = AnyaMuted
+                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
             ),
             modifier = Modifier.fillMaxWidth()
         )
@@ -440,7 +443,7 @@ fun SettingsScreen(
         Text(
             text = "Free key at tavily.com. Answers are kept for 6 hours, then deleted.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         }
 
@@ -461,39 +464,37 @@ fun SettingsScreen(
                 "Notifications" to androidx.core.app.NotificationManagerCompat.from(doctorCtx).areNotificationsEnabled(),
                 "Display over other apps" to android.provider.Settings.canDrawOverlays(doctorCtx),
                 "Notification access" to notifAccess,
-                "An API key is set" to router.hasAnyKey(),
-                "Hey Anya model" to com.anyaagent.app.voice.WakeWord.isReady(doctorCtx),
-                "Dry run is on" to prefs.dryRun
+                "A model provider is available (Kilo/GrexLabs need no key)" to router.hasAnyKey(),
             )
             rows.forEach { (label, ok) ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = LocalSpacing.current.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         if (ok) "✓" else "✕",
-                        color = if (ok) AnyaAccent else AnyaDanger,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(LocalSpacing.current.sm))
                     Text(
                         label,
-                        color = if (ok) AnyaInk else AnyaMuted,
+                        color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(LocalSpacing.current.sm))
             Text(
                 "Skills: " + com.anyaagent.app.core.Skills.count(doctorCtx) + " loaded (JSON files in the app's files/skills folder)",
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = AnyaMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(LocalSpacing.current.xs))
             Text(
                 "Missing something? Permissions, Models, Voice and Behaviour sections have the switches.",
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = AnyaMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -503,28 +504,28 @@ fun SettingsScreen(
             val aboutCtx = androidx.compose.ui.platform.LocalContext.current
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = AnyaSurface),
-                shape = RoundedCornerShape(14.dp)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                shape = MaterialTheme.shapes.medium
             ) {
-                Column(Modifier.padding(14.dp)) {
+                Column(Modifier.padding(LocalSpacing.current.md)) {
                     Text(
                         "AnyaAgent ${com.anyaagent.app.BuildConfig.VERSION_NAME}",
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                        color = AnyaInk
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(LocalSpacing.current.xs))
                     Text(
                         "Open source, MIT licence. The code, issues and release notes are on GitHub.",
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = AnyaMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(LocalSpacing.current.sm))
                     Text(
                         "github.com/uzumaki926/turbo-spork",
                         style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                        color = AnyaMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(LocalSpacing.current.sm))
                     Button(
                         onClick = {
                             runCatching {
@@ -537,15 +538,15 @@ fun SettingsScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = MaterialTheme.shapes.medium
                     ) { Text("Open on GitHub") }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(LocalSpacing.current.sm))
             Text(
                 "Privacy policy, permissions and the debug file are in the Permissions section.",
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = AnyaMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -568,7 +569,7 @@ fun SettingsScreen(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp)
+            shape = MaterialTheme.shapes.medium
         ) {
             Text("Share debug file")
         }
@@ -576,8 +577,8 @@ fun SettingsScreen(
         Text(
             text = "Keys are encrypted in the Android Keystore. The app never sends a key to its own server — every call goes straight to the provider.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted,
-            modifier = Modifier.padding(top = 16.dp, bottom = 30.dp)
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.md)
         )
         }
 
@@ -602,26 +603,33 @@ private fun ProviderCard(
 
     val savedMask = secure.masked(info.id)
     val enabled = prefs.enabled(info.id)
+    // Purani key ka model khaali ho to screen khulte hi ek free model chun lo.
+    androidx.compose.runtime.LaunchedEffect(info.id, savedMask) {
+        if (savedMask.isNotEmpty() && prefs.model(info.id).isBlank()) {
+            val picked = router.autoPickModel(info.id)
+            if (picked != null) modelText = picked
+        }
+    }
     val context = LocalContext.current
     var accountId by remember(info.id) { mutableStateOf(prefs.cloudflareAccountId) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp)
+            .padding(vertical = LocalSpacing.current.sm)
     ) {
-        Column(Modifier.padding(horizontal = 0.dp, vertical = 2.dp)) {
+        Column(Modifier.padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = info.title,
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                        color = AnyaInk
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (savedMask.isNotEmpty()) "key: $savedMask" else info.hint,
                         style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                        color = if (savedMask.isNotEmpty()) AnyaAccent else AnyaMuted
+                        color = if (savedMask.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(checked = enabled, onCheckedChange = {
@@ -633,18 +641,23 @@ private fun ProviderCard(
             androidx.compose.material3.TextField(
                 value = keyText,
                 onValueChange = { keyText = it },
-                label = { Text("[ API key ]") },
+                label = {
+                    Text(
+                        if (info.id == "kilo" || info.id == "grexlabs") "[ API key (optional) ]"
+                        else "[ API key ]"
+                    )
+                },
                 singleLine = true,
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
                     focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                     unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = AnyaAccent,
-                    unfocusedIndicatorColor = AnyaMuted
+                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
+                    .padding(top = LocalSpacing.current.sm)
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -659,20 +672,33 @@ private fun ProviderCard(
                             )
                         )
                     }
-                }) { Text("Key lo", color = AnyaAccentSoft) }
+                }) {
+                    Text(
+                        if (info.id == "kilo" || info.id == "grexlabs") "Details" else "Key lo",
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
                 TextButton(
                     onClick = {
                         secure.put(info.id, keyText)
                         keyText = ""
                         message = "Saved"
                         onChanged()
+                        // Key ke saath model bhi khud chun lo — user ko model id likhna nahi padega.
+                        scope.launch {
+                            val picked = router.autoPickModel(info.id)
+                            if (picked != null) {
+                                modelText = picked
+                                message = "Saved · model: $picked"
+                            }
+                        }
                     }
                 ) { Text("Save key") }
                 if (savedMask.isNotEmpty()) {
                     TextButton(onClick = {
                         secure.clear(info.id)
                         onChanged()
-                    }) { Text("Hatao", color = AnyaDanger) }
+                    }) { Text("Hatao", color = MaterialTheme.colorScheme.error) }
                 }
             }
 
@@ -689,35 +715,20 @@ private fun ProviderCard(
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
                     focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                     unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = AnyaAccent,
-                    unfocusedIndicatorColor = AnyaMuted
+                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            if (info.id == "zai") {
-                var baseUrl by remember(info.id) { mutableStateOf(prefs.customBaseUrl(info.id)) }
-                androidx.compose.material3.TextField(
-                    value = baseUrl,
-                    onValueChange = {
-                        baseUrl = it
-                        prefs.setCustomBaseUrl(info.id, it.trim())
-                        onChanged()
-                    },
-                    label = { Text("Base URL (khaali = default)") },
-                    placeholder = { Text("https://api.z.ai/api/paas/v4") },
-                    singleLine = true,
-                colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = AnyaAccent,
-                    unfocusedIndicatorColor = AnyaMuted
-                ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+            // Advanced: model id, model list. Normal use needs only the key — Anya picks
+            // a model herself (like Rox: key daalo, kaam shuru).
+            var advanced by remember(info.id) { mutableStateOf(false) }
+            TextButton(onClick = { advanced = !advanced }) {
+                Text(if (advanced) "Advanced band karo" else "Advanced (model chuno)")
             }
-
+            if (advanced) {
             androidx.compose.material3.TextField(
                 value = modelText,
                 onValueChange = {
@@ -730,8 +741,8 @@ private fun ProviderCard(
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
                     focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                     unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = AnyaAccent,
-                    unfocusedIndicatorColor = AnyaMuted
+                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -744,7 +755,7 @@ private fun ProviderCard(
                 Text(
                     text = "aaj: ${router.requestsToday(info.id)} request",
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = AnyaMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(
                     enabled = !working && savedMask.isNotEmpty(),
@@ -756,8 +767,11 @@ private fun ProviderCard(
                             working = false
                             message = result.fold(
                                 onSuccess = { list ->
-                                    models = list.take(14)
-                                    if (list.isEmpty()) "no models found" else "${list.size} models"
+                                    // OpenRouter lists 400+ models; the free ones are the ones
+                                    // this app can actually use with a free key.
+                                    models = if (info.id == "openrouter") list.filter { it.endsWith(":free") } else list
+                                    if (list.isEmpty()) "no models found"
+                                    else "${models.size} models" + if (info.id == "openrouter") " (free)" else ""
                                 },
                                 onFailure = { it.message ?: "could not load the list" }
                             )
@@ -770,7 +784,7 @@ private fun ProviderCard(
                 Text(
                     text = message,
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = AnyaMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
@@ -782,15 +796,14 @@ private fun ProviderCard(
                     Text(
                         text = id,
                         style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                        color = AnyaAccentSoft
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
             }
+            }
         }
     }
-}
-
-@Composable
+}@Composable
 private fun ToggleRow(
     title: String,
     body: String,
@@ -800,26 +813,26 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .padding(vertical = LocalSpacing.current.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.padding(0.dp),
+            modifier = Modifier.padding(LocalSpacing.current.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                    color = AnyaInk
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = body,
                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                    color = AnyaMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(LocalSpacing.current.sm))
             Switch(checked = checked, onCheckedChange = onChange)
         }
     }
@@ -834,17 +847,17 @@ private fun SectionHeader(title: String) {
     Text(
         text = title.uppercase(),
         style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-        color = AnyaMuted,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp),
-        modifier = Modifier.padding(top = 24.dp, bottom = 2.dp)
+        modifier = Modifier.padding(top = LocalSpacing.current.lg, bottom = LocalSpacing.current.xs)
     )
 }
 
 @Composable
 private fun GroupDivider() {
     androidx.compose.material3.HorizontalDivider(
-        color = AnyaMuted.copy(alpha = 0.18f),
-        thickness = 1.dp,
-        modifier = Modifier.padding(top = 8.dp)
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+        thickness = Dimens.divider,
+        modifier = Modifier.padding(top = LocalSpacing.current.sm)
     )
 }

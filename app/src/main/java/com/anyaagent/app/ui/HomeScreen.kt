@@ -1,5 +1,8 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,10 +62,15 @@ fun HomeScreen(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val recipes = remember { com.anyaagent.app.core.RecipeStore(ctx) }
     var askWhy by remember { mutableStateOf(false) }
+    val online = rememberOnline()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     if (feedback != null) {
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { },
+            onDismissRequest = {
+                AppState.clearFeedback()
+                askWhy = false
+            },
             title = {
                 Text(if (askWhy) "Kya galat hua?" else "Kaam ho gaya?")
             },
@@ -121,45 +129,54 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AnyaBg)
+            .background(MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Anya",
-                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-                color = AnyaInk
+        AnyaTopBar(title = "Anya", subtitle = statusWord(status))
+        if (status == AnyaStatus.THINKING || status == AnyaStatus.ACTING) {
+            androidx.compose.material3.LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = LocalSpacing.current.md),
+                color = MaterialTheme.colorScheme.primary
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = statusWord(status),
-                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = AnyaAccent
-            )
-            Spacer(Modifier.weight(1f))
         }
 
+        if (!online) {
+            androidx.compose.material3.Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = LocalSpacing.current.md)
+            ) {
+                Text(
+                    text = "Internet band hai — Anya tab tak jawab nahi de sakti.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(LocalSpacing.current.sm)
+                )
+            }
+        }
+
+        // Short screens get a smaller avatar so the chat still has room.
+        val shortScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 640
         AnyaAvatar(
             status = status,
-            size = 150.dp,
+            size = if (shortScreen) Dimens.avatarSmall else Dimens.avatarLarge,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .padding(top = 4.dp)
+                .padding(top = LocalSpacing.current.xs)
         )
 
         Text(
             text = caption.ifBlank { statusHint(status) },
             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = if (status == AnyaStatus.ERROR) AnyaDanger else AnyaMuted,
+            color = if (status == AnyaStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 6.dp)
+                .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)
         )
 
         LazyColumn(
@@ -167,16 +184,16 @@ fun HomeScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = LocalSpacing.current.md),
+            verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
         ) {
             if (messages.isEmpty()) {
                 item {
                     Text(
                         text = "Speak or type — for example \"Open WhatsApp and message Riya that I am 10 minutes late\".",
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = AnyaMuted,
-                        modifier = Modifier.padding(top = 18.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = LocalSpacing.current.md)
                     )
                 }
             }
@@ -187,77 +204,99 @@ fun HomeScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                colors = CardDefaults.cardColors(containerColor = AnyaSurface)
+                    .animateContentSize(animationSpec = if (animationsEnabled(ctx)) Motion.medium() else androidx.compose.animation.core.tween(0))
+                    .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
             ) {
-                Column(Modifier.padding(12.dp)) {
+                Column(Modifier.padding(LocalSpacing.current.sm)) {
                     Text(
                         text = "Next step: ${pending!!.action.describe()}",
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = AnyaInk
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
+                            .padding(top = LocalSpacing.current.sm),
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = onCancelPending) {
-                            Text("Nahi", color = AnyaMuted)
+                            Text("Nahi", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = onConfirm) { Text("Yes, go ahead") }
+                        Spacer(Modifier.width(LocalSpacing.current.sm))
+                        Button(onClick = {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            onConfirm()
+                        }) { Text("Yes, go ahead") }
                     }
                 }
+            }
+        }
+
+        // Quick commands — one tap sends the command the router already knows.
+        androidx.compose.foundation.lazy.LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = LocalSpacing.current.sm
+            ),
+            horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
+        ) {
+            items(com.anyaagent.app.core.Presets.all) { preset ->
+                androidx.compose.material3.FilterChip(
+                    selected = false,
+                    onClick = { onSend(preset.command) },
+                    label = { Text(preset.label, style = MaterialTheme.typography.labelLarge) }
+                )
             }
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(LocalSpacing.current.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Ask Anya…", color = AnyaMuted) },
-                shape = RoundedCornerShape(24.dp),
+                placeholder = { Text("Ask Anya…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                shape = MaterialTheme.shapes.extraLarge,
                 maxLines = 4
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(LocalSpacing.current.sm))
             IconButton(
                 onClick = onListen,
                 modifier = Modifier
-                    .size(48.dp)
-                    .background(AnyaSurface, RoundedCornerShape(24.dp))
+                    .size(Dimens.touchTarget)
+                    .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.extraLarge)
             ) {
                 Icon(
                     painter = androidx.compose.ui.res.painterResource(
                         com.anyaagent.app.R.drawable.ic_mic
                     ),
                     contentDescription = "Speak",
-                    tint = AnyaAccent
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(LocalSpacing.current.xs))
             IconButton(
                 onClick = {
                     val text = input.trim()
                     if (text.isNotEmpty()) {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         input = ""
                         onSend(text)
                     }
                 },
                 modifier = Modifier
-                    .size(48.dp)
-                    .background(AnyaAccent, RoundedCornerShape(24.dp))
+                    .size(Dimens.touchTarget)
+                    .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraLarge)
             ) {
                 Icon(
                     imageVector = Icons.Default.Send,
                     contentDescription = "Send",
-                    tint = Color(0xFF04120E)
+                    tint = MaterialTheme.colorScheme.onPrimary
                 )
             }
         }
@@ -273,23 +312,18 @@ private fun MessageBubble(message: ChatMessage) {
     ) {
         Surface(
             color = when {
-                fromUser -> AnyaAccent.copy(alpha = 0.16f)
-                message.error -> AnyaDanger.copy(alpha = 0.14f)
-                else -> AnyaSurface
+                fromUser -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                message.error -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                else -> MaterialTheme.colorScheme.surfaceContainer
             },
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (fromUser) 16.dp else 4.dp,
-                bottomEnd = if (fromUser) 4.dp else 16.dp
-            ),
+            shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth(0.86f)
         ) {
-            Box(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Box(Modifier.padding(horizontal = LocalSpacing.current.sm, vertical = LocalSpacing.current.sm)) {
                 Text(
                     text = message.text,
                     style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                    color = if (message.error) AnyaDanger else AnyaInk
+                    color = if (message.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -312,4 +346,35 @@ private fun statusHint(status: AnyaStatus): String = when (status) {
     AnyaStatus.ACTING -> "Chal rahi hoon…"
     AnyaStatus.SPEAKING -> "Bata rahi hoon…"
     AnyaStatus.ERROR -> "Kuch theek nahi chala."
+}
+
+/**
+ * True while the phone has a working internet connection. The banner on Home shows the
+ * offline state, so the user knows why Anya is not answering instead of waiting.
+ */
+@Composable
+private fun rememberOnline(): Boolean {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var online by remember { mutableStateOf(isOnline(ctx)) }
+    androidx.compose.runtime.DisposableEffect(ctx) {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { online = true }
+            override fun onLost(network: android.net.Network) { online = isOnline(ctx) }
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                capabilities: android.net.NetworkCapabilities
+            ) { online = capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+    return online
+}
+
+private fun isOnline(ctx: android.content.Context): Boolean {
+    val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }

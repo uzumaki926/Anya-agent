@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,7 +41,7 @@ import kotlin.math.sin
 fun AnyaAvatar(
     status: AnyaStatus,
     modifier: Modifier = Modifier,
-    size: Dp = 168.dp
+    size: Dp = Dimens.avatarDefault
 ) {
     val transition = rememberInfiniteTransition(label = "anya")
     val breathe by transition.animateFloat(
@@ -70,14 +72,19 @@ fun AnyaAvatar(
         }
     }
 
+    // Colours are read here, in the composable, because the Canvas draw lambda is not
+    // @Composable and cannot call MaterialTheme.
+    val scheme = MaterialTheme.colorScheme
     val accent = when (status) {
-        AnyaStatus.LISTENING -> AnyaAccentSoft
-        AnyaStatus.THINKING -> Color(0xFF7FD4FF)
-        AnyaStatus.ACTING -> AnyaAccent
-        AnyaStatus.SPEAKING -> Color(0xFFFFD479)
-        AnyaStatus.ERROR -> AnyaDanger
-        AnyaStatus.IDLE -> AnyaAccent
+        AnyaStatus.LISTENING -> scheme.secondary
+        AnyaStatus.THINKING -> scheme.tertiary
+        AnyaStatus.ACTING -> scheme.primary
+        AnyaStatus.SPEAKING -> scheme.inversePrimary
+        AnyaStatus.ERROR -> scheme.error
+        AnyaStatus.IDLE -> scheme.primary
     }
+    val headColor = scheme.onSurface
+    val cutout = scheme.background
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
@@ -129,7 +136,7 @@ fun AnyaAvatar(
 
         // head
         drawOval(
-            color = AnyaInk,
+            color = headColor,
             topLeft = Offset(cx - r * 0.34f, cy - r * 0.40f),
             size = Size(r * 0.68f, r * 0.80f)
         )
@@ -139,12 +146,12 @@ fun AnyaAvatar(
         val eyeWidth = r * 0.085f
         val eyeTop = cy - r * 0.06f
         drawOval(
-            color = AnyaBg,
+            color = cutout,
             topLeft = Offset(cx - r * 0.20f, eyeTop),
             size = Size(eyeWidth, eyeHeight)
         )
         drawOval(
-            color = AnyaBg,
+            color = cutout,
             topLeft = Offset(cx + r * 0.115f, eyeTop),
             size = Size(eyeWidth, eyeHeight)
         )
@@ -153,13 +160,13 @@ fun AnyaAvatar(
         val mouthOpen = if (status == AnyaStatus.SPEAKING) 0.5f + 0.5f * pulse else 0f
         if (mouthOpen > 0.05f) {
             drawOval(
-                color = AnyaBg,
+                color = cutout,
                 topLeft = Offset(cx - r * 0.10f, cy + r * 0.14f),
                 size = Size(r * 0.20f, r * 0.05f + r * 0.05f * mouthOpen)
             )
         } else {
             drawArc(
-                color = AnyaBg,
+                color = cutout,
                 startAngle = 25f,
                 sweepAngle = 130f,
                 useCenter = false,

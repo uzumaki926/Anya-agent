@@ -1,5 +1,6 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,50 +38,53 @@ fun PrivacyScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(horizontal = LocalSpacing.current.lg, vertical = LocalSpacing.current.md)
     ) {
-        Text(
-            text = "Privacy Policy",
-            style = MaterialTheme.typography.headlineSmall,
-            color = AnyaInk
+        AnyaTopBar(
+            title = "Privacy Policy",
+            subtitle = "AnyaAgent · last updated 26 December 2026",
+            onBack = onBack
         )
-        Text(
-            text = "AnyaAgent · last updated 24 December 2026",
-            style = MaterialTheme.typography.labelSmall,
-            color = AnyaMuted,
-            modifier = Modifier.padding(top = 2.dp, bottom = 14.dp)
-        )
+        Spacer(Modifier.height(LocalSpacing.current.sm))
 
         Section("What this app does")
         Body("AnyaAgent is a phone agent. You say or type a task — the app reads the screen, taps, types and scrolls, and tells you when the work is done.")
 
         Section("Data that stays on your phone")
-        Body("Chat history, task plans, task tabs, the call and message log, the search answer cache (6 hours), your optional About-you line and API keys stay on your phone. API keys are encrypted with the Android Keystore (AES-GCM). The offline speech model is downloaded once and runs on the phone — no audio is uploaded.")
+        Body("Chat history, task plans, task tabs, the call and message log, the search answer cache (6 hours), your About-you memory and API keys stay on your phone. API keys are encrypted with the Android Keystore (AES-GCM). There is no offline speech model: voice input uses Android's own speech recogniser (which may send audio to Google under Google's privacy policy), and replies use Android TTS or an online voice you choose.")
         Body("Call and message events are kept on the phone (last 40) for the report command. Nothing is uploaded.")
 
         Section("Data that leaves the phone")
-        Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings. If you save a Tavily key, your search question goes to Tavily. If you pick an online voice, the reply text goes to that provider.")
+        Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings (Gemini, Groq, OpenRouter, DeepSeek, Cloudflare — and Kilo or GrexLabs only if you switch them on). If you save a Tavily key, your search question goes to Tavily. If you pick an online voice, the reply text goes to that provider.")
         Body("That provider handles the data under its own privacy policy; AnyaAgent does not share it with anyone else.")
 
+        Section("The two keyless providers (off by default)")
+        Body("Kilo AI Gateway and GrexLabs work without an API key, so they are off until you turn them on in Settings → Models. Their free models may keep the prompts they receive (Kilo's NVIDIA free endpoints say: trial use only, do not send personal or confidential data). Anya still masks phone numbers, emails, card numbers, UPI ids and keys before anything is sent, but turn them on only if you are comfortable with that.")
+        Body("Your own API keys are used only for the provider you saved them for. Nothing is sent to a provider you have not enabled.")
+
         Section("Permissions — which and why")
+        Body("Every permission is asked on the Permissions screen (Settings → Permissions) with its reason written next to it. You can refuse any of them and revoke them in Android Settings at any time.")
         Perm("Accessibility (Screen Control)", "To read the screen and tap, type and scroll. Without it the app cannot work. The screen is read only for the task you gave.")
         Perm("Display over other apps", "Show the floating Anya bubble.")
         Perm("Microphone", "Take commands by voice (hands-free).")
-        Perm("Notifications", "Show the running task status.")
-        Perm("Notification access", "Read notifications locally; nothing leaves the phone.")
-        Perm("Contacts", "Turn a spoken name (\"call Satyam\") into a phone number.")
+        Perm("Notifications", "Show the running task status, Stop / Mic off and the \"Did Anya do it right?\" question.")
+        Perm("Notification access", "Read notifications locally; announce an incoming call and ask whether to answer.")
+        Perm("Contacts", "Turn a spoken name (\"call Satyam\") into a phone number, and a number into a name.")
         Perm("Phone / Answer calls", "Announce an incoming call and answer or reject it when you say so.")
-        Perm("SMS read", "Answer \"what message came?\"")
+        Perm("Call phone", "Place the call when you say \"Satyam ko call karo\".")
+        Perm("Call log (read)", "Answer \"report\" — which calls came, were answered or missed.")
+        Perm("SMS read", "Answer \"what message came?\" — Anya never sends SMS herself.")
+        Perm("Photos and videos", "Attach a photo or video when you ask her to share one.")
         Perm("Bluetooth", "Use a Bluetooth headset microphone and speaker.")
         Perm("Ignore battery optimisation", "Finish a task in the background.")
 
         Section("Deleting your data")
-        Body("Settings → Session → Clear chat deletes the chat history. Settings → Permissions lets you revoke any permission. Uninstalling the app deletes everything: chat, memory, tabs, logs, cache, keys and the speech model.")
+        Body("Settings → Session → Clear chat deletes the chat history, and 'About you' can be cleared there or by saying 'sab bhool jao'. Settings → Permissions lets you revoke any permission. Uninstalling the app deletes everything: chat, memory, tabs, logs, cache and keys.")
 
         Section("Privacy contact")
         Body("AnyaAgent developer")
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(LocalSpacing.current.md))
         if (consent) {
             androidx.compose.foundation.layout.Row(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -93,10 +97,10 @@ fun PrivacyScreen(
                 Text(
                     text = "I have read the privacy policy and I agree",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = AnyaInk
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(LocalSpacing.current.sm))
             Button(
                 onClick = onAccept,
                 enabled = agreed,
@@ -108,7 +112,7 @@ fun PrivacyScreen(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Back") }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(LocalSpacing.current.lg))
     }
 }
 
@@ -117,9 +121,9 @@ private fun Section(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
-        color = AnyaAccent,
+        color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)
+        modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.xs)
     )
 }
 
@@ -128,8 +132,8 @@ private fun Body(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
-        color = AnyaInk,
-        modifier = Modifier.padding(bottom = 6.dp)
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
     )
 }
 
@@ -138,13 +142,13 @@ private fun Perm(name: String, why: String) {
     Text(
         text = name,
         style = MaterialTheme.typography.bodyMedium,
-        color = AnyaInk,
+        color = MaterialTheme.colorScheme.onSurface,
         fontWeight = FontWeight.SemiBold
     )
     Text(
         text = why,
         style = MaterialTheme.typography.bodySmall,
-        color = AnyaMuted,
-        modifier = Modifier.padding(bottom = 8.dp)
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = LocalSpacing.current.sm)
     )
 }

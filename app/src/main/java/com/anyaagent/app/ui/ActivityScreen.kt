@@ -1,5 +1,6 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,19 +41,15 @@ fun ActivityScreen(tick: Int) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(AnyaBg)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = LocalSpacing.current.md),
+        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
     ) {
         item {
-            Column(Modifier.padding(top = 14.dp, bottom = 4.dp)) {
-                Text("Activity", style = MaterialTheme.typography.headlineSmall, color = AnyaInk)
-                Text(
-                    "Calls, messages and notifications Anya saw. Stays on this phone.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AnyaMuted
-                )
-            }
+            AnyaTopBar(
+                title = "Activity",
+                subtitle = "Calls, messages and notifications Anya saw. Stays on this phone."
+            )
         }
 
         if (events.isEmpty()) {
@@ -72,21 +69,21 @@ fun ActivityScreen(tick: Int) {
                 Text(
                     "Recent notifications",
                     style = MaterialTheme.typography.titleMedium,
-                    color = AnyaInk,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 2.dp)
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.xs)
                 )
             }
             items(notes) { note ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = AnyaSurface),
-                    shape = RoundedCornerShape(14.dp)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.medium
                 ) {
-                    Column(Modifier.padding(12.dp)) {
+                    Column(Modifier.padding(LocalSpacing.current.sm)) {
                         Text(
                             text = note.title.ifBlank { note.pkg },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = AnyaInk,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -94,7 +91,7 @@ fun ActivityScreen(tick: Int) {
                             Text(
                                 text = note.text,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AnyaMuted,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -102,14 +99,14 @@ fun ActivityScreen(tick: Int) {
                         Text(
                             text = note.pkg.substringAfterLast('.') + "  ·  " + ago(note.at),
                             style = MaterialTheme.typography.labelSmall,
-                            color = AnyaMuted
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(LocalSpacing.current.md)) }
     }
 }
 
@@ -118,8 +115,8 @@ private fun SectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
-        color = AnyaInk,
-        modifier = Modifier.padding(bottom = 2.dp)
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
     )
 }
 
@@ -135,17 +132,17 @@ private fun EventCard(event: RecentEvents.Event) {
         else -> ""
     }
     val accent = when (event.outcome) {
-        "missed", "declined" -> AnyaDanger
-        "answered" -> AnyaAccent
-        else -> AnyaMuted
+        "missed", "declined" -> MaterialTheme.colorScheme.error
+        "answered" -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = AnyaSurface),
-        shape = RoundedCornerShape(14.dp)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.medium
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(LocalSpacing.current.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -153,12 +150,12 @@ private fun EventCard(event: RecentEvents.Event) {
                 style = MaterialTheme.typography.labelSmall,
                 color = accent
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(LocalSpacing.current.sm))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = event.who.ifBlank { "Unknown" },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = AnyaInk,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -166,7 +163,7 @@ private fun EventCard(event: RecentEvents.Event) {
                     Text(
                         text = event.text,
                         style = MaterialTheme.typography.labelSmall,
-                        color = AnyaMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -175,7 +172,7 @@ private fun EventCard(event: RecentEvents.Event) {
             Text(
                 text = (if (outcome.isNotBlank()) "$outcome · " else "") + ago(event.at),
                 style = MaterialTheme.typography.labelSmall,
-                color = AnyaMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

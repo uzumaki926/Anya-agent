@@ -176,6 +176,7 @@ class AnyaNotificationListener : NotificationListenerService() {
     private var listener: VoiceListener? = null
     private var announcedFor: String = ""
     private var phoneStateListener: android.telephony.PhoneStateListener? = null
+    private var answerReceiver: android.content.BroadcastReceiver? = null
     @Volatile
     private var ringingNow: Boolean = false
 
@@ -203,6 +204,7 @@ class AnyaNotificationListener : NotificationListenerService() {
                             if (who != announcedFor) {
                                 announcedFor = who
                                 com.anyaagent.app.core.CallGuard.active = true
+                                com.anyaagent.app.core.CallAudio.on(this@AnyaNotificationListener)
                                 muteRing(true)
                                 RecentEvents.add(
                                     RecentEvents.Event("call", who, "", System.currentTimeMillis(), "ringing")
@@ -213,6 +215,7 @@ class AnyaNotificationListener : NotificationListenerService() {
                         android.telephony.TelephonyManager.CALL_STATE_IDLE -> {
                             ringingNow = false
                             com.anyaagent.app.core.CallGuard.active = false
+                            com.anyaagent.app.core.CallAudio.off(this@AnyaNotificationListener)
                             com.anyaagent.app.service.AgentForegroundService.callStop(this@AnyaNotificationListener)
                             stopAnnouncing()
                             if (announcedFor.isNotEmpty()) {
@@ -234,14 +237,19 @@ class AnyaNotificationListener : NotificationListenerService() {
                 addAction("com.anyaagent.app.CALL_ANSWER")
                 addAction("com.anyaagent.app.CALL_DECLINE")
             }
-            androidx.core.content.ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
+            val receiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
                     when (intent?.action) {
                         "com.anyaagent.app.CALL_ANSWER" -> handleAnswer("answer")
                         "com.anyaagent.app.CALL_DECLINE" -> handleAnswer("decline")
                     }
                 }
-            }, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, receiver, filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            answerReceiver = receiver
         }
     }
 
@@ -275,6 +283,23 @@ class AnyaNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        stopAnnouncing()
+        com.anyaagent.app.core.CallGuard.active = false
+        com.anyaagent.app.core.CallAudio.off(this)
+        // Never leave the phone's ringtone muted if the listener is stopped mid-call.
+        if (ringingNow || announcedFor.isNotEmpty()) muteRing(false)
+        runCatching {
+            getSystemService(android.app.NotificationManager::class.java)?.cancel(2002)
+        }
+        phoneStateListener?.let { psl ->
+            runCatching {
+                getSystemService(android.telephony.TelephonyManager::class.java)
+                    ?.listen(psl, android.telephony.PhoneStateListener.LISTEN_NONE)
+            }
+        }
+        phoneStateListener = null
+        answerReceiver?.let { runCatching { unregisterReceiver(it) } }
+        answerReceiver = null
         listener?.destroy()
         speaker?.shutdown()
         super.onDestroy()
@@ -334,7 +359,11 @@ class AnyaNotificationListener : NotificationListenerService() {
         val telecom = getSystemService(TelecomManager::class.java)
         val ringing = audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL ||
             audio?.ringerMode == AudioManager.RINGER_MODE_VIBRATE
-        return ringing && telecom?.isInCall != true
+        val canRead = androidx.core.content.ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.READ_PHONE_STATE
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val inCall = if (canRead) telecom?.isInCall == true else false
+        return ringing && !inCall
     }
 
     private fun muteRing(mute: Boolean) {
