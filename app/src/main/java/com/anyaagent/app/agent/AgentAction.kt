@@ -2,12 +2,16 @@ package com.anyaagent.app.agent
 
 import org.json.JSONObject
 
-/** One thing Anya can do on the screen. */
+/** One thing Anya can do on the screen or directly on the device. */
 sealed interface AgentAction {
     data class Tap(val index: Int) : AgentAction
     data class TapAt(val x: Int, val y: Int) : AgentAction
+    data class TapGrid(val cell: String) : AgentAction
+    data class TapListItem(val index: Int, val kind: String = "") : AgentAction
     data class LongPress(val index: Int) : AgentAction
     data class TypeText(val index: Int, val text: String) : AgentAction
+    data class TypeAndSubmit(val index: Int, val text: String) : AgentAction
+    data class TypeAndSubmitLabel(val label: String, val text: String) : AgentAction
     data class Swipe(val direction: String) : AgentAction
     data class Scroll(val direction: String) : AgentAction
     data object Back : AgentAction
@@ -48,7 +52,11 @@ sealed interface AgentAction {
     /** Short code used by the recipe memory, e.g. "click:3" or "type:4:hello". */
     fun code(): String = when (this) {
         is Tap -> "click:$index"
+        is TapGrid -> "grid:$cell"
+        is TapListItem -> "item:$index"
         is TypeText -> "type:$index:$text"
+        is TypeAndSubmit -> "type_submit:$index:$text"
+        is TypeAndSubmitLabel -> "type_submit_lbl:$label:$text"
         is Scroll -> "scroll:$direction"
         is Swipe -> "swipe:$direction"
         is OpenApp -> "open_app:$name"
@@ -64,12 +72,22 @@ sealed interface AgentAction {
     /** True when the goal is finished or Anya must hand back to the user. */
     fun isTerminal(): Boolean = this is Done || this is Ask || this is Stop
 
+    /** True when this action targets a numeric snapshot index from the current screen. */
+    fun targetsSnapshotId(): Boolean = when (this) {
+        is Tap, is LongPress, is TypeText, is TypeAndSubmit -> true
+        else -> false
+    }
+
     /** Short words for the chat and the notification. */
     fun describe(): String = when (this) {
         is Tap -> "tap #$index"
         is TapAt -> "tap at $x,$y"
+        is TapGrid -> "tap grid $cell"
+        is TapListItem -> "tap item #$index"
         is LongPress -> "long press #$index"
         is TypeText -> "type into #$index"
+        is TypeAndSubmit -> "search/submit \"$text\""
+        is TypeAndSubmitLabel -> "search/submit \"$text\" in \"$label\""
         is Swipe -> "swipe $direction"
         is Scroll -> "scroll $direction"
         Back -> "back"
@@ -88,7 +106,7 @@ sealed interface AgentAction {
         is WaSend -> "send whatsapp"
         is WaRead -> "read whatsapp"
         is WaReply -> "reply whatsapp"
-        is Call -> "call ${to}"
+        is Call -> "call $to"
         is TapLabel -> "tap \"$label\""
         is TypeLabel -> "type \"$text\" in \"$label\""
         LookAtScreen -> "look at screen"
@@ -99,15 +117,13 @@ sealed interface AgentAction {
     }
 
     /**
-     * Only money, messages to other people, and destructive buttons need a yes.
-     * Typing a search term, opening an app, scrolling or playing a video does not:
-     * Anya should finish the goal on her own.
+     * Only money needs a hard yes/refusal in permissionReason.
      */
     fun permissionReason(snapshot: ScreenSnapshot): String? {
-        // Only money needs a yes. Messages, deletes and everything else run without asking.
         val label = when (this) {
             is Tap -> snapshot.nodes.getOrNull(index)?.text
             is LongPress -> snapshot.nodes.getOrNull(index)?.text
+            is TapLabel -> label
             else -> null
         }?.lowercase().orEmpty()
         val screen = snapshot.nodes.joinToString(" ") { it.text }.lowercase()
@@ -117,7 +133,7 @@ sealed interface AgentAction {
             "enter upi", "scan & pay", "scan and pay", "pay ₹", "pay rs", "amount to pay"
         ).any { screen.contains(it) }
         if (label.isNotEmpty() && MONEY.any { label.contains(it) }) return "payment"
-        if (paymentScreen && this is Tap) return "payment"
+        if (paymentScreen && (this is Tap || this is TapLabel || this is TapGrid)) return "payment"
         return null
     }
 
@@ -126,22 +142,22 @@ sealed interface AgentAction {
             "pay", "buy", "order", "purchase", "checkout", "transfer",
             "place order", "book now", "bhejo paisa", "pay now"
         )
-        val MESSAGE = listOf("send", "share", "post", "forward", "publish")
-        val DESTRUCTIVE = listOf("delete", "remove", "uninstall", "clear data", "logout")
     }
 }
 
 data class AgentStep(
     val say: String,
     val action: AgentAction,
-    /** Steps the model planned for this same screen; they run locally, zero tokens. */
-    val next: List<AgentAction> = emptyList()
+    /** Steps the model planned; executed sequentially until screen/id invalidation or finish. */
+    val next: List<AgentAction> = emptyList(),
+    /** True when the model marked the top-level JSON `"done": true`. */
+    val done: Boolean = false
 )
 
 object ActionParser {
 
     /** A plan may carry at most this many steps; the loop still checks each one. */
-    private const val MAX_PLAN_STEPS = 6
+    private const val MAX_PLAN_STEPS = 8
 
     fun parse(raw: String): AgentStep = try {
         parseInner(raw)
@@ -165,40 +181,39 @@ object ActionParser {
                 val say = parsed.optString("say").ifBlank {
                     parsed.optString("message")
                 }
+                val doneFlag = parsed.optBoolean("done", false)
                 val actionJson = parsed.optJSONObject("action")
                     ?: parsed.takeIf { it.has("type") || it.has("op") }
                 if (actionJson != null && !actionJson.has("actions")) {
-                    return AgentStep(say, toAction(actionJson, say))
+                    return AgentStep(say, toAction(actionJson, say), done = doneFlag)
                 }
-                // New schema: {"say":"..","actions":[{"op":"click","id":3},..]}
                 val batch = parsed.optJSONArray("actions")
                 if (batch != null && batch.length() > 0) {
                     val planned = (0 until minOf(batch.length(), MAX_PLAN_STEPS))
                         .mapNotNull { i -> batch.optJSONObject(i)?.let { toAction(it, say) } }
-                    if (planned.isNotEmpty()) {
-                        return AgentStep(say, planned.first(), planned.drop(1))
+                    val cut = planned.indexOfFirst { it.isTerminal() }
+                    val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
+                    if (trimmed.isNotEmpty()) {
+                        return AgentStep(say, trimmed.first(), trimmed.drop(1), done = doneFlag)
                     }
                 }
-                // Planned batch: {"say":"..","steps":[{..},{..}]} — all on this screen.
                 val stepsArr = parsed.optJSONArray("steps")
                 if (stepsArr != null && stepsArr.length() > 0) {
                     val planned = (0 until minOf(stepsArr.length(), MAX_PLAN_STEPS))
                         .mapNotNull { i -> stepsArr.optJSONObject(i)?.let { toAction(it, say) } }
-                    // Keep a planned "done"/"ask"/"stop": it is how the task ends.
                     val cut = planned.indexOfFirst { it.isTerminal() }
                     val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
                     if (trimmed.isNotEmpty()) {
-                        return AgentStep(say, trimmed.first(), trimmed.drop(1))
+                        return AgentStep(say, trimmed.first(), trimmed.drop(1), done = doneFlag)
                     }
                 }
                 if (say.isNotBlank()) {
-                    return AgentStep(say, AgentAction.Done(say))
+                    return AgentStep(say, AgentAction.Done(say), done = true)
                 }
             }
         }
-        // Plain sentence, no JSON: treat it as Anya's final answer.
         val plain = cleaned.ifBlank { "Main kuch samajh nahi paayi, dobara bolo?" }
-        return AgentStep(plain, AgentAction.Done(plain))
+        return AgentStep(plain, AgentAction.Done(plain), done = true)
     }
 
     /** The schema says "id"; older prompts said "index". Read both, id first. */
@@ -210,14 +225,24 @@ object ActionParser {
         return when (type) {
             "tap", "click" -> if (json.optString("label").isNotBlank()) AgentAction.TapLabel(json.optString("label")) else AgentAction.Tap(idOf(json))
             "tap_xy", "tap_at" -> AgentAction.TapAt(json.optInt("x", -1), json.optInt("y", -1))
+            "tap_grid", "tapgrid", "grid_tap" -> AgentAction.TapGrid(json.optString("cell").ifBlank { json.optString("grid") })
+            "tap_list_item", "taplistitem", "list_item" -> AgentAction.TapListItem(
+                json.optInt("index", 1),
+                json.optString("kind")
+            )
             "long_press", "longpress" -> AgentAction.LongPress(idOf(json))
             "type", "type_text", "input" ->
                 if (json.optString("label").isNotBlank())
                     AgentAction.TypeLabel(json.optString("label"), json.optString("text"))
                 else
                     AgentAction.TypeText(idOf(json), json.optString("text"))
+            "type_and_submit", "typeandsubmit", "type_submit" ->
+                if (json.optString("label").isNotBlank())
+                    AgentAction.TypeAndSubmitLabel(json.optString("label"), json.optString("text"))
+                else
+                    AgentAction.TypeAndSubmit(idOf(json), json.optString("text"))
             "swipe" -> AgentAction.Swipe(json.optString("direction", "up"))
-            "scroll" -> AgentAction.Scroll(json.optString("direction", "down"))
+            "scroll" -> AgentAction.Scroll(json.optString("direction", json.optString("dir", "down")))
             "back" -> AgentAction.Back
             "home" -> AgentAction.Home
             "recents", "recent" -> AgentAction.Recents

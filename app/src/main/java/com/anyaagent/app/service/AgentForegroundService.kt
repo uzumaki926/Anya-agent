@@ -188,6 +188,7 @@ class AgentForegroundService : Service() {
 
     private fun runTask(text: String) {
         wakeScreenIfUnlocked()
+        val alts = voiceAlternatives
         voiceAlternatives = emptyList()
         // A new instruction while a task is running ("let me ride ko thoda hatao") is a
         // correction to the goal, not a second task: stop the current run and carry on
@@ -252,7 +253,7 @@ class AgentForegroundService : Service() {
                     com.anyaagent.app.service.ScreenAgentService.instance?.currentPackage().orEmpty()
                 }.getOrDefault("")
                 com.anyaagent.app.core.TaskTabs.open(this@AgentForegroundService, goal, currentApp, carried)
-                val result = controller.run(goal, carried, alternatives = voiceAlternatives)
+                val result = controller.run(goal, carried, alternatives = alts)
                 com.anyaagent.app.core.TaskTabs.finish(
                     this@AgentForegroundService,
                     goal,

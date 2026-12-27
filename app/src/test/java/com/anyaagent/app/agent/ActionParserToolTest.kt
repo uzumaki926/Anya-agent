@@ -32,4 +32,21 @@ class ActionParserToolTest {
         )
         assertTrue(ActionParser.parse("""{"say":"ho gaya","actions":[{"op":"done","text":"ho gaya"}]}""").action is AgentAction.Done)
     }
+
+    @Test
+    fun gridSubmitListAndDoneFlagParse() {
+        assertEquals(AgentAction.TapGrid("B3"), action("""{"say":"x","actions":[{"op":"tap_grid","cell":"B3"}]}"""))
+        assertEquals(
+            AgentAction.TypeAndSubmit(4, "lofi"),
+            action("""{"say":"x","actions":[{"op":"type_and_submit","id":4,"text":"lofi"}]}""")
+        )
+        assertEquals(
+            AgentAction.TapListItem(2, "video"),
+            action("""{"say":"x","actions":[{"op":"tap_list_item","index":2,"kind":"video"}]}""")
+        )
+        val step = ActionParser.parse("""{"say":"done!","done":true,"actions":[{"op":"click","id":3},{"op":"enter"}]}""")
+        assertTrue(step.done)
+        assertEquals(AgentAction.Tap(3), step.action)
+        assertEquals(listOf(AgentAction.Enter), step.next)
+    }
 }

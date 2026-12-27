@@ -11,6 +11,9 @@ sealed interface Intent {
     data class OpenApp(val name: String) : Intent
     data class SetAlarm(val hour: Int, val minute: Int) : Intent
     data class SetTimer(val seconds: Int) : Intent
+    data class SetReminder(val text: String, val whenMillis: Long, val repeat: String = "none") : Intent
+    data object ListReminders : Intent
+    data class CancelReminder(val query: String) : Intent
     data class Volume(val up: Boolean) : Intent
     data class Media(val key: String) : Intent
     data object Torch : Intent
@@ -68,6 +71,9 @@ object CommandRouter {
      * set of joiners, and only into 2-3 parts, so an ordinary sentence is left alone.
      */
     fun splitCompound(raw: String): List<String> {
+        // Never split inside "call karo aur bolo ki ..." or "message bhejo ki ..."
+        val lower = raw.lowercase()
+        if (Regex("\\b(?:ki|that|bolo|likho)\\b").containsMatchIn(lower)) return listOf(raw)
         val parts = raw.split(Regex("\\s+(?:aur|and|then)\\s+|\\s*,\\s*", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -82,6 +88,7 @@ object CommandRouter {
         if (text.length < 3) return null
 
         alarm(text)?.let { return it }
+        reminder(text)?.let { return it }
         timer(text)?.let { return it }
         volume(text)?.let { return it }
         media(text)?.let { return it }
@@ -161,10 +168,38 @@ object CommandRouter {
         return h to minute
     }
 
+    // ------------------------------------------------------------------ reminders
+
+    private fun reminder(text: String): Route? {
+        if (Regex("(?:show|list|kya|mere)\\s+reminders?|reminders?\\s+(?:dikhao|batao|list)").containsMatchIn(text)) {
+            return Route(Intent.ListReminders, 0.9)
+        }
+        val cancelMatch = Regex("(?:cancel|delete|remove|hatao)\\s+(?:my\\s+)?reminder(?:s)?(?:\\s+(?:for|about|ka))?\\s*(.*)")
+            .find(text)
+        if (cancelMatch != null) {
+            val q = cancelMatch.groupValues[1].trim().ifBlank { "all" }
+            return Route(Intent.CancelReminder(q), 0.85)
+        }
+        if (!Regex("(remind me|yaad dilana|yaad dila\\s*do|reminder)").containsMatchIn(text)) return null
+        val whenMs = com.anyaagent.app.core.ReminderStore.parseTime(text) ?: return null
+        val cleaned = text
+            .replace(Regex("^(?:please\\s+)?(?:remind me(?:\\s+to)?|mujhe\\s+yaad\\s+dilana(?:\\s+ki)?|yaad\\s+dila\\s*do(?:\\s+ki)?|set\\s+(?:a\\s+)?reminder(?:\\s+for|to)?)\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\b(?:in\\s+\\d+\\s+(?:minutes?|mins?|hours?|hrs?|seconds?|secs?)|\\d+\\s+(?:minute|min|ghante|ghanta)\\s+baad|at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?|\\d{1,2}\\s*baje|tomorrow|kal|subah|shaam|raat)\\b", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { "Reminder" }
+        val repeat = when {
+            text.contains("daily") || text.contains("roz") || text.contains("every day") -> "daily"
+            text.contains("weekly") || text.contains("every week") -> "weekly"
+            else -> "none"
+        }
+        return Route(Intent.SetReminder(cleaned, whenMs, repeat), 0.9)
+    }
+
     // ------------------------------------------------------------------ timer
 
     private fun timer(text: String): Route? {
-        if (!Regex("(timer|टाइमर|remind me)").containsMatchIn(text)) return null
+        if (!Regex("(timer|टाइमर)").containsMatchIn(text)) return null
         val match = Regex("(\\d{1,3}|[a-z]+)\\s*(minute|min|मिनट|second|sec|सेकंड)")
             .find(text) ?: return Route(Intent.SetTimer(300), 0.5)
         val head = match.groupValues[1]
@@ -407,14 +442,17 @@ object CommandRouter {
             .orEmpty()
         if (target.isBlank()) return null
 
-        // Only a phone number can be messaged without opening the app and searching for a
-        // contact. A name ("ratan ko msg karo") must go to the agent: it opens WhatsApp,
-        // finds the chat and sends. Answering "you pick the contact" is not doing the job.
+        // If it's a phone number, send directly; if it's a short contact name AND we have
+        // a message body, route directly so DeviceActions/WaSend can resolve from Contacts.
         val digits = target.filter { it.isDigit() }
-        if (digits.length < 10) return null
-
-        val body = Regex("\\b(?:ki|:)\\s+(.+)$").find(text)?.groupValues?.get(1)?.trim().orEmpty()
-        return Route(Intent.Message(digits, body, whatsapp = text.contains("whatsapp")), 0.85)
+        val body = Regex("\\b(?:ki|that|:)\\s+(.+)$").find(text)?.groupValues?.get(1)?.trim().orEmpty()
+        if (digits.length >= 10) {
+            return Route(Intent.Message(digits, body, whatsapp = text.contains("whatsapp")), 0.85)
+        }
+        if (body.isNotBlank() && target.split(" ").size <= 3) {
+            return Route(Intent.Message(target, body, whatsapp = text.contains("whatsapp")), 0.85)
+        }
+        return null
     }
 
     /** "wifi settings kholo", "bluetooth on karo" */

@@ -25,6 +25,15 @@ object DeviceActions {
     fun run(context: Context, intent: Intent): String? = when (intent) {
         is Intent.SetAlarm -> setAlarm(context, intent.hour, intent.minute)
         is Intent.SetTimer -> setTimer(context, intent.seconds)
+        is Intent.SetReminder -> {
+            val item = com.anyaagent.app.core.ReminderStore.add(context, intent.text, intent.whenMillis, intent.repeat)
+            "Reminder set: ${item.text} (${com.anyaagent.app.core.ReminderStore.formatTime(item.whenMillis)})."
+        }
+        Intent.ListReminders -> com.anyaagent.app.core.ReminderStore.formatSummary(context)
+        is Intent.CancelReminder -> {
+            val count = com.anyaagent.app.core.ReminderStore.cancel(context, intent.query)
+            if (count > 0) "$count reminder cancelled." else "Is naam ka koi reminder nahi mila."
+        }
         is Intent.Volume -> volume(context, intent.up)
         is Intent.Media -> media(context, intent.key)
         Intent.Torch -> torch(context)
@@ -37,7 +46,7 @@ object DeviceActions {
             if (ok) com.anyaagent.app.core.LastResult.tapped(intent.index)
             if (ok) "Playing result ${intent.index + 1}." else "Us number ka result screen par nahi mila."
         }
-        is Intent.Dial -> dial(context, intent.name)
+        is Intent.Dial -> call(context, intent.name)
         is Intent.Message -> message(context, intent.target, intent.body, intent.whatsapp)
         is Intent.OpenSettings -> openSettings(context, intent.section)
         is Intent.Wifi -> wifiToggle(context, intent.on)
@@ -525,8 +534,7 @@ object DeviceActions {
         is AgentAction.WaSend -> message(context, action.to, action.text, whatsapp = true)
         is AgentAction.WaReply -> message(context, action.to, action.text, whatsapp = true)
         is AgentAction.Call -> call(context, action.to)
-        is AgentAction.WaRead ->
-            "WhatsApp messages padhne ke liye Notification Access chahiye — Settings me on karo."
+        is AgentAction.WaRead -> waRead(context, action.filter)
         else -> null
     }
 
@@ -560,6 +568,34 @@ object DeviceActions {
                 "SMS: $sb"
             }
         }.getOrElse { "SMS padh nahi payi: ${it.message}" }
+    }
+
+    /** Reads recent WhatsApp/Telegram/message notifications captured by AnyaNotificationListener. */
+    private fun waRead(context: Context, filter: String): String {
+        val q = filter.trim().lowercase()
+        val live = com.anyaagent.app.service.RecentNotifications.all()
+            .filter {
+                val p = it.pkg.lowercase()
+                p.contains("whatsapp") || p.contains("telegram") || p.contains("messaging")
+            }
+            .filter { q.isBlank() || q == "latest" || q == "unread" || it.title.lowercase().contains(q) }
+        if (live.isNotEmpty()) {
+            return live.take(3).joinToString("; ") { "${it.title}: ${it.text.take(80)}" }
+        }
+        val logged = com.anyaagent.app.service.RecentEvents.all()
+            .filter { it.kind == "message" }
+            .filter { q.isBlank() || q == "latest" || q == "unread" || it.who.lowercase().contains(q) }
+        if (logged.isNotEmpty()) {
+            return logged.take(3).joinToString("; ") { "${it.who}: ${it.text.take(80)}" }
+        }
+        val enabled = androidx.core.app.NotificationManagerCompat
+            .getEnabledListenerPackages(context)
+            .contains(context.packageName)
+        return if (enabled) {
+            "Abhi koi naya WhatsApp ya message notification nahi aaya hai."
+        } else {
+            "WhatsApp messages padhne ke liye Notification Access chahiye — Settings me on karo."
+        }
     }
 
     private fun two(value: Int): String = if (value < 10) "0$value" else "$value"

@@ -2,10 +2,7 @@ package com.anyaagent.app.agent
 
 /**
  * The tool list the model is told about — one short line per tool, the same names Rox
- * uses (read_screen, tap, type_text, look_at_screen, scroll, swipe, getrox).
- *
- * The tool name is what the model writes in "op"; [ActionParser] accepts the name, the
- * alias, and the old "click/type" spelling, so nothing that worked before breaks.
+ * uses plus Andee-style grid & submit tools.
  */
 object Tools {
 
@@ -25,8 +22,20 @@ object Tools {
             "tap element [id], or {\"op\":\"tap\",\"label\":\"Send\"} to tap by text"
         ),
         Tool(
+            "tap_grid", listOf("tapgrid", "grid_tap"),
+            "tap a 4x6 grid cell on screenshot when tree is empty: {\"op\":\"tap_grid\",\"cell\":\"B3\"}"
+        ),
+        Tool(
+            "tap_list_item", listOf("taplistitem", "list_item"),
+            "tap the 1-based item in the main list: {\"op\":\"tap_list_item\",\"index\":1}"
+        ),
+        Tool(
             "type_text", listOf("typetext", "typetexttool", "type_text_tool", "type", "input"),
             "type into field [id], or by label: {\"op\":\"type_text\",\"label\":\"Search\",\"text\":\"...\"}"
+        ),
+        Tool(
+            "type_and_submit", listOf("typeandsubmit", "type_submit"),
+            "type into [id] (or label) and press Search/Enter in one step: {\"op\":\"type_and_submit\",\"id\":N,\"text\":\"...\"}"
         ),
         Tool(
             "scroll", listOf("scrolltool", "scroll_tool"),

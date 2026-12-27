@@ -21,7 +21,7 @@ object MemoryCommand {
         object Recall : Command()
     }
 
-    private const val MAX_NOTE_CHARS = 200
+    private const val MAX_NOTE_CHARS = MemoryStore.MAX_FACTS_CHARS
 
     private val REMEMBER_HI = Regex(
         "^(?:please\\s+)?(?:(?:mujhe|isko|ise|is\\s+ko)\\s+)?yaad\\s+rakh(?:o|na)" +
@@ -79,25 +79,52 @@ object MemoryCommand {
     }
 
     /** Applies a parsed command to [prefs]. Returns the spoken reply, or null if not a memory command. */
-    fun handle(text: String, prefs: Prefs): String? = when (val command = parse(text)) {
-        is Command.Remember -> {
-            if (command.fact.length < 3) {
-                "Kya yaad rakhna hai? Bolo: yaad rakho ki ..."
+    fun handle(text: String, prefs: Prefs): String? {
+        parseForgetTopic(text)?.let { topic ->
+            val current = prefs.userNote
+                .split(';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val kept = current.filterNot { it.lowercase().contains(topic.lowercase()) }
+            return if (kept.size == current.size) {
+                "Mujhe \"$topic\" ke baare me kuch yaad nahi tha."
             } else {
-                prefs.userNote = merge(prefs.userNote, command.fact)
-                "Yaad rakh liya."
+                prefs.userNote = kept.joinToString("; ")
+                "Theek hai, \"$topic\" bhool gayi."
             }
         }
-        Command.Forget -> {
-            prefs.userNote = ""
-            "Theek hai, maine sab bhool gaya."
+        return when (val command = parse(text)) {
+            is Command.Remember -> {
+                if (command.fact.length < 3) {
+                    "Kya yaad rakhna hai? Bolo: yaad rakho ki ..."
+                } else {
+                    prefs.userNote = merge(prefs.userNote, command.fact)
+                    "Yaad rakh liya."
+                }
+            }
+            Command.Forget -> {
+                prefs.userNote = ""
+                "Theek hai, maine sab bhool gaya."
+            }
+            Command.Recall -> {
+                val note = prefs.userNote.trim()
+                if (note.isBlank()) "Abhi mujhe aapke bare me kuch yaad nahi hai."
+                else "Mujhe yaad hai: $note"
+            }
+            null -> null
         }
-        Command.Recall -> {
-            val note = prefs.userNote.trim()
-            if (note.isBlank()) "Abhi mujhe aapke bare me kuch yaad nahi hai."
-            else "Mujhe yaad hai: $note"
-        }
-        null -> null
+    }
+
+    private fun parseForgetTopic(text: String): String? {
+        val t = text.trim()
+        val en = Regex("^(?:please\\s+)?forget\\s+(?:about\\s+)?(.+)$", RegexOption.IGNORE_CASE)
+            .matchEntire(t)?.groupValues?.get(1)?.trim()
+        val hi = Regex("^(?:please\\s+)?(.+?)\\s+bhool\\s+jao[.!\\s]*$", RegexOption.IGNORE_CASE)
+            .matchEntire(t)?.groupValues?.get(1)?.trim()
+        val raw = en ?: hi ?: return null
+        val lower = raw.lowercase().trimEnd('.', '!', '?')
+        if (lower in setOf("everything", "all", "sab", "sab kuch", "your memory", "memory")) return null
+        return raw.trimEnd('.', '!', '?').takeIf { it.length >= 2 }
     }
 
     /**

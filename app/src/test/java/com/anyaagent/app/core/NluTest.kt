@@ -34,4 +34,13 @@ class NluTest {
         assertTrue(Nlu.isContinuation("also play the next one"))
         assertFalse(Nlu.isContinuation("torch on karo"))
     }
+
+    @Test
+    fun fumblesAndSelfCorrectionsAreCleaned() {
+        val cleaned = Nlu.cleanSpokenFumbles("uhh matlab satyam ko nahi ratan ko call call karo")
+        assertEquals("ratan ko call karo", cleaned)
+
+        val timeFix = Nlu.cleanSpokenFumbles("umm 7 nahi 8 baje ka alarm lagao")
+        assertEquals("8 baje ka alarm lagao", timeFix)
+    }
 }

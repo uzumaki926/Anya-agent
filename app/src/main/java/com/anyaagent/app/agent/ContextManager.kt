@@ -46,13 +46,13 @@ object ContextManager {
         // the goal, the last two action results, and the current screen.
         append("GOAL: ").appendLine(goal)
         if (plan.isNotEmpty()) append("PLAN: ").appendLine(plan.joinToString(" | "))
-        if (!userNote.isNullOrBlank()) append("USER: ").appendLine(userNote.take(160))
+        if (!userNote.isNullOrBlank()) append("USER: ").appendLine(userNote.take(400))
         if (!appsLine.isNullOrBlank()) append("APPS: ").appendLine(appsLine.take(300))
         if (!appTip.isNullOrBlank()) append("TIP: ").appendLine(appTip.take(180))
         if (!hint.isNullOrBlank()) append("PAST: ").appendLine(hint.take(160))
         val last = steps.takeLast(2).joinToString(" -> ") { compress(it) }
         append("LAST: ").appendLine(last.ifBlank { "nothing yet" })
-        append(if (vision) "SCREEN (screenshot attached; red boxes are the ids):\n" else "SCREEN:\n")
+        append(if (vision) "SCREEN (screenshot attached; red boxes are ids, or 4x6 grid A1-D6 if empty):\n" else "SCREEN:\n")
         append(screen)
     }
 
