@@ -6,7 +6,7 @@ a regression.
 
 ## Before you start
 - [ ] Screen Control (accessibility) on, Mic + Notifications allowed, overlay on
-- [ ] One API key set (Settings → Models)
+- [ ] At least one model provider enabled. No API key is required: Kilo and GrexLabs work keyless (Settings → Models); Gemini/Groq/Cloudflare/OpenRouter are optional.
 - [ ] Dry run **off** (Settings → Behaviour)
 
 ## The 10 tasks
@@ -28,7 +28,25 @@ a regression.
 - [ ] Airplane mode on, task 4 → a clear error, app stays open
 - [ ] A bank app (e.g. PhonePe) in front, any task → "blocked" message, nothing tapped
 - [ ] Say "answer" while a call rings with the app in the background → notification buttons only
-- [ ] Offline voice model: start download, switch tabs, come back → progress continues, toast "installed ✓"
+- [ ] Memory: "yaad rakho ki mera naam Rohan hai" → "Yaad rakh liya"; "mujhe kya yaad hai?" → recalls it; "sab bhool jao" → clears it. "yaad dilao 7 baje meeting hai" must NOT be saved as memory.
+- [ ] Per-app tip: in WhatsApp/YouTube, the model prompt includes a TIP line for that app (visible in debug dump), other apps get none.
+
+## Android version sweep (5.0)
+
+Run task 9 (touch-to-pause) and a background QS-tile / floating-bubble start on
+each available OS version:
+
+- [ ] Android 11 (API 30): touch mid-task pauses; sharing a photo from Downloads works;
+      no "Notifications"/"Bluetooth" permission rows appear.
+- [ ] Android 12/13 (API 31/33): Bluetooth headset row appears; media permission uses
+      `READ_MEDIA_IMAGES`/`VIDEO` on 13+ and `READ_EXTERNAL_STORAGE` on 11/12.
+- [ ] Android 14 (API 34): QS tile and bubble start listening; if Android refuses the
+      microphone FGS type in background, Anya still stays foreground (`specialUse`).
+- [ ] Android 15 (API 35): edge-to-edge layout has no clipped controls; bubble visible
+      when starting from background; Bluetooth toggle opens settings instead of a
+      blocked dialog.
+- [ ] Android 16 (API 36): predictive Back exits sub-screens/stops a task; no 16 KB
+      page-size warning dialog; Stop works from notification, overlay and Back.
 
 ## What to record for a Fail
 - Task number, what you said, what you saw (screenshot), the last line of the chat, the

@@ -8,10 +8,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.anyaagent.app.agent.Redactor
@@ -39,7 +41,15 @@ class ScreenAgentService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val type = event?.eventType ?: return
         // A touch that is not one of our own gestures: the user took the phone back.
-        if (type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+        // TYPE_TOUCH_INTERACTION_START is API 31+; on Android 11 use click events that
+        // arrive well after our last gesture instead.
+        val userTouch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            type == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+        } else {
+            type == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                type == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+        }
+        if (userTouch) {
             val pkg = event.packageName?.toString().orEmpty()
             if (pkg != packageName &&
                 SystemClock.elapsedRealtime() - lastGestureAt > 1500L
@@ -142,7 +152,11 @@ class ScreenAgentService : AccessibilityService() {
     /** Text on the screen read on-device, so a poor UI tree costs no vision tokens. */
     suspend fun ocrText(): String? {
         val bitmap = captureBitmap() ?: return null
-        return OcrReader.read(bitmap)
+        return try {
+            OcrReader.read(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun captureBitmap(): Bitmap? {
@@ -154,14 +168,15 @@ class ScreenAgentService : AccessibilityService() {
                 mainExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(result: ScreenshotResult) {
+                        val buffer = result.hardwareBuffer
                         try {
-                            val buffer = result.hardwareBuffer
                             val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
                             holder.set(bitmap?.copy(Bitmap.Config.ARGB_8888, false))
-                            buffer.close()
                         } catch (_: Exception) {
                             holder.set(null)
                         } finally {
+                            // Always close the HardwareBuffer, even if wrap/copy fails.
+                            runCatching { buffer.close() }
                             latch.countDown()
                         }
                     }
@@ -177,6 +192,14 @@ class ScreenAgentService : AccessibilityService() {
         return holder.get()
     }
 
+    /** Active display bounds for Android 11+ (foldables, split screen, letterboxing). */
+    private fun displaySize(): Pair<Int, Int> = runCatching {
+        val bounds = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
+        bounds.width() to bounds.height()
+    }.getOrElse {
+        resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
@@ -187,7 +210,7 @@ class ScreenAgentService : AccessibilityService() {
     // ---------------------------------------------------------------- reading
 
     fun snapshot(): ScreenSnapshot {
-        val metrics = resources.displayMetrics
+        val (screenWidth, screenHeight) = displaySize()
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString().orEmpty()
         val label = appLabel(pkg)
@@ -204,8 +227,8 @@ class ScreenAgentService : AccessibilityService() {
                 } else {
                     "This app is private (banking/UPI/password) — Anya will not work here."
                 },
-                screenWidth = metrics.widthPixels,
-                screenHeight = metrics.heightPixels
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
             )
         }
         val collected = mutableListOf<UiNode>()
@@ -213,7 +236,7 @@ class ScreenAgentService : AccessibilityService() {
             runCatching { collect(root, mutableListOf(), 0, collected) }
         }
         lastNodes = collected
-        return ScreenSnapshot(pkg, label, collected, null, metrics.widthPixels, metrics.heightPixels)
+        return ScreenSnapshot(pkg, label, collected, null, screenWidth, screenHeight)
     }
 
     private fun collect(
@@ -250,7 +273,13 @@ class ScreenAgentService : AccessibilityService() {
         for (i in 0 until count) {
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
             path.add(i)
-            collect(child, path, depth + 1, out)
+            try {
+                collect(child, path, depth + 1, out)
+            } finally {
+                // UiNode copies everything it needs; recycle the framework node to avoid
+                // growing native AccessibilityNodeInfo memory on long tasks.
+                runCatching { child.recycle() }
+            }
             path.removeAt(path.size - 1)
         }
     }
@@ -411,9 +440,7 @@ class ScreenAgentService : AccessibilityService() {
     fun tapPoint(x: Int, y: Int): Boolean = gesture(x, y, x, y, 80)
 
     fun swipe(direction: String): Boolean {
-        val size = resources.displayMetrics
-        val w = size.widthPixels
-        val h = size.heightPixels
+        val (w, h) = displaySize()
         return when (direction.lowercase()) {
             "up" -> gesture(w / 2, (h * 0.72f).toInt(), w / 2, (h * 0.28f).toInt(), 260)
             "down" -> gesture(w / 2, (h * 0.28f).toInt(), w / 2, (h * 0.72f).toInt(), 260)
@@ -508,12 +535,44 @@ class ScreenAgentService : AccessibilityService() {
     }.getOrDefault(false)
 
     /** Taps the first video in a YouTube results list (a row shows "views" / "ago"). */
-    fun playFirstVideo(): Boolean {
+    fun playFirstVideo(): Boolean = tapResult(0)
+
+    /**
+     * Taps the Nth search result (0 = first). Rows are found by the "views / ago" meta line
+     * that YouTube and Google results carry, sorted by their position on screen.
+     */
+    /** Rox ka screenWaitForText: text screen par aane tak ruko. */
+    suspend fun waitForText(text: String, timeoutMs: Long = 4000L): Boolean {
+        val needle = text.trim().lowercase()
+        if (needle.isEmpty()) return false
+        val start = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - start < timeoutMs) {
+            if (snapshot().nodes.any { it.text.lowercase().contains(needle) }) return true
+            delay(250L)
+        }
+        return false
+    }
+
+    /** Rox ka screenScrollToText: scroll karte jao jab tak text na mile. */
+    suspend fun scrollToText(text: String, maxScrolls: Int = 4): Boolean {
+        val needle = text.trim().lowercase()
+        if (needle.isEmpty()) return false
+        if (snapshot().nodes.any { it.text.lowercase().contains(needle) }) return true
+        repeat(maxScrolls) {
+            scroll("down")
+            delay(500L)
+            if (snapshot().nodes.any { it.text.lowercase().contains(needle) }) return true
+        }
+        return false
+    }
+
+    fun tapResult(index: Int): Boolean {
         val nodes = runCatching { snapshot().nodes }.getOrDefault(emptyList())
         val markers = listOf("views", "view", " ago", "दृश्य", "बार देखा")
-        val hit = nodes.firstOrNull { n ->
-            n.text.isNotBlank() && markers.any { n.text.lowercase().contains(it) }
-        } ?: return false
+        val hits = nodes
+            .filter { n -> n.text.isNotBlank() && markers.any { n.text.lowercase().contains(it) } }
+            .sortedBy { it.centerY }
+        val hit = hits.getOrNull(index.coerceAtLeast(0)) ?: return false
         return gesture(hit.centerX, hit.centerY, hit.centerX, hit.centerY, 60)
     }
 
@@ -645,10 +704,13 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     fun openUrl(url: String): Boolean {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        // Rox ka openUrl: "example.com" jaisi adhoori link par https:// laga deta hai.
+        val raw = url.trim()
+        if (raw.isEmpty()) return false
+        val fixed = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
         return runCatching {
             startActivity(
-                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(fixed))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             true
@@ -666,7 +728,20 @@ class ScreenAgentService : AccessibilityService() {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         val description = GestureDescription.Builder().addStroke(stroke).build()
-        return dispatchGesture(description, null, null)
+        return runCatching {
+            dispatchGesture(
+                description,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription) {
+                        lastGestureAt = SystemClock.elapsedRealtime()
+                    }
+                    override fun onCancelled(gestureDescription: GestureDescription) {
+                        lastGestureAt = SystemClock.elapsedRealtime()
+                    }
+                },
+                null
+            )
+        }.getOrDefault(false)
     }
 
     // ------------------------------------------------------------- screenshot
@@ -693,14 +768,14 @@ class ScreenAgentService : AccessibilityService() {
                 mainExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(result: ScreenshotResult) {
+                        val buffer = result.hardwareBuffer
                         try {
-                            val buffer = result.hardwareBuffer
                             val bitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
                             holder.set(bitmap?.copy(Bitmap.Config.ARGB_8888, false))
-                            buffer.close()
                         } catch (_: Exception) {
                             holder.set(null)
                         } finally {
+                            runCatching { buffer.close() }
                             latch.countDown()
                         }
                     }
@@ -765,6 +840,9 @@ class ScreenAgentService : AccessibilityService() {
         }
         val stream = ByteArrayOutputStream()
         marked.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+        if (scaled !== bitmap) scaled.recycle()
+        if (marked !== scaled) marked.recycle()
+        bitmap.recycle()
         return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
     }
 

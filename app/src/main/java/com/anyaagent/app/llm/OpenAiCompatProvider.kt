@@ -13,7 +13,11 @@ import java.io.IOException
 
 /**
  * Works with every service that speaks the OpenAI chat-completions format.
- * Used for Groq, OpenRouter and any custom base URL.
+ * Used for Kilo, GrexLabs, Groq, OpenRouter, Cloudflare and any custom base URL.
+ *
+ * Kilo and GrexLabs expose free models without any signup or API key, so
+ * [requiresKey] is false for them: they count as available with no saved key,
+ * and an Authorization header is only attached when the user saved one.
  */
 class OpenAiCompatProvider(
     override val id: String,
@@ -22,15 +26,32 @@ class OpenAiCompatProvider(
     override val defaultModel: String,
     private val secure: SecureStore,
     private val extraHeaders: Map<String, String> = emptyMap(),
-    private val client: OkHttpClient = GeminiProvider.defaultClient()
+    private val client: OkHttpClient = GeminiProvider.defaultClient(),
+    private val requiresKey: Boolean = true
 ) : LlmProvider {
 
-    override fun hasKey(): Boolean = secure.has(id)
+    override fun hasKey(): Boolean = !requiresKey || secure.has(id)
+
+    /** Bearer header for key-based providers, or for an optional key on a keyless one. */
+    private fun authHeader(): String? {
+        val key = secure.get(id)
+        if (key.isNullOrBlank()) {
+            if (requiresKey) throw LlmException(LlmFailure.AUTH, "$label API key is not set")
+            return null
+        }
+        return "Bearer $key"
+    }
+
+    private fun Request.Builder.auth(): Request.Builder {
+        val header = authHeader()
+        if (header != null) header("Authorization", header)
+        return this
+    }
 
     override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/models")
-            .header("Authorization", "Bearer ${keyOrThrow()}")
+            .auth()
             .apply { extraHeaders.forEach { (k, v) -> header(k, v) } }
             .get()
             .build()
@@ -77,15 +98,14 @@ class OpenAiCompatProvider(
             .put("messages", messages)
             .put("temperature", 0.2)
             .put("max_tokens", 600)
-        // Z.ai honours json_object (it silently ignores json_schema), and it costs nothing
-        // on the other OpenAI-compatible endpoints we use.
-        if (id == "zai" || id == "groq" || id == "openrouter") {
+        // JSON mode keeps the agent protocol parseable on providers that support it.
+        if (id == "groq" || id == "openrouter" || id == "kilo" || id == "grexlabs") {
             payload.put("response_format", JSONObject().put("type", "json_object"))
         }
 
         val request = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/chat/completions")
-            .header("Authorization", "Bearer ${keyOrThrow()}")
+            .auth()
             .apply { extraHeaders.forEach { (k, v) -> header(k, v) } }
             .post(payload.toString().toRequestBody(JSON))
             .build()
@@ -106,9 +126,6 @@ class OpenAiCompatProvider(
             LlmReply(text, model, id)
         }
     }
-
-    private fun keyOrThrow(): String =
-        secure.get(id) ?: throw LlmException(LlmFailure.AUTH, "$label API key is not set")
 
     private fun mapError(code: Int, body: String): LlmException = when (code) {
         // The provider's own words matter here: "key is not allowed" and "quota" look the same
@@ -132,14 +149,38 @@ class OpenAiCompatProvider(
             secure = secure
         )
 
-        /** Z.ai GLM: free Flash models on an OpenAI-compatible endpoint. */
-        fun zai(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
-            id = "zai",
-            label = "Z.ai GLM (free Flash)",
-            // A coding-plan key needs https://api.z.ai/api/coding/paas/v4 — the settings
-            // screen can override the base URL, so both kinds of key work.
-            baseUrl = baseUrlOverride.ifBlank { "https://api.z.ai/api/paas/v4" },
-            defaultModel = ProviderConfigs.zai.defaultModel,
+        /**
+         * Kilo AI Gateway: free Nemotron models, keyless (~200 req/hour per IP).
+         * Default is Nemotron 3.5 Super VL (text + image) so screenshots work too.
+         */
+        fun kilo(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
+            id = "kilo",
+            label = "Kilo AI Gateway (Nemotron, free)",
+            baseUrl = baseUrlOverride.ifBlank { "https://ai-gateway.kilo.ai/api/v1" },
+            defaultModel = ProviderConfigs.kilo.defaultModel,
+            secure = secure,
+            requiresKey = false
+        )
+
+        /**
+         * GrexLabs (India): keyless :free models. The www host is required — the apex
+         * domain answers with a 301 that turns a POST into a failing GET.
+         */
+        fun grexlabs(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
+            id = "grexlabs",
+            label = "GrexLabs (India, free)",
+            baseUrl = baseUrlOverride.ifBlank { "https://www.grexlabs.in/api/v1" },
+            defaultModel = ProviderConfigs.grexlabs.defaultModel,
+            secure = secure,
+            requiresKey = false
+        )
+
+        /** DeepSeek — OpenAI-compatible, key-based. Model: deepseek-flash (V4.1 Flash). */
+        fun deepseek(secure: SecureStore) = OpenAiCompatProvider(
+            id = "deepseek",
+            label = "DeepSeek",
+            baseUrl = "https://api.deepseek.com",
+            defaultModel = ProviderConfigs.deepseek.defaultModel,
             secure = secure
         )
 

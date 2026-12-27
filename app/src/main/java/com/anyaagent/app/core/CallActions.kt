@@ -23,14 +23,19 @@ object CallActions {
         val t = said.lowercase().trim()
         if (t.isEmpty()) return null
         val telecom = context.getSystemService(TelecomManager::class.java)
+        // ANSWER_PHONE_CALLS is a runtime permission: only call the telecom API when it
+        // is actually granted (lint MissingPermission, and no SecurityException at run time).
+        val canAnswer = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ANSWER_PHONE_CALLS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         return when {
             REJECT.any { t.contains(it) } -> {
-                runCatching { telecom?.endCall() }
+                if (canAnswer) runCatching { telecom?.endCall() }
                 RecentEvents.markCallOutcome("declined")
                 "Call declined."
             }
             ANSWER.any { t.contains(it) } -> {
-                val ok = runCatching { telecom?.acceptRingingCall() }.isSuccess
+                val ok = canAnswer && runCatching { telecom?.acceptRingingCall() }.isSuccess
                 RecentEvents.markCallOutcome(if (ok) "answered" else "missed")
                 if (ok) "Answering the call." else "Could not answer the call — pick it up on screen."
             }

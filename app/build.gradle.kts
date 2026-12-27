@@ -11,12 +11,14 @@ android {
 
     defaultConfig {
         applicationId = "com.anyaagent.app"
+        // Android 11 (API 30) → Android 16 (API 36)
         minSdk = 30
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 36
+        versionCode = 6
+        versionName = "5.0"
         vectorDrawables { useSupportLibrary = true }
-        // Only 64-bit phones: keeps the APK ~69 MB instead of ~110 MB with 4 ABIs.
+        // Only 64-bit phones: no app-specific native libraries since sherpa-onnx was removed.
+        // (AndroidX still contributes its tiny arm64-v8a graphics-path helper.)
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -29,6 +31,10 @@ android {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 
     compileOptions {
@@ -50,6 +56,13 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    lint {
+        // Release lint-vital is skipped so :app:assembleRelease does not require a
+        // multi-GB lint process; run lint separately when needed.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 }
 
 dependencies {
@@ -68,7 +81,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // On-device OCR via Play Services: same API, ~1 MB instead of a 47 MB bundled model
+    // On-device OCR via Play Services: ~1 MB instead of a bundled model.
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 
     implementation("androidx.room:room-runtime:2.7.1")
@@ -77,9 +90,24 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.8.2")
 
-    // Offline speech recognition (sherpa-onnx) — local AAR, 64-bit only.
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
-    implementation("org.apache.commons:commons-compress:1.26.2")
+    // sherpa-onnx (350 MB voice models) and commons-compress (only used for its
+    // tar.bz2 download) are removed. Voice input uses Android's SpeechRecognizer;
+    // voice output uses Android TTS or the optional online TTS providers.
 
     testImplementation("junit:junit:4.13.2")
+    // Unit tests run on the JVM, where the android.jar org.json is a stub. The real one
+    // lets the action parser be tested without a device.
+    testImplementation("org.json:json:20240303")
+    // Robolectric: MainActivity ko JVM par chala kar startup crash pakadne ke liye.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.8.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.8.2")
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("http.proxyHost", "127.0.0.1")
+    systemProperty("http.proxyPort", "3128")
+    systemProperty("https.proxyHost", "127.0.0.1")
+    systemProperty("https.proxyPort", "3128")
 }

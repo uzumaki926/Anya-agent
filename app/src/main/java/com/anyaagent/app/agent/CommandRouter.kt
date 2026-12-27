@@ -22,6 +22,9 @@ sealed interface Intent {
     data class Scroll(val direction: String) : Intent
     data class WebSearch(val query: String) : Intent
     data class YouTubeSearch(val query: String) : Intent
+
+    /** "pehla wala lagao", "iske neeche wala" — tap the Nth result of the last search. */
+    data class TapResult(val index: Int) : Intent
     data class Dial(val name: String) : Intent
     data class Message(val target: String, val body: String, val whatsapp: Boolean = false) : Intent
     data class OpenSettings(val section: String) : Intent
@@ -36,6 +39,7 @@ sealed interface Intent {
     data class AskInfo(val query: String) : Intent
     data class Navigate(val place: String) : Intent
     data object Camera : Intent
+    data object Screenshot : Intent
 }
 
 data class Route(val intent: Intent, val confidence: Double)
@@ -44,6 +48,12 @@ object CommandRouter {
 
     /** Isse neeche confidence ho to model ko poocha jaata hai. */
     const val THRESHOLD = 0.75
+
+    /** Result-list ke pointer words — inhe song search ki query nahi banana. */
+    private val ORDINAL_POINTERS = setOf(
+        "first", "pehla", "pehle", "second", "doosra", "dusra", "third", "teesra", "tisra",
+        "next", "agla", "agle", "neeche", "niche", "upar"
+    )
 
     private val NUMBERS = mapOf(
         "ek" to 1, "do" to 2, "teen" to 3, "char" to 4, "chaar" to 4, "paanch" to 5,
@@ -79,12 +89,14 @@ object CommandRouter {
         time(text)?.let { return it }
         battery(text)?.let { return it }
         scroll(text)?.let { return it }
+        followUp(text)?.let { return it }
         playSong(text)?.let { return it }
         webSearch(text)?.let { return it }
         dial(text)?.let { return it }
         message(text)?.let { return it }
         navigate(text)?.let { return it }
         camera(text)?.let { return it }
+        screenshot(text)?.let { return it }
         report(text)?.let { return it }
         listTabs(text)?.let { return it }
         chat(text)?.let { return it }
@@ -111,7 +123,7 @@ object CommandRouter {
         }
     }
 
-    /** "7 baje", "7:30 am", "saat baje", "7 bajkar 15" */
+    /** "7 baje", "7:30 am", "saat baje", "7 bajkar 15", "set an alarm for 6 am" */
     private fun parseTime(text: String): Pair<Int, Int>? {
         val colon = Regex("(\\d{1,2})[:.](\\d{2})").find(text)
         if (colon != null) {
@@ -119,19 +131,25 @@ object CommandRouter {
             val minute = colon.groupValues[2].toIntOrNull() ?: return null
             return to24(hour, minute, text)
         }
-        val worded = Regex("(\\d{1,2}|[a-z]+)\\s*(?:baje|bajkar|o'?clock)?\\s*(\\d{1,2})?")
-            .findAll(text)
-            .firstOrNull { match ->
-                val head = match.groupValues[1]
-                (head.toIntOrNull() != null || NUMBERS.containsKey(head)) &&
-                    (text.contains("baje") || text.contains("bajkar") || text.contains("am") ||
-                        text.contains("pm") || text.contains("o'clock"))
-            } ?: return null
-
-        val head = worded.groupValues[1]
-        val hour = head.toIntOrNull() ?: NUMBERS[head] ?: return null
-        val minute = worded.groupValues[2].toIntOrNull() ?: 0
-        return to24(hour, minute, text)
+        // "7 baje", "saat baje", "7 bajkar 15": number ke turant baad baje/bajkar aata hai.
+        // (Pehle ka regex "alarm 6 baje" me "alarm 6" kha jaata tha aur waqt na milta.)
+        val baje = Regex("(\\d{1,2}|[a-z]+)\\s*(?:baje|bajkar|o'?clock)\\s*(\\d{1,2})?").find(text)
+        if (baje != null) {
+            val head = baje.groupValues[1]
+            val hour = head.toIntOrNull() ?: NUMBERS[head]
+            if (hour != null) {
+                val minute = baje.groupValues[2].toIntOrNull() ?: 0
+                return to24(hour, minute, text)
+            }
+        }
+        // "6 am", "7 pm", "wake me at 5 am"
+        val ampm = Regex("(\\d{1,2}|[a-z]+)\\s*(am|pm)\\b").find(text)
+        if (ampm != null) {
+            val head = ampm.groupValues[1]
+            val hour = head.toIntOrNull() ?: NUMBERS[head]
+            if (hour != null) return to24(hour, 0, text)
+        }
+        return null
     }
 
     private fun to24(hour: Int, minute: Int, text: String): Pair<Int, Int>? {
@@ -182,7 +200,11 @@ object CommandRouter {
         return when (clean) {
             "play", "gaana chalao", "song chalao", "music chalao", "bajao",
             "गाना चलाओ", "गाना बजाओ", "संगीत चलाओ" -> Route(Intent.Media("play"), 0.95)
-            "pause", "roko", "band karo", "रोको", "बंद करो" -> Route(Intent.Media("pause"), 0.95)
+            "pause", "roko", "band karo", "रोको", "बंद करो",
+            "band", "gaana band", "song band", "music band", "gaana roko", "song roko",
+            "music roko", "gaana pause", "music pause", "song pause" -> Route(Intent.Media("pause"), 0.95)
+            "chalu", "gaana chalu", "song chalu", "music chalu", "gaana chalao dobara" ->
+                Route(Intent.Media("play"), 0.95)
             "next", "agla", "agla gaana", "next song", "agla song", "अगला गाना" ->
                 Route(Intent.Media("next"), 0.95)
             "previous", "pichla", "pichla gaana", "previous song", "pichla song", "पिछला गाना" ->
@@ -243,18 +265,50 @@ object CommandRouter {
     private fun mentionsOtherApp(text: String): Boolean =
         OTHER_APPS.any { text.contains(it) }
 
-    /** "chalrey chalrey wala song play karo" -> YouTube search for the song name. */
+    /**
+     * "pehla wala video lagao", "iske neeche wala", "agla video" — the user is pointing at
+     * the result list that is already on screen (after a search Anya did a moment ago).
+     */
+    private fun followUp(text: String): Route? {
+        val t = text.lowercase()
+        val wantsPlay = listOf("lagao", "chalao", "play", "bajao", "kholo", "start", "chalu").any { t.contains(it) }
+        val points = listOf(
+            "pehla", "pehle wala", "first", "upar wala", "sabse upar",
+            "doosra", "dusra", "second", "teesra", "tisra", "third",
+            "neeche wala", "neeche", "niche", "agla", "next", "agle"
+        )
+        if (!wantsPlay || points.none { t.contains(it) }) return null
+        val index = when {
+            listOf("doosra", "dusra", "second").any { t.contains(it) } -> 1
+            listOf("teesra", "tisra", "third").any { t.contains(it) } -> 2
+            listOf("neeche", "niche", "agla", "next", "agle").any { t.contains(it) } ->
+                com.anyaagent.app.core.LastResult.nextIndex()
+            else -> 0
+        }
+        if (!com.anyaagent.app.core.LastResult.hasList()) return null
+        return Route(Intent.TapResult(index), 0.85)
+    }
+
+    /** "chalrey chalrey wala song play karo" / "play parvati song" -> YouTube search. */
     private fun playSong(text: String): Route? {
         if (mentionsOtherApp(text)) return null
-        val m = Regex(
+        // Verb first ("play parvati song", "bajao X") or verb last ("X play karo").
+        val verbFirst = Regex(
+            "^(?:play|bajao|baja\\s+do|chalao|chala\\s+do|sunao)\\s+(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(text)?.groupValues?.get(1)
+        val verbLast = Regex(
             "^(.+?)\\s+(?:play karo|play kar do|play|bajao|baja do|chalao|chala do|sunao)\\b",
             RegexOption.IGNORE_CASE
-        ).find(text) ?: return null
-        val query = cleanQuery(m.groupValues[1]).replace(
+        ).find(text)?.groupValues?.get(1)
+        val raw = verbFirst ?: verbLast ?: return null
+        val query = cleanQuery(raw).replace(
             Regex("\\b(song|gaana|gana|video|wala|wali|wal|please|zara|youtube|par|pe|on|mujhe|ek|koi|mera|meri|kuch|bhai|yaar|chal|chalao)\\b", RegexOption.IGNORE_CASE),
             " "
         ).replace(Regex("\\s+"), " ").trim()
         if (query.length < 2) return null
+        // "first video chalao", "pehla wala chalao": ye result list ka pointer hai, gaana nahi.
+        if (ORDINAL_POINTERS.contains(query)) return null
         return Route(Intent.YouTubeSearch(query), 0.85)
     }
 
@@ -293,14 +347,19 @@ object CommandRouter {
         )
         .replace(Regex("\\s+"), " ")
         .trim()
+        .removePrefix("for ")
 
     private fun dial(text: String): Route? {
-        val match = Regex("(.+?)\\s*(?:ko|se)?\\s*(?:call|phone) (?:karo|lagao|kar do)")
-            .find(text) ?: return null
-        val name = match.groupValues[1]
-            .replace(Regex("\\b(mujhe|mera|meri|please|zara)\\b"), "")
+        // "satyam ko call karo" aur "call karo satyam ko" — dono.
+        val name = Regex("(.+?)\\s*(?:ko|se)?\\s*(?:call|phone) (?:karo|lagao|kar do)")
+            .find(text)?.groupValues?.get(1)
+            ?: Regex("(?:call|phone)\\s*(?:karo|lagao|kar do)\\s+(.+?)(?:\\s+ko)?$")
+                .find(text)?.groupValues?.get(1)
+            ?: return null
+        val cleaned = name
+            .replace(Regex("\\b(mujhe|mera|meri|please|zara|ko|se)\\b"), "")
             .trim()
-        return if (name.isBlank()) null else Route(Intent.Dial(name), 0.85)
+        return if (cleaned.isBlank()) null else Route(Intent.Dial(cleaned), 0.85)
     }
 
     private fun nav(text: String): Route? = if (!short(text, 3)) null else when {
@@ -448,6 +507,12 @@ object CommandRouter {
                 Regex("\\b(mujhe|muje|batao|bata do|bata|please|zara|kuch|info|jankari|do|de|de do|dena|ke bare me|ke baare me|about|kaam|ki|ka|ke|hai|hain|tha|thi|bhai|yaar|chahiye|ek|baat|cheez|cheezon|ke liye)\\b", RegexOption.IGNORE_CASE),
                 " "
             )
+            // "google karo cricket score" / "cricket score search karo": command ke shabd query
+            // me nahi jaane chahiye.
+            .replace(
+                Regex("\\b(google karo|google par|google pe|google me|search karo|search kar do|search|dhundo|dhoondo|khojo|google|browser)\\b", RegexOption.IGNORE_CASE),
+                " "
+            )
             .replace(Regex("\\s+"), " ")
             .trim()
         if (query.length < 3) return null
@@ -517,6 +582,14 @@ object CommandRouter {
     }
 
     /** "camera kholo", "selfie kheencho" */
+    /** "screenshot lo", "screen shot", "स्क्रीनशॉट" — Home ka Screenshot preset bhi yahi hai. */
+    private fun screenshot(text: String): Route? {
+        if (!short(text, 4)) return null
+        return if (Regex("(screenshot|screen shot|screen-shot|स्क्रीनशॉट)").containsMatchIn(text)) {
+            Route(Intent.Screenshot, 0.9)
+        } else null
+    }
+
     private fun camera(text: String): Route? {
         if (!Regex("(camera|photo|selfie|tasveer|कैमरा|फोटो)").containsMatchIn(text)) return null
         if (!Regex("(kholo|khol do|open|kheencho|khicho|chalu karo|lo)").containsMatchIn(text)) return null

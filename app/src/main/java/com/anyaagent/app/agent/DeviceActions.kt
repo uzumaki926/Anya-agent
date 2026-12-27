@@ -32,6 +32,11 @@ object DeviceActions {
         Intent.Battery -> battery(context)
         is Intent.WebSearch -> webSearch(context, intent.query)
         is Intent.YouTubeSearch -> youtubeSearch(context, intent.query)
+        is Intent.TapResult -> {
+            val ok = com.anyaagent.app.service.ScreenAgentService.instance?.tapResult(intent.index) == true
+            if (ok) com.anyaagent.app.core.LastResult.tapped(intent.index)
+            if (ok) "Playing result ${intent.index + 1}." else "Us number ka result screen par nahi mila."
+        }
         is Intent.Dial -> dial(context, intent.name)
         is Intent.Message -> message(context, intent.target, intent.body, intent.whatsapp)
         is Intent.OpenSettings -> openSettings(context, intent.section)
@@ -41,6 +46,8 @@ object DeviceActions {
         Intent.Report -> com.anyaagent.app.service.RecentEvents.report(context)
         // Handled by the controller with a web search, not here.
         is Intent.AskInfo -> null
+        // Handled by the controller (screenshot capture is a suspend-friendly path).
+        Intent.Screenshot -> null
         Intent.ListTabs -> com.anyaagent.app.core.TaskTabs.summary(context)
         is Intent.Chat -> chatReply(intent.text)
         is Intent.ReadLink -> null
@@ -132,6 +139,7 @@ object DeviceActions {
 
     /** Opens YouTube's own search results for the query (the app if installed, else the browser). */
     private fun youtubeSearch(context: Context, query: String): String {
+        com.anyaagent.app.core.LastResult.markList(query)
         val url = "https://www.youtube.com/results?search_query=" + Uri.encode(query)
         val app = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
             .setPackage("com.google.android.youtube")
@@ -168,10 +176,21 @@ object DeviceActions {
                 }
                 putExtra(android.content.Intent.EXTRA_STREAM, uri)
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                `package` = "com.whatsapp"
             }
-            context.startActivity(send)
-            "Sharing the $kind on WhatsApp — pick the chat."
+            // Prefer WhatsApp when installed; otherwise let the user pick any app.
+            // A hardcoded package used to fail on phones with WhatsApp Business only.
+            val waInstalled = runCatching {
+                context.packageManager.getApplicationInfo("com.whatsapp", 0)
+            }.isSuccess
+            val chooser = if (waInstalled) {
+                send.setPackage("com.whatsapp")
+                send
+            } else {
+                android.content.Intent.createChooser(send, "Share $kind")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            "Sharing the $kind — pick the chat."
         } catch (e: Exception) {
             "Could not share the $kind: ${e.message}"
         }
@@ -183,14 +202,18 @@ object DeviceActions {
         dir: java.io.File,
         prefix: String
     ): java.io.File? {
-        val projection = arrayOf(android.provider.MediaStore.MediaColumns.DATA)
+        // On Android 11+ MediaColumns.DATA is deprecated and can be null/blocked by
+        // scoped storage. Open the item through its content://Uri instead.
+        val projection = arrayOf(android.provider.MediaStore.MediaColumns._ID)
         context.contentResolver.query(uri, projection, null, null, "date_added DESC LIMIT 1")?.use { c ->
             if (c.moveToFirst()) {
-                val path = c.getString(0) ?: return null
-                val src = java.io.File(path)
-                if (!src.exists()) return null
-                val out = java.io.File(dir, prefix + "_" + src.name)
-                src.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                val id = c.getLong(0)
+                val itemUri = android.content.ContentUris.withAppendedId(uri, id)
+                val ext = if (uri == android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI) ".mp4" else ".jpg"
+                val out = java.io.File(dir, "${prefix}_$id$ext")
+                context.contentResolver.openInputStream(itemUri)?.use { i ->
+                    out.outputStream().use { o -> i.copyTo(o) }
+                } ?: return null
                 return out
             }
         }
@@ -198,12 +221,29 @@ object DeviceActions {
     }
 
     private fun latestApk(context: Context, dir: java.io.File): java.io.File? {
-        val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-        val apk = downloads.listFiles { f -> f.isFile && f.name.endsWith(".apk", true) }
-            ?.maxByOrNull { it.lastModified() } ?: return null
-        val out = java.io.File(dir, apk.name)
-        apk.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o) } }
-        return out
+        // Direct access to /Download is blocked by scoped storage on Android 11+;
+        // MediaStore.Downloads is the supported way to read the newest APK.
+        val downloads = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            android.provider.MediaStore.MediaColumns._ID,
+            android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+        )
+        context.contentResolver.query(
+            downloads, projection, null, null,
+            "${android.provider.MediaStore.MediaColumns.DATE_ADDED} DESC"
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1).orEmpty()
+                if (!name.endsWith(".apk", true)) continue
+                val itemUri = android.content.ContentUris.withAppendedId(downloads, c.getLong(0))
+                val out = java.io.File(dir, name)
+                context.contentResolver.openInputStream(itemUri)?.use { i ->
+                    out.outputStream().use { o -> i.copyTo(o) }
+                } ?: continue
+                return out
+            }
+        }
+        return null
     }
 
     private fun contactVcard(context: Context, dir: java.io.File, text: String): java.io.File? {
@@ -249,14 +289,45 @@ object DeviceActions {
         }
     }
 
+    /** Screenshot ko Gallery me save karta hai (Pictures/Anya). */
+    fun saveScreenshot(context: Context, base64Jpeg: String): String? = runCatching {
+        val bytes = android.util.Base64.decode(base64Jpeg, android.util.Base64.DEFAULT)
+        val name = "anya_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+            .format(java.util.Date()) + ".jpg"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Anya")
+        }
+        val uri = context.contentResolver
+            .insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return null
+        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        "Screenshot saved — Gallery me Pictures/Anya."
+    }.getOrNull()
+
     private fun webSearch(context: Context, query: String): String {
+        // Rox ka tareeka: pehle Google app ka WEB_SEARCH intent (search seedha search app me
+        // khulta hai); na mile to browser me google search URL.
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return "Kya search karna hai?"
+        val searchIntent = android.content.Intent(android.content.Intent.ACTION_WEB_SEARCH)
+            .putExtra(android.app.SearchManager.QUERY, trimmed)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val viaSearchApp = runCatching {
+            if (searchIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(searchIntent)
+                true
+            } else false
+        }.getOrDefault(false)
+        if (viaSearchApp) return "Searching the web for \"$trimmed\"."
         val intent = android.content.Intent(
             android.content.Intent.ACTION_VIEW,
-            Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))
+            Uri.parse("https://www.google.com/search?q=" + Uri.encode(trimmed))
         ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
-            "\"$query\" is searching."
+            "Searching the web for \"$trimmed\" in the browser."
         }.getOrElse { "Could not open the browser." }
     }
 
@@ -275,25 +346,21 @@ object DeviceActions {
     }
 
     private fun bluetoothToggle(context: Context, on: Boolean): String {
-        val adapter = android.bluetooth.BluetoothManager::class.java.let {
-            (context.getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager)?.adapter
-        }
+        // Android 10+ forbids apps from toggling Bluetooth directly, and a background
+        // ACTION_REQUEST_ENABLE dialog is blocked by background-activity-start rules on
+        // Android 11–16. Open the Bluetooth settings page instead.
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager)?.adapter
         val enabled = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
-        return if (on && !enabled) {
-            val intent = android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching {
-                context.startActivity(intent)
-                "Allow Bluetooth in the dialog."
-            }.getOrElse { "Could not turn Bluetooth on." }
-        } else {
-            val intent = android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching {
-                context.startActivity(intent)
-                if (on) "Bluetooth is on." else "Bluetooth settings are open — switch it off there."
-            }.getOrElse { "Could not open Bluetooth settings." }
-        }
+        val intent = android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            when {
+                on && enabled -> "Bluetooth is on — settings opened."
+                on -> "Bluetooth settings are open — switch it on there."
+                else -> "Bluetooth settings are open — switch it off there."
+            }
+        }.getOrElse { "Could not open Bluetooth settings." }
     }
 
     private fun connectDevice(context: Context, kind: String, target: String): String {

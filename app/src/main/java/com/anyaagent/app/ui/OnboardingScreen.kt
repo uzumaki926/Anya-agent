@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -44,40 +47,40 @@ fun OnboardingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AnyaBg)
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp)
+            .padding(LocalSpacing.current.lg)
     ) {
         AnyaAvatar(
             status = AnyaStatus.IDLE,
-            size = 132.dp,
+            size = Dimens.avatarSmall,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
         Text(
             text = "I am Anya",
             style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-            color = AnyaInk,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp)
+                .padding(top = LocalSpacing.current.sm)
         )
         Text(
             text = "I live on your phone. Tell me what to do — I read the screen and tap, type and scroll myself. Runs on free-tier APIs.",
             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = AnyaMuted,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 18.dp)
+                .padding(top = LocalSpacing.current.xs, bottom = LocalSpacing.current.md)
         )
 
         StepCard(
             number = 1,
-            title = "API key (optional)",
-            body = "You can add it later too. Gemini, Groq and OpenRouter free tiers work.",
+            title = "Free models (no key needed)",
+            body = "Kilo and GrexLabs work without any key or signup. Gemini, Groq, Cloudflare and OpenRouter can be added later in Settings → Models.",
             done = hasKey,
-            actionLabel = if (hasKey) "Badlo" else "Key daalo",
+            actionLabel = if (hasKey) "Models" else "Models kholo",
             onAction = onOpenKeys
         )
         StepCard(
@@ -113,25 +116,25 @@ fun OnboardingScreen(
             onAction = onAskNotif
         )
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(LocalSpacing.current.md))
         Button(
             onClick = onFinish,
             enabled = ready,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(26.dp)
+                .heightIn(min = Dimens.ctaHeight),
+            shape = MaterialTheme.shapes.extraLarge
         ) {
             Text(if (ready) "Shuru karo" else "Pehle Screen Control on karo")
         }
         Text(
             text = "Privacy: password fields, banking/UPI apps and OTPs never reach the model.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            color = AnyaMuted,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 24.dp)
+                .padding(top = LocalSpacing.current.sm, bottom = LocalSpacing.current.lg)
         )
     }
 }
@@ -148,32 +151,32 @@ private fun StepCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        colors = CardDefaults.cardColors(containerColor = AnyaSurface),
-        shape = RoundedCornerShape(16.dp)
+            .padding(vertical = LocalSpacing.current.xs),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.large
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(LocalSpacing.current.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (done) "✓" else "$number",
                     style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                    color = if (done) AnyaAccent else AnyaMuted
+                    color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(LocalSpacing.current.sm))
                 Text(
                     text = title,
                     style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                    color = AnyaInk,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onAction) {
-                    Text(actionLabel, color = if (done) AnyaAccent else AnyaAccentSoft)
+                    Text(actionLabel, color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
                 }
             }
             Text(
                 text = body,
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                color = AnyaMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

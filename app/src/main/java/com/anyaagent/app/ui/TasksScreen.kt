@@ -1,5 +1,6 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,19 +45,15 @@ fun TasksScreen(tick: Int) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(AnyaBg)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = LocalSpacing.current.md),
+        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
     ) {
         item {
-            Column(Modifier.padding(top = 14.dp, bottom = 4.dp)) {
-                Text("Tasks", style = MaterialTheme.typography.headlineSmall, color = AnyaInk)
-                Text(
-                    text = if (tabs.isEmpty()) "Nothing yet" else "${tabs.size} task${if (tabs.size == 1) "" else "s"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AnyaMuted
-                )
-            }
+            AnyaTopBar(
+                title = "Tasks",
+                subtitle = if (tabs.isEmpty()) "Nothing yet" else "${tabs.size} task${if (tabs.size == 1) "" else "s"}"
+            )
         }
 
         if (tabs.isEmpty()) {
@@ -75,31 +72,31 @@ fun TasksScreen(tick: Int) {
                 Text(
                     "What Anya learned",
                     style = MaterialTheme.typography.titleMedium,
-                    color = AnyaInk,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 2.dp)
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.xs)
                 )
             }
             items(recipes) { recipe ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = AnyaSurface),
-                    shape = RoundedCornerShape(14.dp)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    shape = MaterialTheme.shapes.medium
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(LocalSpacing.current.sm),
                         verticalAlignment = Alignment.Top
                     ) {
                         Text(
                             text = if (recipe.ok) "✓" else "✕",
-                            color = if (recipe.ok) AnyaAccent else AnyaDanger,
+                            color = if (recipe.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.titleMedium
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(LocalSpacing.current.sm))
                         Column {
                             Text(
                                 text = recipe.goal,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = AnyaInk,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -107,7 +104,7 @@ fun TasksScreen(tick: Int) {
                                 Text(
                                     text = recipe.note,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = AnyaMuted
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -116,16 +113,16 @@ fun TasksScreen(tick: Int) {
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(LocalSpacing.current.md)) }
     }
 }
 
 @Composable
 private fun TaskCard(tab: TaskTabs.Tab) {
     val statusColor = when (tab.status) {
-        "done" -> AnyaAccent
-        "not done" -> AnyaDanger
-        else -> AnyaMuted
+        "done" -> MaterialTheme.colorScheme.primary
+        "not done" -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusText = when (tab.status) {
         "done" -> "Done"
@@ -134,18 +131,18 @@ private fun TaskCard(tab: TaskTabs.Tab) {
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = AnyaSurface),
-        shape = RoundedCornerShape(14.dp)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        shape = MaterialTheme.shapes.medium
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(LocalSpacing.current.sm)) {
             Text(
                 text = tab.goal,
                 style = MaterialTheme.typography.bodyLarge,
-                color = AnyaInk,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(LocalSpacing.current.xs))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = statusText,
@@ -155,19 +152,19 @@ private fun TaskCard(tab: TaskTabs.Tab) {
                 Text(
                     text = "  ·  " + (tab.app.ifBlank { "phone" }) + "  ·  " + ago(tab.at),
                     style = MaterialTheme.typography.labelSmall,
-                    color = AnyaMuted
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (tab.note.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(tab.note, style = MaterialTheme.typography.labelSmall, color = AnyaMuted)
+                Spacer(Modifier.height(LocalSpacing.current.xs))
+                Text(tab.note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (tab.steps.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(LocalSpacing.current.xs))
                 Text(
                     text = tab.steps.last(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = AnyaMuted,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -181,11 +178,11 @@ fun EmptyNote(title: String, body: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp)
+            .padding(top = LocalSpacing.current.lg)
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = AnyaInk)
-        Spacer(Modifier.height(6.dp))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = AnyaMuted)
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.height(LocalSpacing.current.xs))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

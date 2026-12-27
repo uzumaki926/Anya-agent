@@ -91,6 +91,11 @@ class RecipeStore(context: Context) {
     /** Every stored recipe, newest first (for the Tasks screen). */
     fun list(): List<Recipe> = load().sortedByDescending { it.at }
 
+    /** Replaces the whole recipe list — used when a backup is imported. */
+    fun replaceAll(list: List<Recipe>) {
+        persist(list.sortedByDescending { it.at }.take(MAX))
+    }
+
     fun count(): Int = load().size
 
     private fun load(): List<Recipe> = runCatching {
