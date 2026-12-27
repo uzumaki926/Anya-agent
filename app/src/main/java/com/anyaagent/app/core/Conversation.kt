@@ -26,10 +26,17 @@ object Conversation {
     }
 
     /**
-     * Older chat, folded into short lines (see ConversationSummary). Empty when there is none.
+     * Older chat as a short note (see ConversationSummarizer). Empty when there is none.
      * Goes into the system prompt so Anya remembers the thread beyond the last few turns.
      */
-    fun summaryBlock(): String = AnyaApp.sessionLog.loadSummary()
+    fun summaryBlock(): String {
+        val log = AnyaApp.sessionLog
+        val pending = log.loadPending()
+        // Not summarised yet: show those lines too, so the newest old messages are not lost.
+        val note = if (pending.isEmpty()) log.loadSummary()
+        else ConversationSummary.fold(log.loadSummary(), pending)
+        return note
+    }
 
     /** The last thing the user said that is not the current message. */
     fun lastUserLine(): String =

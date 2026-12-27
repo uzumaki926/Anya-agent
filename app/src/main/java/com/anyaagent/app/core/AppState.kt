@@ -90,14 +90,14 @@ object AppState {
     }
 
     /**
-     * Moves the oldest messages into the rolling summary once the chat is long, so the
-     * prompt stays small but the thread is not lost.
+     * Once the chat is long, the oldest messages leave the screen. They go to the pending queue
+     * (persisted), and ConversationSummarizer turns them into the summary in the background.
      */
     private fun foldOld(list: List<ChatMessage>): List<ChatMessage> {
         val (old, keep) = ConversationSummary.split(list)
         if (old.isEmpty()) return list
-        val summary = ConversationSummary.fold(AnyaApp.sessionLog.loadSummary(), old)
-        AnyaApp.sessionLog.saveSummary(summary)
+        AnyaApp.sessionLog.appendPending(old)
+        ConversationSummarizer.kick()
         return keep
     }
 

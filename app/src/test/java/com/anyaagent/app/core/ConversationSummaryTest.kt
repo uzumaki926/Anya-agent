@@ -53,4 +53,30 @@ class ConversationSummaryTest {
         val s = ConversationSummary.fold("", listOf(user("mail karo abc.test@example.com pe")))
         assertFalse(s.contains("abc.test@example.com"))
     }
+
+    @Test
+    fun modelInputHasPreviousNoteAndNewLines() {
+        val input = ConversationSummary.buildInput("U: naam Ravi hai", listOf(user("kal meeting hai"), anya("ok")))
+        assertTrue(input.startsWith("PREVIOUS NOTE:\nU: naam Ravi hai"))
+        assertTrue(input.contains("U: kal meeting hai\nA: ok"))
+    }
+
+    @Test
+    fun emptyPreviousNoteIsMarkedNone() {
+        val input = ConversationSummary.buildInput("", listOf(user("hi")))
+        assertTrue(input.startsWith("PREVIOUS NOTE:\nnone"))
+    }
+
+    @Test
+    fun cleanRejectsBlankAndTrims() {
+        assertEquals(null, ConversationSummary.clean("   "))
+        assertEquals("Ravi ko kal meeting hai", ConversationSummary.clean("  Ravi ko kal meeting hai \n"))
+        assertTrue(ConversationSummary.clean("x".repeat(5000))!!.length <= ConversationSummary.MAX_CHARS)
+    }
+
+    @Test
+    fun cleanMasksEmailFromModelOutput() {
+        val out = ConversationSummary.clean("Mail abc.test@example.com pe bhejni hai")!!
+        assertFalse(out.contains("abc.test@example.com"))
+    }
 }
