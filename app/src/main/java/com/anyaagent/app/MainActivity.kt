@@ -213,7 +213,9 @@ class MainActivity : ComponentActivity() {
                     prefs.onboardingDone = true
                     gate = "app"
                     (context as? MainActivity)?.maybeStartOverlay()
-                }
+                },
+                keylessConsent = prefs.keylessConsent,
+                onKeylessConsent = { prefs.keylessConsent = it }
             )
         } else {
             AppShell(

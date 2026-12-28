@@ -14,8 +14,8 @@ android {
         // Android 11 (API 30) → Android 16 (API 36)
         minSdk = 30
         targetSdk = 36
-        versionCode = 6
-        versionName = "5.0"
+        versionCode = 7
+        versionName = "5.1"
         vectorDrawables { useSupportLibrary = true }
         // Only 64-bit phones: no app-specific native libraries since sherpa-onnx was removed.
         // (AndroidX still contributes its tiny arm64-v8a graphics-path helper.)
@@ -35,6 +35,12 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric 4.14 pulls Conscrypt 2.5.2, which ships no linux-aarch64 JNI
+            // library; on ARM64 hosts (Termux / ARM CI) it crashes before any test runs.
+            // The BC provider is enough for these unit + Compose UI tests.
+            it.systemProperty("robolectric.conscryptMode", "OFF")
+        }
     }
 
     compileOptions {
@@ -103,11 +109,4 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.8.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.8.2")
-}
-
-tasks.withType<Test>().configureEach {
-    systemProperty("http.proxyHost", "127.0.0.1")
-    systemProperty("http.proxyPort", "3128")
-    systemProperty("https.proxyHost", "127.0.0.1")
-    systemProperty("https.proxyPort", "3128")
 }

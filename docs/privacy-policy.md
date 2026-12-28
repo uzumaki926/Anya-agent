@@ -1,6 +1,6 @@
 # AnyaAgent — Privacy Policy
 
-Last updated: 26 December 2026
+Last updated: 28 December 2026
 
 AnyaAgent ("the app", "we") is an Android on-phone assistant.
 This policy explains what data the app touches, why, and where it goes.
@@ -47,13 +47,19 @@ The app has no analytics, no advertising SDK, no crash reporter and no tracking.
   provider processes it under its own privacy policy. A provider you have not enabled
   receives nothing.
 - **Kilo AI Gateway and GrexLabs** work without an API key, so they are **off by default**
-  and you turn them on in Settings → Models. Their free models may keep the prompts they
-  receive (Kilo's NVIDIA free endpoints state: trial use only, do not send personal or
-  confidential data). Anya still masks phone numbers, emails, card numbers, UPI ids and
-  keys before anything is sent. Use them only if you are comfortable with that.
+  and require an explicit opt-in in Settings → Models (the keyless consent switch or the
+  individual provider switch; consent is never assumed). Their free models may keep the
+  prompts they receive (Kilo's NVIDIA free endpoints state: trial use only, do not send
+  personal or confidential data). Anya still masks phone numbers, emails, card numbers,
+  UPI ids, Aadhaar numbers and keys before anything is sent. Use them only if you are
+  comfortable with that.
 - **Tavily** (only if you save a Tavily key in Settings → Search): the search question
   itself, e.g. "cricket match score 24 December 2026". Used to answer questions; the answer
   is cached for 6 hours.
+- **DuckDuckGo Instant Answer API** (keyless fallback when no Tavily key is saved or Tavily
+  fails): the search question itself, e.g. a factual question or a task used as a fallback
+  when the AI provider fails. It is sent to `api.duckduckgo.com` with no API key or account;
+  the answer is cached for 6 hours.
 - **Online voice provider** (only if you pick VoiceRSS, Google Cloud TTS or ElevenLabs in
   Settings → Voice): the reply text that is spoken aloud.
 
@@ -69,9 +75,9 @@ notification list.
 | Display over other apps | Show the floating Anya bubble. |
 | Microphone | Take commands by voice. |
 | Notifications | Show the running task's status, Stop, Mic off and the "Did Anya do it right?" question. |
-| Notification access | Read notifications locally; announce an incoming call and ask whether to answer. |
+| Notification access | Read notifications locally; when Call assistant is on, announce an incoming call and ask whether to answer. |
 | Contacts | Turn a spoken name ("call Satyam") into a phone number, and a number into a name. |
-| Phone state / Answer calls | Detect an incoming call, announce it, and answer or reject it when you say so. |
+| Phone state / Answer calls | When Call assistant is on, detect an incoming call, announce it, and answer or reject it when you say so. |
 | Call log (read) | Answer "report": which calls came, were answered or missed. |
 | SMS (read) | Answer "what message came?". Anya never sends SMS herself. |
 | Photos and videos | Attach a photo or video when you ask her to share one. |
@@ -115,7 +121,8 @@ If this policy changes, the "Last updated" date above changes with it.
 - **Auto reply (off by default).** You pick the people in Settings → Auto reply. If one of
   them writes a one-to-one message and you have not replied for 3 minutes, Anya sends:
   "Main Anya hoon, inki assistant. Boss abhi busy hain, thodi der me aapko reply karenge."
-  Groups are never answered, and nobody outside your list is ever written to.
+  Groups, empty messages and active calls are never answered, and nobody outside your list
+  is ever written to.
 - **Links you share.** A link you send ("ye repo dekho …") is read (public GitHub README or
   the page text) so Anya can tell you what it is.
 - **Phone with no lock.** If your phone has no PIN, pattern or password, Anya may wake the
@@ -123,10 +130,15 @@ If this policy changes, the "Last updated" date above changes with it.
   With a secure lock this is not possible and Anya does not try.
 - **Money is never sent.** Anya refuses every payment step, in every app, for everyone. You
   pay yourself.
-- **Calls.** The ringtone is muted and Anya announces the caller herself (name from your
-  contacts, else the number), repeating while it rings; a call that ends within a couple of
-  rings is recorded as a missed call and not announced. A task running when a call arrives
-  is paused, not cancelled.
+- **Calls (Call assistant off by default).** With Call assistant off, Anya does not touch
+  calls: it does not announce them, does not mute the ringtone, does not listen, and does
+  not read the telephony callback. The `report` command still reads your call log locally.
+  With Call assistant on, Anya announces a ringing caller (name from your contacts, else
+  the number), repeating while it rings, and records missed/answered calls. Ringtone
+  muting, answer/reject by voice and speaker audio takeover require **both** the Call
+  assistant switch and the separate speaker/audio takeover opt-in in Settings (both off
+  by default), and your audio settings are restored when the call ends. A task running
+  when a call arrives is paused, not cancelled.
 
 ## 10. Contact
 

@@ -10,6 +10,7 @@ import com.anyaagent.app.core.Prefs
 import com.anyaagent.app.data.TaskStore
 import com.anyaagent.app.llm.LlmException
 import com.anyaagent.app.llm.LlmImage
+import com.anyaagent.app.llm.LlmReply
 import com.anyaagent.app.llm.LlmTurn
 import com.anyaagent.app.llm.ModelRouter
 import com.anyaagent.app.service.ScreenAgentService
@@ -17,6 +18,9 @@ import com.anyaagent.app.voice.Speaker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class RunResult(
     val text: String,
@@ -155,7 +159,10 @@ class AgentController(
                             router.chat(
                                 system = Prompts.withUserMemory(Prompts.LINK_READER, prefs.userNote),
                                 turns = listOf(
-                                    LlmTurn(fromUser = true, text = "LINK: $url\n\n$page")
+                                    LlmTurn(
+                                        fromUser = true,
+                                        text = "LINK: $url\n\n" + WebSearch.fence("WEB_PAGE", page, 4000)
+                                    )
                                 ),
                                 image = null
                             ).text.trim()
@@ -207,10 +214,8 @@ class AgentController(
                         if (squeezed.length in 3..60) q = squeezed
                     }
                     val key = com.anyaagent.app.core.SecureStore(context).get("tavily").orEmpty()
-                    val cached = WebSearch.cached(context, q)
-                    val answer = cached ?: if (key.isBlank()) null else WebSearch.tavily(context, key, q)
+                    val answer = WebSearch.answer(context, q, key)
                     if (answer != null) {
-                        if (cached == null) WebSearch.put(context, q, answer)
                         speak(answer)
                         taskStore.clear()
                         return finish(answer, null, steps, finished = true)
@@ -321,6 +326,7 @@ class AgentController(
             if (planList.isNotEmpty()) AppState.Progress(planList.size, 0, planList.first()) else null
         )
         runActions.clear()
+        var queuedActions: List<AgentAction> = emptyList()
         var failures = 0
         var asked = 0
         var openAppFailures = 0
@@ -412,13 +418,19 @@ class AgentController(
             if (pending != null) {
                 action = pending
                 pending = null
+            } else if (queuedActions.isNotEmpty()) {
+                action = queuedActions.first()
+                queuedActions = queuedActions.drop(1)
+                AppState.setCaption("planned step · 0 token")
             } else {
                 // 2. Cache: isi goal + isi screen ka action pehle se pata hai?
-                val cacheKey = ContextManager.cacheKey(task, beforeText)
+                val cacheKey = ContextManager.cacheKey(planGoal, beforeText)
                 val cached = runCatching { taskStore.cachedAction(cacheKey) }.getOrNull()
                 val cachedAction = cached?.let { ActionParser.parse(it).action }
 
-                if (cachedAction != null && !cachedAction.isTerminal()) {
+                if (cachedAction != null && !cachedAction.isTerminal() &&
+                    isReplayable(cachedAction, snapshot)
+                ) {
                     AppState.setCaption("yaad tha · 0 token")
                     action = cachedAction
                 } else {
@@ -501,15 +513,15 @@ class AgentController(
                             "model error",
                             "goal: $task\nerror: ${e.message}\nprompt:\n$prompt\nscreen:\n$beforeText"
                         )
-                        // Free tier limit hit? Answer from Tavily search instead of failing.
-                        val tavilyFallback = runCatching {
+                        // Free tier limit hit? Answer from web search (Tavily key or the
+                        // keyless fallback) instead of failing.
+                        val searchFallback = runCatching {
                             val k = com.anyaagent.app.core.SecureStore(context).get("tavily").orEmpty()
-                            if (k.isBlank()) null else WebSearch.tavily(context, k, task)
+                            WebSearch.answer(context, task, k)
                         }.getOrNull()
-                        if (tavilyFallback != null) {
-                            WebSearch.put(context, task, tavilyFallback)
-                            speak(tavilyFallback)
-                            return finish(tavilyFallback, null, steps, finished = true)
+                        if (searchFallback != null) {
+                            speak(searchFallback)
+                            return finish(searchFallback, null, steps, finished = true)
                         }
                         return finish(e.message ?: "Model se baat nahi ho payi.", null, steps)
                     } catch (e: Exception) {
@@ -534,17 +546,85 @@ class AgentController(
                             "goal: $task\nraw reply:\n${reply.text}\nprompt sent:\n$prompt\nscreen:\n$beforeText"
                         )
                     }
+                    val stepTokens = (Prompts.SYSTEM.length + prompt.length) / 4 + 40 +
+                        reply.text.length / 4
                     spentTokens += reply.text.length / 4
+                    recordUsage(reply.provider, stepTokens)
                     action = step.action
-                    if (!unusable && !step.action.isTerminal()) {
+                    queuedActions = step.next
+                    if (!unusable && !step.action.isTerminal() &&
+                        reply.text.length <= 4000 && isReplayable(step.action, snapshot)
+                    ) {
                         runCatching { taskStore.cacheAction(cacheKey, reply.text) }
                     }
                 }
             }
 
+            // Money is never sent by Anya, whatever the settings say. This runs before
+            // any action — including zero-token sms/WhatsApp/call tools — can execute.
+            val reason = action.permissionReason(snapshot)
+            if (reason != null) {
+                val refused = "Payment wala step main nahi karungi (${action.describe()}). Paisa aap khud bhejiye."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+
+            // A step that cannot be taken back needs the user's own sentence to justify it.
+            // The check reads the task, never the model's JSON, so the model cannot approve
+            // itself. A step the request never asked for is blocked, not questioned.
+            val stepKind = com.anyaagent.app.core.Policy.kindOf(
+                com.anyaagent.app.core.Policy.labelOf(action, snapshot)
+            )
+            if (stepKind != null && !com.anyaagent.app.core.Policy.askedFor(task, stepKind)) {
+                val refused = "Ye step (${action.describe()}) aapne nahi maanga tha, isliye main ise nahi karungi."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+            if ((action is AgentAction.TypeText || action is AgentAction.TypeLabel) &&
+                com.anyaagent.app.core.Policy.isDestructiveCommand(
+                    when (action) {
+                        is AgentAction.TypeText -> action.text
+                        is AgentAction.TypeLabel -> action.text
+                        else -> ""
+                    }
+                )
+            ) {
+                val refused = "Ye command delete ya control chheenta hai — aapke bina nahi chalaungi."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+
+            if (action is AgentAction.TypeText) {
+                // Skytaps-style hard block: a secret field is never typed into, whatever
+                // the settings say. The user fills passwords and OTPs themselves.
+                val target = snapshot.nodes.getOrNull(action.index)
+                if (target == null || target.sensitive ||
+                    Redactor.looksSecret(target.text, action.text)
+                ) {
+                    return finish(
+                        "Ye password/OTP jaisa field hai — wahan main type nahi karungi. Aap khud bhar do, phir say.",
+                        null, steps
+                    )
+                }
+            }
+            if (action is AgentAction.TypeLabel) {
+                val target = snapshot.nodes.firstOrNull { node ->
+                    node.editable && node.text.lowercase().contains(action.label.trim().lowercase())
+                }
+                if ((target != null && target.sensitive) ||
+                    Redactor.looksSecret(action.label, action.text) ||
+                    Redactor.looksSecret("", action.text)
+                ) {
+                    return finish(
+                        "Ye password/OTP jaisa field hai — wahan main type nahi karungi. Aap khud bhar do, phir say.",
+                        null, steps
+                    )
+                }
+            }
+
             if (action is AgentAction.Ask) {
                 val question = action.question
-                val hardStop = HARD_BLOCKERS.any { question.lowercase().contains(it) }
+                val hardStop = isHardBlocker(question)
                 if (prefs.confirmBeforeSend || hardStop) {
                     speak(question)
                     return finish(question, null, steps)
@@ -567,8 +647,10 @@ class AgentController(
                     return finish(action.text, null, steps, finished = true)
                 }
                 is AgentAction.Stop -> {
+                    val line = action.reason.ifBlank { "Ruk gayi." }
+                    speak(line)
                     taskStore.clear()
-                    return finish(action.reason.ifBlank { "Ruk gayi." }, null, steps)
+                    return finish(line, null, steps)
                 }
                 // look_at_screen: next step gets a screenshot (and OCR if the tree is poor).
                 AgentAction.LookAtScreen -> {
@@ -674,48 +756,6 @@ class AgentController(
                 else -> Unit
             }
 
-            // Money is never sent by Anya, whatever the settings say. This runs on every
-            // step, outside the confirmBeforeSend switch.
-            val reason = action.permissionReason(snapshot)
-            if (reason != null) {
-                val refused = "Payment wala step main nahi karungi (${action.describe()}). Paisa aap khud bhejiye."
-                speak(refused)
-                return finish(refused, null, steps)
-            }
-
-            // A step that cannot be taken back needs the user's own sentence to justify it.
-            // The check reads the task, never the model's JSON, so the model cannot approve
-            // itself. A step the request never asked for is blocked, not questioned.
-            val stepKind = com.anyaagent.app.core.Policy.kindOf(
-                com.anyaagent.app.core.Policy.labelOf(action, snapshot)
-            )
-            if (stepKind != null && !com.anyaagent.app.core.Policy.askedFor(task, stepKind)) {
-                val refused = "Ye step (${action.describe()}) aapne nahi maanga tha, isliye main ise nahi karungi."
-                speak(refused)
-                return finish(refused, null, steps)
-            }
-            if (action is AgentAction.TypeText && stepKind == null &&
-                com.anyaagent.app.core.Policy.isDestructiveCommand(action.text)
-            ) {
-                val refused = "Ye command delete ya control chheenta hai — aapke bina nahi chalaungi."
-                speak(refused)
-                return finish(refused, null, steps)
-            }
-
-            if (action is AgentAction.TypeText) {
-                // Skytaps-style hard block: a secret field is never typed into, whatever
-                // the settings say. The user fills passwords and OTPs themselves.
-                val target = snapshot.nodes.getOrNull(action.index)
-                if (target == null || target.sensitive ||
-                    Redactor.looksSecret(target.text, action.text.orEmpty())
-                ) {
-                    return finish(
-                        "Ye password/OTP jaisa field hai — wahan main type nahi karungi. Aap khud bhar do, phir say.",
-                        null, steps
-                    )
-                }
-            }
-
             AppState.setStatus(AnyaStatus.ACTING, action.describe())
             val ok = execute(service, action)
             action.code().takeIf { it.isNotBlank() }?.let { runActions.add(it) }
@@ -737,8 +777,11 @@ class AgentController(
             }
             // The element was gone between the read and the tap: stop touching this screen and
             // let the next turn see the fresh one (OpenPhoneUse's STOPPED rule).
-            if (!ok && (action is AgentAction.Tap || action is AgentAction.TapAt)) {
-                forceFullUiDumpNextStep = true
+            if (!ok) {
+                queuedActions = emptyList()
+                if (action is AgentAction.Tap || action is AgentAction.TapAt) {
+                    forceFullUiDumpNextStep = true
+                }
             }
             val label = action.describe()
             if (label == lastAction) {
@@ -779,7 +822,7 @@ class AgentController(
             }
 
             // 4. Checkpoint: har step disk par, taaki resume ho sake.
-            runCatching { taskStore.save(task, emptyList(), steps) }
+            runCatching { taskStore.save(planGoal, planList, steps) }
 
             if (failures >= 2) {
                 // A cheap second opinion: one small question instead of another full step.
@@ -874,6 +917,37 @@ class AgentController(
         else -> 500
     }
 
+    /** Only navigation/benign taps are cached; never send/pay/type actions. */
+    private fun isReplayable(action: AgentAction, snapshot: ScreenSnapshot): Boolean {
+        if (action.isTerminal()) return false
+        return when (action) {
+            is AgentAction.OpenApp, is AgentAction.Scroll, is AgentAction.Swipe,
+            AgentAction.Back, AgentAction.Home, AgentAction.Recents, is AgentAction.Wait -> true
+            is AgentAction.Tap -> {
+                val node = snapshot.nodes.getOrNull(action.index) ?: return false
+                !node.sensitive &&
+                    com.anyaagent.app.core.Policy.kindOf(node.text) == null &&
+                    action.permissionReason(snapshot) == null
+            }
+            is AgentAction.LongPress -> {
+                val node = snapshot.nodes.getOrNull(action.index) ?: return false
+                !node.sensitive &&
+                    com.anyaagent.app.core.Policy.kindOf(node.text) == null &&
+                    action.permissionReason(snapshot) == null
+            }
+            is AgentAction.TapLabel ->
+                com.anyaagent.app.core.Policy.kindOf(action.label) == null &&
+                    action.permissionReason(snapshot) == null
+            else -> false
+        }
+    }
+
+    private fun recordUsage(provider: String, tokens: Int) {
+        if (provider.isBlank() || tokens <= 0) return
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        runCatching { prefs.addTokenUsage(provider, day, tokens) }
+    }
+
     private fun speak(text: String) {
         if (!prefs.speakReplies || text.isBlank()) return
         AppState.setStatus(AnyaStatus.SPEAKING, text)
@@ -899,10 +973,11 @@ class AgentController(
         return RunResult(text, pending, steps, finished, runActions.toList())
     }
 
-    companion object {
-        /** Questions Anya may still ask: she cannot guess a secret. */
-        private val HARD_BLOCKERS = listOf(
-            "password", "otp", "pin", "verification code", "login", "bank", "card number"
-        )
+    /** Questions Anya must always ask: she cannot guess a secret or make a bank login. */
+    private fun isHardBlocker(question: String): Boolean {
+        if (com.anyaagent.app.agent.Redactor.looksSecret(question, "")) return true
+        return Regex("\\b(login|log in|sign in|sign up|bank|banking|payment|upi)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(question)
     }
+
 }

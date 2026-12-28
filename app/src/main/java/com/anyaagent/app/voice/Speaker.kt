@@ -1,121 +1,310 @@
 package com.anyaagent.app.voice
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.anyaagent.app.AnyaApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Reads Anya's answers out loud. The phone's own voice is used by default; if the user picks
  * an online voice in Settings (VoiceRSS / Google / ElevenLabs) and pastes a key, that voice
  * is used instead, falling back to the phone voice when the provider fails.
+ *
+ * All state changes are serialized on the main thread (TTS callbacks need a Looper) and a
+ * generation counter makes sure a stale online reply can never play over a newer line.
  */
 class Speaker(context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = Handler(Looper.getMainLooper())
+
     private var tts: TextToSpeech? = null
     private var ready = false
+    private var initFailed = false
+    @Volatile
+    private var shutdownDone = false
     private var player: MediaPlayer? = null
     /** Text asked for before the engine finished starting; spoken as soon as it is ready. */
     private var pendingText: String? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private var onlineJob: Job? = null
+    private val generation = AtomicLong(0)
+
+    private val audioManager: AudioManager? by lazy {
+        runCatching { appContext.getSystemService(AudioManager::class.java) }.getOrNull()
+    }
 
     init {
-        tts = TextToSpeech(appContext) { status ->
-            ready = status == TextToSpeech.SUCCESS
-            if (ready) {
-                val language = Locale.getDefault()
-                val result = tts?.setLanguage(language)
-                if (result == TextToSpeech.LANG_MISSING_DATA ||
-                    result == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    tts?.setLanguage(Locale.ENGLISH)
-                }
-                tts?.setSpeechRate(1.02f)
-                pendingText?.let { text ->
+        createTts()
+    }
+
+    private fun createTts() {
+        if (shutdownDone) return
+        initFailed = false
+        val created = runCatching {
+            TextToSpeech(appContext) { status ->
+                runOnMain {
+                    if (shutdownDone) return@runOnMain
+                    if (status != TextToSpeech.SUCCESS) {
+                        ready = false
+                        initFailed = true
+                        runCatching { tts?.shutdown() }
+                        tts = null
+                        MainLatch.log("TTS init failed: $status")
+                        return@runOnMain
+                    }
+                    ready = true
+                    initFailed = false
+                    val engine = tts ?: return@runOnMain
+                    applyLanguage(engine)
+                    engine.setSpeechRate(1.02f)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) = Unit
+                        override fun onDone(utteranceId: String?) {
+                            runOnMain { abandonFocus() }
+                        }
+                        @Deprecated("kept for older Android")
+                        override fun onError(utteranceId: String?) {
+                            runOnMain { abandonFocus() }
+                        }
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            runOnMain { abandonFocus() }
+                        }
+                    })
+                    val pending = pendingText
                     pendingText = null
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "anya")
+                    if (!pending.isNullOrBlank()) {
+                        requestFocus()
+                        engine.speak(pending, TextToSpeech.QUEUE_FLUSH, null, "anya")
+                    }
                 }
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
-                    override fun onDone(utteranceId: String?) = Unit
-                    @Deprecated("kept for older Android")
-                    override fun onError(utteranceId: String?) = Unit
-                })
+            }
+        }.getOrNull()
+        if (created == null) {
+            tts = null
+            ready = false
+            initFailed = true
+            MainLatch.log("TTS engine could not be created")
+        } else {
+            tts = created
+        }
+    }
+
+    /** Preferred locale first; then Indian English, English, Hindi, then the engine default. */
+    private fun applyLanguage(engine: TextToSpeech) {
+        val candidates = LinkedHashSet<Locale>().apply {
+            add(Locale.getDefault())
+            add(Locale.forLanguageTag("en-IN"))
+            add(Locale.ENGLISH)
+            add(Locale.forLanguageTag("hi-IN"))
+            add(Locale.US)
+        }
+        for (locale in candidates) {
+            val result = runCatching { engine.setLanguage(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) return
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+    }
+
+    private fun requestFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(false)
+                    .build()
+                focusRequest = request
+                am.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             }
         }
     }
 
+    private fun abandonFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        }
+    }
+
+    @Synchronized
     fun speak(text: String) {
         val clean = text
             .replace(Regex("[*_`#]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(600)
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || shutdownDone) return
 
+        val gen = generation.incrementAndGet()
         val provider = AnyaApp.prefs.ttsProvider
         if (provider != "system") {
             val key = AnyaApp.secure.get("tts_$provider").orEmpty()
             if (key.isNotBlank()) {
-                scope.launch {
+                onlineJob?.cancel()
+                onlineJob = scope.launch {
                     val bytes = OnlineTts.fetch(provider, key, clean)
-                    if (bytes != null && playMp3(bytes)) Unit else speakSystem(clean)
+                    if (generation.get() != gen) return@launch
+                    if (bytes != null && playMp3(bytes, gen, clean)) return@launch
+                    if (generation.get() == gen) speakSystem(clean)
                 }
                 return
             }
         }
+        onlineJob?.cancel()
+        onlineJob = null
         speakSystem(clean)
     }
 
     private fun speakSystem(clean: String) {
-        if (!ready) {
-            // The engine is still starting (first reply after launch): keep the line and
-            // speak it from the init callback instead of dropping it silently.
-            pendingText = clean
-            return
+        runOnMain {
+            if (shutdownDone) return@runOnMain
+            if (!ready) {
+                // A failed engine gets one fresh attempt on the next line instead of staying
+                // silent until the app restarts.
+                if (initFailed && tts == null) createTts()
+                // The engine is still starting (first reply after launch): keep the line and
+                // speak it from the init callback instead of dropping it silently.
+                pendingText = clean
+                return@runOnMain
+            }
+            val engine = tts
+            if (engine == null) {
+                pendingText = clean
+                createTts()
+                return@runOnMain
+            }
+            stopPlayerLocked()
+            requestFocus()
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "anya")
         }
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "anya")
     }
 
-    private fun playMp3(bytes: ByteArray): Boolean = runCatching {
-        val file = File(appContext.cacheDir, "anya_tts.mp3")
-        file.writeBytes(bytes)
-        stopPlayer()
-        val mp = MediaPlayer()
-        mp.setDataSource(file.absolutePath)
-        mp.setOnCompletionListener { it.release() }
-        mp.prepare()
-        mp.start()
-        player = mp
-        true
-    }.getOrDefault(false)
+    private fun playMp3(bytes: ByteArray, gen: Long, fallback: String): Boolean {
+        val file = File(appContext.cacheDir, "anya_tts_$gen.mp3")
+        if (runCatching { file.writeBytes(bytes) }.isFailure) return false
+        runOnMain {
+            if (generation.get() != gen || shutdownDone) {
+                file.delete()
+                return@runOnMain
+            }
+            val started = runCatching {
+                stopPlayerLocked()
+                runCatching { tts?.stop() }
+                requestFocus()
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                mp.setDataSource(file.absolutePath)
+                mp.setOnCompletionListener {
+                    runOnMain {
+                        if (player === it) player = null
+                        runCatching { it.release() }
+                        abandonFocus()
+                    }
+                    runCatching { file.delete() }
+                }
+                mp.setOnErrorListener { p, _, _ ->
+                    runOnMain {
+                        if (player === p) player = null
+                        runCatching { p.release() }
+                        abandonFocus()
+                        if (generation.get() == gen) speakSystem(fallback)
+                    }
+                    runCatching { file.delete() }
+                    true
+                }
+                mp.prepare()
+                mp.start()
+                player = mp
+            }.isSuccess
+            if (!started) {
+                runCatching { file.delete() }
+                if (generation.get() == gen) speakSystem(fallback)
+            }
+        }
+        return true
+    }
 
-    private fun stopPlayer() {
+    private fun stopPlayerLocked() {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
     }
 
+    @Synchronized
     fun stop() {
-        stopPlayer()
-        runCatching { tts?.stop() }
+        generation.incrementAndGet()
+        onlineJob?.cancel()
+        onlineJob = null
+        runOnMain {
+            pendingText = null
+            stopPlayerLocked()
+            runCatching { tts?.stop() }
+            abandonFocus()
+        }
     }
 
+    @Synchronized
     fun shutdown() {
-        stopPlayer()
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
+        shutdownDone = true
+        generation.incrementAndGet()
+        onlineJob?.cancel()
+        onlineJob = null
+        runOnMain {
+            shutdownDone = true
+            pendingText = null
+            stopPlayerLocked()
+            runCatching {
+                tts?.stop()
+                tts?.shutdown()
+            }
+            tts = null
+            ready = false
+            abandonFocus()
         }
-        tts = null
-        ready = false
+    }
+
+    private object MainLatch {
+        fun log(message: String) {
+            runCatching { android.util.Log.w("AnyaSpeaker", message) }
+        }
     }
 }

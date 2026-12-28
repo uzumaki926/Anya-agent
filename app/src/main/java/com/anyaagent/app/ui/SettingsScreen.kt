@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.anyaagent.app.AnyaApp
 import com.anyaagent.app.core.AppState
 import com.anyaagent.app.core.Prefs
@@ -58,13 +60,13 @@ private data class ProviderInfo(
 
 private val PROVIDERS = listOf(
     ProviderInfo(
-        "kilo", "Kilo AI Gateway (free, no key)",
-        "koi key/signup nahi · Nemotron Super VL (text + screenshot)",
+        "kilo", "Kilo AI Gateway (keyless trial)",
+        "explicit opt-in · Nemotron Super VL (text + screenshot) · free models may keep prompts",
         "https://ai-gateway.kilo.ai"
     ),
     ProviderInfo(
-        "grexlabs", "GrexLabs (India, free, no key)",
-        "koi key/signup nahi · DeepSeek V4 :free",
+        "grexlabs", "GrexLabs (India, keyless trial)",
+        "explicit opt-in · DeepSeek V4 :free · free models may keep prompts",
         "https://www.grexlabs.in"
     ),
     ProviderInfo(
@@ -94,6 +96,7 @@ private val PROVIDERS = listOf(
 private val SECTIONS = listOf(
     "models" to "Models",
     "behaviour" to "Behaviour",
+    "calls" to "Call assistant",
     "session" to "Session",
     "voice" to "Voice",
     "search" to "Search (Tavily)",
@@ -148,6 +151,22 @@ fun SettingsScreen(
 
         if (section == "models") {
         SectionHeader("Models (free tier)")
+        Text(
+            "Default path: add one free API key below (Gemini, Groq, OpenRouter, DeepSeek). " +
+                "The keyless trial providers (Kilo, GrexLabs) are off until you explicitly allow them.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        ToggleRow(
+            title = "Allow keyless free-model trial (Kilo / GrexLabs)",
+            body = "Off by default. Their free endpoints may keep prompts. Enable only if you are comfortable; your own free key is safer.",
+            checked = prefs.keylessConsent,
+            onChange = { on ->
+                prefs.keylessConsent = on
+                refresh++
+            }
+        )
+        Spacer(Modifier.height(LocalSpacing.current.xs))
 
         PROVIDERS.forEach { info ->
             ProviderCard(
@@ -210,6 +229,37 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
         )
+        }
+
+        GroupDivider()
+        if (section == "calls") {
+            SectionHeader("Call assistant")
+            ToggleRow(
+                title = "Call assistant",
+                body = "Off by default. When on: announce an incoming call, show Answer / Decline buttons, and allow voice commands while a call is ringing. Missed-call reporting works separately for the report command.",
+                checked = prefs.callAssistantEnabled,
+                onChange = { on ->
+                    prefs.callAssistantEnabled = on
+                    if (!on) prefs.callAudioTakeover = false
+                    refresh++
+                }
+            )
+            ToggleRow(
+                title = "Call audio takeover (speaker + mic)",
+                body = "Separate explicit opt-in. Switches audio to speakerphone/in-call mode and mutes the ringtone while Anya announces, so the microphone can hear the call. Restores your audio settings afterwards. Only works while Call assistant is on.",
+                checked = prefs.callAudioTakeover,
+                enabled = prefs.callAssistantEnabled,
+                onChange = { on ->
+                    if (on) prefs.callAssistantEnabled = true
+                    prefs.callAudioTakeover = on
+                    refresh++
+                }
+            )
+            Text(
+                "Password/OTP fields, payment screens and banking/UPI apps stay blocked. Nothing about calls leaves the phone.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         GroupDivider()
@@ -306,13 +356,13 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(LocalSpacing.current.sm))
         Text(
-            "Speech recognition uses the phone's own recogniser online (en-IN, then hi-IN). No offline speech model is bundled — that keeps the app small instead of ~350 MB.",
+            "Speech recognition uses the phone's own recogniser: your phone locale first, then the other Indian language (en-IN / hi-IN) for Hinglish. No offline speech model is bundled — that keeps the app small instead of ~350 MB.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(LocalSpacing.current.sm))
         Text(
-            "Call answering: the notification's Answer / Decline buttons work always. Voice answer works only while Anya is open — Android 14+ does not let a background app open the microphone.",
+            "Call answering lives in the Call assistant section and is off by default. Voice answer needs Call assistant + Call audio takeover and works only while Anya's service is running — Android 14+ does not let a background app open the microphone.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -368,7 +418,7 @@ fun SettingsScreen(
             var newContact by remember { mutableStateOf("") }
             ToggleRow(
                 title = "Auto reply when I am busy",
-                body = "After 1 minute without a reply, Anya writes to the people you list here. One-to-one chats only — never groups.",
+                body = "After 3 minutes without a reply, Anya writes to the people you list here. One-to-one chats only — never groups, and never while a call is active.",
                 checked = com.anyaagent.app.core.AutoReply.isEnabled(arCtx),
                 onChange = { on ->
                     com.anyaagent.app.core.AutoReply.setEnabled(arCtx, on)
@@ -464,7 +514,7 @@ fun SettingsScreen(
                 "Notifications" to androidx.core.app.NotificationManagerCompat.from(doctorCtx).areNotificationsEnabled(),
                 "Display over other apps" to android.provider.Settings.canDrawOverlays(doctorCtx),
                 "Notification access" to notifAccess,
-                "A model provider is available (Kilo/GrexLabs need no key)" to router.hasAnyKey(),
+                "A model provider is available (enabled with key, or keyless trial allowed)" to router.hasAnyKey(),
             )
             rows.forEach { (label, ok) ->
                 Row(
@@ -632,10 +682,14 @@ private fun ProviderCard(
                         color = if (savedMask.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = {
-                    prefs.setEnabled(info.id, it)
-                    onChanged()
-                })
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = {
+                        prefs.setEnabled(info.id, it)
+                        onChanged()
+                    },
+                    modifier = Modifier.semantics { contentDescription = info.title }
+                )
             }
 
             androidx.compose.material3.TextField(
@@ -808,6 +862,7 @@ private fun ToggleRow(
     title: String,
     body: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onChange: (Boolean) -> Unit
 ) {
     Row(
@@ -833,7 +888,12 @@ private fun ToggleRow(
                 )
             }
             Spacer(Modifier.width(LocalSpacing.current.sm))
-            Switch(checked = checked, onCheckedChange = onChange)
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onChange,
+                modifier = Modifier.semantics { contentDescription = title }
+            )
         }
     }
 }

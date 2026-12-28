@@ -18,6 +18,7 @@ import com.anyaagent.app.agent.AgentController
 import com.anyaagent.app.core.AppState
 import com.anyaagent.app.core.AnyaStatus
 import com.anyaagent.app.core.PendingRun
+import com.anyaagent.app.core.Prefs
 import com.anyaagent.app.data.TaskStore
 import com.anyaagent.app.llm.ModelRouter
 import com.anyaagent.app.voice.BluetoothAudio
@@ -30,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Keeps Anya alive while the user talks to her and while she works on a task.
@@ -86,7 +88,7 @@ class AgentForegroundService : Service() {
             ACTION_MIC_OFF -> stopListeningOnly()
             ACTION_FB_YES -> answerFeedback(true)
             ACTION_FB_NO -> answerFeedback(false)
-            ACTION_CALL_LISTEN -> callListenFor()
+            ACTION_CALL_LISTEN -> if (callAssistantAllowed()) callListenFor() else callStopListening()
             ACTION_CALL_STOP -> callStopListening()
         }
         return START_STICKY
@@ -355,19 +357,42 @@ class AgentForegroundService : Service() {
     }
 
     /** One-shot voice listener for "answer" / "decline" while a call is ringing. */
+    @Volatile
     private var callVoice: VoiceListener? = null
 
+    /** Call voice needs the call assistant switch AND the separate speaker-audio opt-in. */
+    private fun callAssistantAllowed(): Boolean {
+        val p = AnyaApp.prefs
+        return p.callAssistantEnabled && p.callAudioTakeover
+    }
+
     private fun callListenFor() {
+        if (!callAssistantAllowed()) {
+            callStopListening()
+            return
+        }
         callVoice?.destroy()
         callVoice = VoiceListener(
             context = this,
             onPartial = { },
             onFinal = { said, _ ->
-                val line = com.anyaagent.app.core.CallActions.handle(this, said)
-                if (line != null) {
-                    speaker.speak(line)
-                    callVoice?.destroy()
-                    callVoice = null
+                if (!callAssistantAllowed()) {
+                    callStopListening()
+                } else {
+                    // Verification waits briefly for the real call state; keep that off
+                    // the main thread so the service never blocks during a call.
+                    scope.launch {
+                        val line = withContext(Dispatchers.IO) {
+                            com.anyaagent.app.core.CallActions.handle(this@AgentForegroundService, said)
+                        }
+                        if (!callAssistantAllowed()) {
+                            callStopListening()
+                        } else if (line != null) {
+                            speaker.speak(line)
+                            callVoice?.destroy()
+                            callVoice = null
+                        }
+                    }
                 }
             },
             onError = { }
@@ -573,6 +598,8 @@ class AgentForegroundService : Service() {
          * "answer" / "decline" can be heard even while the app is in the background.
          */
         fun callListen(context: Context, caller: String) {
+            val p = runCatching { Prefs(context.applicationContext) }.getOrNull()
+            if (p == null || !p.callAssistantEnabled || !p.callAudioTakeover) return
             val intent = Intent(context, AgentForegroundService::class.java)
                 .setAction(ACTION_CALL_LISTEN)
                 .putExtra(EXTRA_TEXT, caller)

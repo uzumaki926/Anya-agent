@@ -18,6 +18,8 @@ import java.io.IOException
  * Kilo and GrexLabs expose free models without any signup or API key, so
  * [requiresKey] is false for them: they count as available with no saved key,
  * and an Authorization header is only attached when the user saved one.
+ * ModelRouter still checks Prefs.enabled() so they are never called until the
+ * user explicitly opts in to the keyless trial.
  */
 class OpenAiCompatProvider(
     override val id: String,
@@ -155,7 +157,7 @@ class OpenAiCompatProvider(
          */
         fun kilo(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
             id = "kilo",
-            label = "Kilo AI Gateway (Nemotron, free)",
+            label = "Kilo AI Gateway (Nemotron, keyless trial)",
             baseUrl = baseUrlOverride.ifBlank { "https://ai-gateway.kilo.ai/api/v1" },
             defaultModel = ProviderConfigs.kilo.defaultModel,
             secure = secure,
@@ -168,7 +170,7 @@ class OpenAiCompatProvider(
          */
         fun grexlabs(secure: SecureStore, baseUrlOverride: String = "") = OpenAiCompatProvider(
             id = "grexlabs",
-            label = "GrexLabs (India, free)",
+            label = "GrexLabs (India, keyless trial)",
             baseUrl = baseUrlOverride.ifBlank { "https://www.grexlabs.in/api/v1" },
             defaultModel = ProviderConfigs.grexlabs.defaultModel,
             secure = secure,

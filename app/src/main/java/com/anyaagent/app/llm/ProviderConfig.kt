@@ -19,9 +19,9 @@ data class ProviderConfig(
  * published free-tier pages se hain (Dec 2026); apne account par exact value
  * provider ke dashboard me dikhti hai.
  *
- * Free keyless first: Kilo AI Gateway (Nemotron models, anonymous, no signup)
- * and GrexLabs (India-based :free models, no signup/key/card/phone), followed
- * by optional key-based providers.
+ * Default path is one free key-based provider (Gemini, Groq, OpenRouter,
+ * DeepSeek). Kilo AI Gateway and GrexLabs are keyless trials that stay off
+ * until the user explicitly opts in (keylessConsent or an individual switch).
  */
 object ProviderConfigs {
 
@@ -64,7 +64,7 @@ object ProviderConfigs {
      */
     val kilo = ProviderConfig(
         id = "kilo",
-        label = "Kilo AI Gateway (Nemotron, free)",
+        label = "Kilo AI Gateway (Nemotron, keyless trial)",
         defaultModel = "nvidia/nemotron-3.5-super-vl:free",
         // 200 requests/hour per IP anonymous → 3 per minute.
         limits = Limits(rpm = 3, tpm = 0, rpd = 0)
@@ -78,7 +78,7 @@ object ProviderConfigs {
      */
     val grexlabs = ProviderConfig(
         id = "grexlabs",
-        label = "GrexLabs (India, free)",
+        label = "GrexLabs (India, keyless trial)",
         defaultModel = "deepseek/deepseek-v4:free",
         // Free tier: 60/min, 20 per 10 s, 100/day per IP.
         limits = Limits(rpm = 10, tpm = 0, rpd = 100)

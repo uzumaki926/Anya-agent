@@ -8,6 +8,9 @@ import android.media.AudioManager
  * (MODE_IN_COMMUNICATION + speakerphone). That is the trick that lets the microphone
  * actually hear the other person's voice, so voice commands work during a call.
  * Restores whatever the user had before.
+ *
+ * Both switches must be on: Call assistant AND the separate audio-takeover opt-in.
+ * Nothing here runs while the call assistant is disabled.
  */
 object CallAudio {
 
@@ -16,10 +19,15 @@ object CallAudio {
     private var active: Boolean = false
 
     @Synchronized
+    fun isActive(): Boolean = active
+
+    @Synchronized
     fun on(context: Context) {
         if (active) return
+        val prefs = runCatching { Prefs(context.applicationContext) }.getOrNull()
+        if (prefs == null || !prefs.callAssistantEnabled || !prefs.callAudioTakeover) return
         runCatching {
-            val am = context.getSystemService(AudioManager::class.java) ?: return
+            val am = context.applicationContext.getSystemService(AudioManager::class.java) ?: return
             savedMode = am.mode
             savedSpeaker = am.isSpeakerphoneOn
             am.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -34,10 +42,12 @@ object CallAudio {
     fun off(context: Context) {
         if (!active) return
         runCatching {
-            val am = context.getSystemService(AudioManager::class.java) ?: return
+            val am = context.applicationContext.getSystemService(AudioManager::class.java) ?: return
             am.isSpeakerphoneOn = savedSpeaker
             am.mode = if (savedMode >= 0) savedMode else AudioManager.MODE_NORMAL
         }
         active = false
+        savedMode = -1
+        savedSpeaker = false
     }
 }

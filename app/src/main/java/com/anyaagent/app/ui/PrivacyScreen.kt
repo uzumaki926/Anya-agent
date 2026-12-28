@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /**
  * Privacy policy + permission list, readable inside the app. Google Play asks every app to
@@ -42,7 +44,7 @@ fun PrivacyScreen(
     ) {
         AnyaTopBar(
             title = "Privacy Policy",
-            subtitle = "AnyaAgent · last updated 26 December 2026",
+            subtitle = "AnyaAgent · last updated 28 December 2026",
             onBack = onBack
         )
         Spacer(Modifier.height(LocalSpacing.current.sm))
@@ -55,12 +57,15 @@ fun PrivacyScreen(
         Body("Call and message events are kept on the phone (last 40) for the report command. Nothing is uploaded.")
 
         Section("Data that leaves the phone")
-        Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings (Gemini, Groq, OpenRouter, DeepSeek, Cloudflare — and Kilo or GrexLabs only if you switch them on). If you save a Tavily key, your search question goes to Tavily. If you pick an online voice, the reply text goes to that provider.")
-        Body("That provider handles the data under its own privacy policy; AnyaAgent does not share it with anyone else.")
+        Body("When you give a task, the screen text (and a screenshot only when needed) plus your goal go to the AI provider you chose in Settings (Gemini, Groq, OpenRouter, DeepSeek, Cloudflare — and Kilo or GrexLabs only if you switch them on). If you save a Tavily key, your search question goes to Tavily; if no Tavily key is saved or Tavily fails, the search question may go to DuckDuckGo's keyless Instant Answer API. If you pick an online voice, the reply text goes to that provider.")
+        Body("Those providers handle the data under their own privacy policies; AnyaAgent does not share it with anyone else.")
 
-        Section("The two keyless providers (off by default)")
-        Body("Kilo AI Gateway and GrexLabs work without an API key, so they are off until you turn them on in Settings → Models. Their free models may keep the prompts they receive (Kilo's NVIDIA free endpoints say: trial use only, do not send personal or confidential data). Anya still masks phone numbers, emails, card numbers, UPI ids and keys before anything is sent, but turn them on only if you are comfortable with that.")
+        Section("Keyless trial providers (off by default — explicit opt-in)")
+        Body("Kilo AI Gateway and GrexLabs work without an API key, so they are disabled until you explicitly allow the keyless trial (checkbox in onboarding, the consent switch in Settings → Models, or switching an individual keyless provider on). Their free models may keep the prompts they receive (Kilo's free endpoints say: trial use only, do not send personal or confidential data). Anya still masks phone numbers, emails, card numbers, UPI ids and keys before anything is sent, but enable them only if you are comfortable with that.")
         Body("Your own API keys are used only for the provider you saved them for. Nothing is sent to a provider you have not enabled.")
+
+        Section("Calls and audio (off by default)")
+        Body("The Call assistant is off by default: notifications are not used to announce or answer calls, the ringtone is never muted, and nothing takes over audio. If you switch Call assistant on, Anya can announce a ringing call, show Answer / Decline buttons, and offer missed-call reporting. Call audio takeover is a second, separate opt-in: it temporarily switches the audio route to in-call/speaker mode and mutes the ringtone while Anya announces, then restores your previous audio mode and speaker setting. Voice answer also needs the microphone and only runs while Anya's service is active.")
 
         Section("Permissions — which and why")
         Body("Every permission is asked on the Permissions screen (Settings → Permissions) with its reason written next to it. You can refuse any of them and revoke them in Android Settings at any time.")
@@ -68,9 +73,9 @@ fun PrivacyScreen(
         Perm("Display over other apps", "Show the floating Anya bubble.")
         Perm("Microphone", "Take commands by voice (hands-free).")
         Perm("Notifications", "Show the running task status, Stop / Mic off and the \"Did Anya do it right?\" question.")
-        Perm("Notification access", "Read notifications locally; announce an incoming call and ask whether to answer.")
+        Perm("Notification access", "Read notifications locally; when Call assistant is on, announce an incoming call and ask whether to answer.")
         Perm("Contacts", "Turn a spoken name (\"call Satyam\") into a phone number, and a number into a name.")
-        Perm("Phone / Answer calls", "Announce an incoming call and answer or reject it when you say so.")
+        Perm("Phone / Answer calls", "When Call assistant is on, announce an incoming call and answer or reject it when you say so.")
         Perm("Call phone", "Place the call when you say \"Satyam ko call karo\".")
         Perm("Call log (read)", "Answer \"report\" — which calls came, were answered or missed.")
         Perm("SMS read", "Answer \"what message came?\" — Anya never sends SMS herself.")
@@ -92,7 +97,10 @@ fun PrivacyScreen(
             ) {
                 androidx.compose.material3.Checkbox(
                     checked = agreed,
-                    onCheckedChange = { agreed = it }
+                    onCheckedChange = { agreed = it },
+                    modifier = Modifier.semantics {
+                        contentDescription = "I have read the privacy policy and I agree"
+                    }
                 )
                 Text(
                     text = "I have read the privacy policy and I agree",

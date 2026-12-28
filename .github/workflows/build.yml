@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -32,7 +32,27 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Run unit tests, build Debug APK & Release APK
+      - name: Read app version
+        id: app_version
+        run: |
+          VERSION=$(grep -E '^[[:space:]]*versionName[[:space:]]*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "Could not read versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "App version: $VERSION"
+
+      - name: Run unit tests (blocking)
+        run: |
+          set -o pipefail
+          if ! gradle --no-daemon :app:testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/test.log"; then
+            ERR_SUMMARY=$(grep -E "FAILED|Error:|AssertionError|Exception|e: file://|> Task .* FAILED" "$RUNNER_TEMP/test.log" | tail -n 20 | tr '\n' ' ' | sed 's/%/%25/g' | cut -c1-1200)
+            echo "::error title=Unit Test Failure Summary::${ERR_SUMMARY:-Unit tests failed; check logs}"
+            exit 1
+          fi
+
+      - name: Build Debug APK & Release APK
         run: |
           set -o pipefail
           if ! gradle --no-daemon :app:assembleDebug :app:assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
@@ -41,12 +61,9 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests (Robolectric screen tests need network; non-blocking)
-        continue-on-error: true
-        run: gradle --no-daemon :app:testDebugUnitTest --continue
-
       - name: Prepare APKs
         env:
+          VERSION: ${{ steps.app_version.outputs.version }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -54,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v5.0-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AnyaAgent-v${VERSION}-debug.apk
 
           UNSIGNED_REL="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ ! -f "$UNSIGNED_REL" ] && [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
@@ -102,7 +119,7 @@ jobs:
                   --ks-pass "env:KEYSTORE_PASSWORD" \
                   --ks-key-alias "$KEY_ALIAS" \
                   --key-pass "env:KEY_PASSWORD" \
-                  --out dist/AnyaAgent-v5.0-release.apk \
+                  --out dist/AnyaAgent-v${VERSION}-release.apk \
                   "$ALIGNED_APK" 2>"$SIGN_ERR"; then
                   SIGN_ATTEMPT_OK=1
                 elif [ "$KEY_PASSWORD" != "$KEYSTORE_PASSWORD" ] && "$BUILD_TOOLS/apksigner" sign \
@@ -110,7 +127,7 @@ jobs:
                   --ks-pass "env:KEYSTORE_PASSWORD" \
                   --ks-key-alias "$KEY_ALIAS" \
                   --key-pass "env:KEYSTORE_PASSWORD" \
-                  --out dist/AnyaAgent-v5.0-release.apk \
+                  --out dist/AnyaAgent-v${VERSION}-release.apk \
                   "$ALIGNED_APK" 2>>"$SIGN_ERR"; then
                   SIGN_ATTEMPT_OK=1
                   echo "::notice title=Release Signing::Signed using KEYSTORE_PASSWORD as key password fallback."
@@ -118,31 +135,38 @@ jobs:
 
                 if [ "$SIGN_ATTEMPT_OK" -ne 1 ]; then
                   emit_safe_warning "apksigner_sign"
-                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v5.0-release.apk 2>"$SIGN_ERR"; then
-                  rm -f dist/AnyaAgent-v5.0-release.apk
+                elif ! "$BUILD_TOOLS/apksigner" verify dist/AnyaAgent-v${VERSION}-release.apk 2>"$SIGN_ERR"; then
+                  rm -f dist/AnyaAgent-v${VERSION}-release.apk
                   emit_safe_warning "apksigner_verify"
                 else
                   SIGNED_OK=1
-                  echo "Signed AnyaAgent-v5.0-release.apk verified!"
+                  echo "Signed AnyaAgent-v${VERSION}-release.apk verified!"
                 fi
               fi
             fi
           fi
 
           if [ "$SIGNED_OK" -ne 1 ]; then
-            cp "$UNSIGNED_REL" dist/AnyaAgent-v5.0-release-unsigned.apk
+            cp "$UNSIGNED_REL" dist/AnyaAgent-v${VERSION}-release-unsigned.apk
           fi
 
           if [ -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging dist/AnyaAgent-v5.0-debug.apk | grep -E "^package:" | head -n 1 || true)
-            echo "::notice title=APK Package Verification::${BADGE:-unavailable}"
+            for apk in dist/*.apk; do
+              [ -f "$apk" ] || continue
+              BADGE=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$apk" | grep -E "^package:" | head -n 1 || true)
+              echo "::notice title=APK Package Verification ($(basename "$apk"))::${BADGE:-unavailable}"
+              if [ -z "$BADGE" ]; then
+                echo "::error title=APK Package Verification::aapt2 could not read $(basename "$apk")"
+                exit 1
+              fi
+            done
           fi
           ls -lh dist/
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AnyaAgent-v5.0-apks
+          name: AnyaAgent-v${{ steps.app_version.outputs.version }}-apks
           path: dist/*.apk
           retention-days: 90
 

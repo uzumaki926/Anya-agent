@@ -6,7 +6,7 @@ a regression.
 
 ## Before you start
 - [ ] Screen Control (accessibility) on, Mic + Notifications allowed, overlay on
-- [ ] At least one model provider enabled. No API key is required: Kilo and GrexLabs work keyless (Settings → Models); Gemini/Groq/Cloudflare/OpenRouter are optional.
+- [ ] At least one model provider enabled: add a free API key for Gemini/Groq/OpenRouter/DeepSeek in Settings → Models, **or** explicitly opt in to the keyless Kilo/GrexLabs trial (off by default).
 - [ ] Dry run **off** (Settings → Behaviour)
 
 ## The 10 tasks
@@ -31,7 +31,13 @@ a regression.
 - [ ] Memory: "yaad rakho ki mera naam Rohan hai" → "Yaad rakh liya"; "mujhe kya yaad hai?" → recalls it; "sab bhool jao" → clears it. "yaad dilao 7 baje meeting hai" must NOT be saved as memory.
 - [ ] Per-app tip: in WhatsApp/YouTube, the model prompt includes a TIP line for that app (visible in debug dump), other apps get none.
 
-## Android version sweep (5.0)
+## Call assistant opt-in (off by default)
+
+- [ ] With Call assistant off (default), an incoming call does not announce, mute the ringtone, take over audio or listen for "answer"/"decline"; "report" still lists calls from the call log.
+- [ ] Turning Call assistant on shows the separate speaker/audio takeover switch; only with both on does Anya listen during ringing and answer/reject by voice.
+- [ ] Turn either switch off: the next call is not announced, muted, taken over or listened to, and any audio/ring changes from an ongoing call are restored when that call ends.
+
+## Android version sweep (5.1)
 
 Run task 9 (touch-to-pause) and a background QS-tile / floating-bubble start on
 each available OS version:

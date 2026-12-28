@@ -1,5 +1,7 @@
 package com.anyaagent.app.core
 
+import java.util.Locale
+
 /**
  * What a step would do that cannot be taken back, and whether the user's own request asked
  * for it. The rule the desktop agents use (Jiwa's policy.js, Freefall's safety gate):
@@ -8,42 +10,81 @@ package com.anyaagent.app.core
  *
  * The decision is made from the user's own sentence, never from the model's output: a model
  * cannot grant itself permission with a "confirmed" flag in its JSON.
+ *
+ * Matching is word/phrase based across English, Hinglish and Devanagari so "send" does not
+ * match "sender", "hata" does not match an unrelated word, and Hindi requests are covered.
  */
 object Policy {
 
-    enum class Kind { PAY, DELETE, UPLOAD, GRANT, RUN, SEND }
+    enum class Kind { PAY, DELETE, UPLOAD, GRANT, RUN, SEND, CALL }
 
     /** Order matters: "pay" is checked before "send", "delete" before "send". */
-    private val ORDER = listOf(Kind.PAY, Kind.DELETE, Kind.UPLOAD, Kind.GRANT, Kind.RUN, Kind.SEND)
+    private val ORDER = listOf(Kind.PAY, Kind.DELETE, Kind.UPLOAD, Kind.GRANT, Kind.RUN, Kind.SEND, Kind.CALL)
 
     private val WORDS: Map<Kind, List<String>> = mapOf(
         Kind.PAY to listOf(
-            "pay", "buy", "purchase", "checkout", "place order", "transfer", "send money",
-            "book now", "proceed to pay", "add money"
+            "pay", "pay now", "payment", "make payment", "buy", "buy now", "purchase",
+            "checkout", "place order", "order now", "transfer", "send money", "add money",
+            "book now", "proceed to pay", "confirm payment", "complete payment", "recharge",
+            "pay bill", "bill payment", "bhejo paisa", "paisa bhejo", "paise bhejo", "paisa bhej do",
+            "upi", "gpay", "google pay", "phonepe", "paytm", "kharid", "khareedo",
+            "भुगतान", "पैसा भेजो", "पैसे भेजो", "पैसे भेज दो", "खरीदो", "खरीद", "रीचार्ज", "बिल भरो"
         ),
         Kind.DELETE to listOf(
-            "delete", "remove", "uninstall", "clear data", "logout", "log out",
-            "hatao", "hata do", "mita", "saaf karo"
+            "delete", "delete now", "remove", "uninstall", "clear data", "clear chat",
+            "erase", "wipe", "logout", "log out", "reset", "factory reset",
+            "hatao", "hata do", "hata de", "mita", "mita do", "mitao", "saaf karo",
+            "delete karo", "uninstall karo", "हटाओ", "हटा दो", "मिटाओ", "मिटा दो", "साफ करो", "डिलीट"
         ),
-        Kind.UPLOAD to listOf("upload", "attach"),
-        Kind.GRANT to listOf("allow", "grant", "permit", "give access"),
-        Kind.RUN to listOf("run command", "execute", "terminal", "shell"),
-        Kind.SEND to listOf("send", "share", "post", "forward", "publish", "bhejo", "bhej do")
+        Kind.UPLOAD to listOf(
+            "upload", "attach", "share file", "send file", "अपलोड", "अपलोड करो", "फाइल भेजो"
+        ),
+        Kind.GRANT to listOf(
+            "allow", "grant", "permit", "give access", "grant access", "allow access",
+            "अनुमति", "इजाजत", "अनुमति दो", "इजाजत दो"
+        ),
+        Kind.RUN to listOf(
+            "run command", "run script", "execute", "terminal", "shell", "command",
+            "कमांड चलाओ", "स्क्रिप्ट चलाओ", "टर्मिनल"
+        ),
+        Kind.SEND to listOf(
+            "send", "send now", "share", "post", "forward", "publish", "reply",
+            "bhejo", "bhej do", "bhej de", "bhej", "message bhejo", "msg bhejo",
+            "reply karo", "jawab do", "भेजो", "भेज दो", "भेज", "शेयर", "पोस्ट", "जवाब दो"
+        ),
+        Kind.CALL to listOf(
+            "call", "dial", "phone call", "make call", "call karo", "phone karo",
+            "कॉल", "फोन करो", "कॉल करो"
+        )
     )
 
     /** Words in the user's own sentence that justify that kind of step. */
     private val ASKED: Map<Kind, List<String>> = mapOf(
         Kind.PAY to listOf(
-            "pay", "buy", "purchase", "order", "checkout", "transfer", "paisa", "kharid",
-            "book", "recharge", "bhar"
+            "pay", "payment", "buy", "purchase", "order", "checkout", "transfer",
+            "paisa", "paise", "kharid", "book", "recharge", "bhar", "bhugtan",
+            "bill", "upi", "भुगतान", "पैसा", "पैसे", "खरीद", "रीचार्ज", "बिल"
         ),
-        Kind.DELETE to listOf("delete", "remove", "uninstall", "clear", "hata", "mita", "saaf", "band"),
-        Kind.UPLOAD to listOf("upload", "attach", "bhej"),
-        Kind.GRANT to listOf("allow", "grant", "permit", "access", "do"),
-        Kind.RUN to listOf("run", "execute", "command", "chala", "terminal"),
+        Kind.DELETE to listOf(
+            "delete", "remove", "uninstall", "clear", "wipe", "erase", "hata", "hatao",
+            "mita", "mitao", "saaf", "band", "reset", "हटा", "मिटा", "साफ", "बंद", "डिलीट"
+        ),
+        Kind.UPLOAD to listOf(
+            "upload", "attach", "bhej", "share", "अपलोड", "भेज", "शेयर"
+        ),
+        Kind.GRANT to listOf(
+            "allow", "grant", "permit", "access", "do", "इजाजत", "अनुमति"
+        ),
+        Kind.RUN to listOf(
+            "run", "execute", "command", "chala", "terminal", "script", "shell",
+            "चला", "कमांड", "स्क्रिप्ट"
+        ),
         Kind.SEND to listOf(
-            "send", "bhej", "share", "post", "forward", "publish", "message", "msg",
-            "likh", "reply", "jawab"
+            "send", "bhej", "bhejo", "share", "post", "forward", "publish", "message",
+            "msg", "likh", "reply", "jawab", "भेज", "शेयर", "संदेश", "जवाब"
+        ),
+        Kind.CALL to listOf(
+            "call", "dial", "फोन", "कॉल", "call karo", "phone karo"
         )
     )
 
@@ -57,6 +98,7 @@ object Policy {
             """\b(?:curl|wget)\b.*\|\s*(?:sh|bash|zsh)\b""",
             """\bsudo\b""",
             """\bchmod\s+-\w*R\b""",
+            """\bchown\s+-\w*R\b""",
             """\bmkfs\b""",
             """\bdd\s+.*of=/dev/""",
             """\b(?:shutdown|reboot)\b""",
@@ -68,17 +110,33 @@ object Policy {
         RegexOption.IGNORE_CASE
     )
 
+    private fun normalize(text: String): String =
+        text.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+
+    /** Word-boundary match for space-less scripts uses substring; Latin uses boundaries. */
+    private fun containsPhrase(haystack: String, phrase: String): Boolean {
+        val p = normalize(phrase)
+        if (p.isEmpty() || haystack.isEmpty()) return false
+        val tokens = p.split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return false
+        val joined = tokens.joinToString("\\s+") { Regex.escape(it) }
+        val nonLatin = p.any { it.code > 127 }
+        val pattern = if (nonLatin) joined else "(?<![\\p{L}\\p{N}])$joined(?![\\p{L}\\p{N}])"
+        return Regex(pattern).containsMatchIn(haystack)
+    }
+
     /** What the step would do, from the label of the element it touches. */
     fun kindOf(label: String): Kind? {
-        val l = label.lowercase().trim()
+        val l = normalize(label)
         if (l.isEmpty()) return null
-        return ORDER.firstOrNull { k -> WORDS.getValue(k).any { l.contains(it) } }
+        return ORDER.firstOrNull { k -> WORDS.getValue(k).any { containsPhrase(l, it) } }
     }
 
     /** True when the user's own request asked for this kind of step. */
     fun askedFor(task: String, kind: Kind): Boolean {
-        val t = task.lowercase()
-        return ASKED.getValue(kind).any { t.contains(it) }
+        val t = normalize(task)
+        if (t.isEmpty()) return false
+        return ASKED.getValue(kind).any { containsPhrase(t, it) }
     }
 
     fun isDestructiveCommand(text: String): Boolean = DESTRUCTIVE.containsMatchIn(text)
@@ -90,6 +148,10 @@ object Policy {
             is com.anyaagent.app.agent.AgentAction.LongPress -> snapshot.nodes.getOrNull(action.index)?.text
             is com.anyaagent.app.agent.AgentAction.TapLabel -> action.label
             is com.anyaagent.app.agent.AgentAction.TypeLabel -> action.label
+            is com.anyaagent.app.agent.AgentAction.SmsSend -> "send"
+            is com.anyaagent.app.agent.AgentAction.WaSend -> "send"
+            is com.anyaagent.app.agent.AgentAction.WaReply -> "send"
+            is com.anyaagent.app.agent.AgentAction.Call -> "call"
             else -> null
         }.orEmpty()
 }

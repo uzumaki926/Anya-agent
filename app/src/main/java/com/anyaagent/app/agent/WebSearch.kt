@@ -9,6 +9,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
@@ -71,9 +72,27 @@ object WebSearch {
         sp(context).edit().putString("items", out.toString()).apply()
     }
 
-    /** Reads a page (a GitHub repo's README when it is a repo link) and returns its text. */
+    /** Removes control chars and fence markers, then caps length. */
+    fun sanitize(text: String, maxChars: Int = 2000): String {
+        val cleaned = text
+            .replace(ContextManager.UNTRUSTED_BEGIN, "[data]")
+            .replace(ContextManager.UNTRUSTED_END, "[end]")
+            .replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return if (cleaned.length <= maxChars) cleaned else cleaned.take(maxChars) + "…"
+    }
+
+    fun fence(label: String, text: String, maxChars: Int = 4000): String = buildString {
+        append(ContextManager.UNTRUSTED_BEGIN).append(" ").append(label).append("\n")
+        append(sanitize(text, maxChars))
+        append("\n").append(ContextManager.UNTRUSTED_END)
+    }
+
+    /** Reads a page (a GitHub repo's README when it is a repo link) and returns sanitized text. */
     suspend fun fetchPage(url: String): String? = withContext(Dispatchers.IO) {
         runCatching {
+            if (!url.startsWith("https://") && !url.startsWith("http://")) return@runCatching null
             val repo = Regex("github\\.com/([^/]+)/([^/#?]+)").find(url)
             val target = if (repo != null) {
                 "https://api.github.com/repos/${repo.groupValues[1]}/${repo.groupValues[2]}/readme"
@@ -85,13 +104,13 @@ object WebSearch {
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val body = response.body?.string().orEmpty()
+                val body = response.body?.string().orEmpty().take(40_000)
                 val text = if (repo != null) body else body
                     .replace(Regex("<script[\\s\\S]*?</script>"), " ")
                     .replace(Regex("<style[\\s\\S]*?</style>"), " ")
                     .replace(Regex("<[^>]+>"), " ")
                     .replace(Regex("\\s+"), " ")
-                text.trim().take(4000).ifBlank { null }
+                sanitize(text, 4000).ifBlank { null }
             }
         }.getOrNull()
     }
@@ -113,15 +132,66 @@ object WebSearch {
                     .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
-                    val json = JSONObject(response.body?.string().orEmpty())
-                    val answer = json.optString("answer").trim()
+                    val json = JSONObject(response.body?.string().orEmpty().take(60_000))
+                    val answer = sanitize(json.optString("answer"), 900)
                     if (answer.isNotEmpty()) return@use answer
                     val results = json.optJSONArray("results") ?: return@use null
                     val lines = (0 until results.length()).mapNotNull { i ->
-                        results.optJSONObject(i)?.optString("content")?.take(200)
+                        results.optJSONObject(i)?.optString("content")
+                            ?.let { sanitize(it, 240) }?.takeIf { it.isNotBlank() }
                     }
-                    lines.joinToString(" ").ifBlank { null }
+                    sanitize(lines.joinToString(" "), 900).ifBlank { null }
                 }
             }.getOrNull()
         }
+
+    /** Keyless fallback: DuckDuckGo Instant Answer API (no account/key). */
+    suspend fun keyless(query: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val q = URLEncoder.encode(query, "UTF-8")
+            val request = Request.Builder()
+                .url("https://api.duckduckgo.com/?q=$q&format=json&no_html=1&skip_disambig=1")
+                .header("User-Agent", "AnyaAgent")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val json = JSONObject(response.body?.string().orEmpty().take(60_000))
+                val direct = json.optString("AbstractText").ifBlank { json.optString("Answer") }
+                if (direct.isNotBlank()) return@use sanitize(direct, 700)
+                val topics = json.optJSONArray("RelatedTopics")
+                val parts = mutableListOf<String>()
+                if (topics != null) {
+                    for (i in 0 until topics.length()) {
+                        val o = topics.optJSONObject(i) ?: continue
+                        val t = o.optString("Text").ifBlank { o.optString("FirstURL") }
+                        if (t.isNotBlank()) parts += sanitize(t, 200)
+                        if (parts.size >= 4) break
+                    }
+                }
+                parts.joinToString(" ").takeIf { it.isNotBlank() }?.let { sanitize(it, 800) }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Cached answer, then Tavily when a key is saved, else the keyless fallback.
+     * Returned text is sanitized and length-capped; callers that send it to a model
+     * must wrap it with [fence].
+     */
+    suspend fun answer(context: Context, query: String, tavilyKey: String = ""): String? {
+        cached(context, query)?.let { return sanitize(it, 900) }
+        val found = if (tavilyKey.isNotBlank()) {
+            tavily(context, tavilyKey, query) ?: keyless(query)
+        } else {
+            keyless(query)
+        }
+        if (!found.isNullOrBlank()) {
+            val clean = sanitize(found, 900)
+            if (clean.isNotBlank()) {
+                put(context, query, clean)
+                return clean
+            }
+        }
+        return null
+    }
 }

@@ -369,8 +369,8 @@ class ScreenAgentService : AccessibilityService() {
                 runCatching { node.getChild(i) }.getOrNull()?.let { queue.add(it) }
             }
         }
-        if (best != null && wanted.isNotEmpty()) return best
-        return byPath
+        if (wanted.isEmpty()) return byPath
+        return best
     }
 
     private fun sameLabel(node: AccessibilityNodeInfo, ref: UiNode): Boolean {
@@ -384,37 +384,33 @@ class ScreenAgentService : AccessibilityService() {
 
     fun tapNode(index: Int): Boolean {
         val ref = lastNodes.getOrNull(index) ?: return false
-        val node = resolve(ref)
+        // Never tap a stale coordinate when the live node with that label is gone.
+        val node = resolve(ref) ?: return false
 
-        if (node != null) {
-            var target: AccessibilityNodeInfo? = node
-            var guard = 0
-            while (target != null && !target.isClickable && guard < 6) {
-                target = target.parent
-                guard++
-            }
-            val clickable = target ?: node
-            if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        var target: AccessibilityNodeInfo? = node
+        var guard = 0
+        while (target != null && !target.isClickable && guard < 6) {
+            target = target.parent
+            guard++
         }
-
-        // Nothing clickable was found: tap the place the snapshot recorded.
-        return tapPoint(ref.centerX, ref.centerY)
+        val clickable = target ?: node
+        if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        // The node still exists with the right label; its live bounds are safe to tap.
+        val bounds = Rect()
+        clickable.getBoundsInScreen(bounds)
+        return bounds.width() > 0 && bounds.height() > 0 &&
+            tapPoint(bounds.centerX(), bounds.centerY())
     }
 
     fun longPressNode(index: Int): Boolean {
         val ref = lastNodes.getOrNull(index) ?: return false
-        val node = nodeAt(index)
-        if (node != null &&
-            node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
-        ) {
-            return true
-        }
-        // Never long-press a stale centre: use the live bounds when the node still exists.
+        // Never long-press a stale centre: only a live node with the same label is safe.
+        val node = resolve(ref) ?: return false
+        if (node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true
         val bounds = Rect()
-        node?.getBoundsInScreen(bounds)
-        val x = if (node != null && bounds.width() > 0) bounds.centerX() else ref.centerX
-        val y = if (node != null && bounds.height() > 0) bounds.centerY() else ref.centerY
-        return gesture(x, y, x, y, 700)
+        node.getBoundsInScreen(bounds)
+        if (bounds.width() <= 0 || bounds.height() <= 0) return false
+        return gesture(bounds.centerX(), bounds.centerY(), bounds.centerX(), bounds.centerY(), 700)
     }
 
     fun typeInto(index: Int, text: String): Boolean {
@@ -479,7 +475,9 @@ class ScreenAgentService : AccessibilityService() {
     fun tapLabel(label: String): Boolean {
         val wanted = label.trim().lowercase()
         if (wanted.isEmpty()) return false
-        val nodes = snapshot().nodes
+        val snap = snapshot()
+        if (snap.blocked) return false
+        val nodes = snap.nodes
         val match = nodes.firstOrNull { it.text.trim().lowercase() == wanted }
             ?: nodes.firstOrNull { it.text.lowercase().contains(wanted) && it.clickable }
             ?: nodes.firstOrNull { it.text.lowercase().contains(wanted) }
@@ -487,14 +485,20 @@ class ScreenAgentService : AccessibilityService() {
         return tapNode(match.index)
     }
 
-    /** Finds the field labelled [label] on the CURRENT screen and types into it. */
+    /**
+     * Finds the field labelled [label] on the CURRENT screen and types into it.
+     * No "first editable field" fallback: typing into the wrong box is worse than failing.
+     */
     fun typeLabel(label: String, text: String): Boolean {
         val wanted = label.trim().lowercase()
         if (wanted.isEmpty()) return false
-        val nodes = snapshot().nodes
+        val snap = snapshot()
+        if (snap.blocked) return false
+        val nodes = snap.nodes
         val match = nodes.firstOrNull { it.editable && it.text.lowercase().contains(wanted) }
-            ?: nodes.firstOrNull { it.editable }
+            ?: nodes.firstOrNull { it.clickable && it.text.lowercase().contains(wanted) }
             ?: return false
+        if (match.sensitive || Redactor.looksSecret(match.text, text)) return false
         return typeInto(match.index, text)
     }
 
@@ -693,24 +697,51 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     private fun launchPackage(pkg: String): Boolean {
+        if (pkg.isBlank() || Redactor.isBlockedPackage(pkg)) return false
         val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val first = runCatching { startActivity(intent); true }.getOrDefault(false)
-        if (first) return true
-        // Android 10+ blocks a background activity start. Coming home first (an
-        // accessibility action the system allows) and trying again works on most phones.
-        runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
-        return runCatching { startActivity(intent); true }.getOrDefault(false)
+        if (!first) {
+            // Android 10+ blocks a background activity start. Coming home first (an
+            // accessibility action the system allows) and trying again works on most phones.
+            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+            if (!runCatching { startActivity(intent); true }.getOrDefault(false)) return false
+        }
+        // Verify the app actually reached the foreground instead of trusting startActivity.
+        var waited = 0
+        while (waited < 12) {
+            val now = currentPackage()
+            if (now == pkg) return true
+            if (now.isNotBlank() && waited >= 4) return false
+            runCatching { Thread.sleep(100L) }
+            waited++
+        }
+        return currentPackage() == pkg
     }
 
     fun openUrl(url: String): Boolean {
-        // Rox ka openUrl: "example.com" jaisi adhoori link par https:// laga deta hai.
+        // Bare hosts get https://; only https is accepted (no javascript:/file:/intent:/http).
         val raw = url.trim()
-        if (raw.isEmpty()) return false
-        val fixed = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+        if (raw.isEmpty() || raw.length > 2048) return false
+        if (raw.any { it.isWhitespace() || it.code < 32 || it.code == 127 }) return false
+        val lower = raw.lowercase()
+        val fixed = when {
+            lower.startsWith("https://") -> raw
+            lower.startsWith("http://") -> "https://" + raw.substring("http://".length)
+            lower.contains("://") -> return false
+            raw.indexOf(':') > 0 && raw.substring(0, raw.indexOf(':')).all {
+                it.isLetter() || it == '+' || it == '-' || it == '.'
+            } -> return false
+            else -> "https://$raw"
+        }
+        val uri = runCatching { android.net.Uri.parse(fixed) }.getOrNull() ?: return false
+        val host = uri.host.orEmpty().lowercase()
+        if (uri.scheme != "https" || host.isBlank() || !host.contains('.') ||
+            host.contains('@') || uri.userInfo != null
+        ) return false
         return runCatching {
             startActivity(
-                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(fixed))
+                Intent(Intent.ACTION_VIEW, uri)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             true
@@ -760,6 +791,8 @@ class ScreenAgentService : AccessibilityService() {
         maxWidth: Int = 720,
         quality: Int = 60
     ): String? {
+        val pkg = currentPackage()
+        if (pkg.isNotBlank() && Redactor.isBlockedPackage(pkg)) return null
         val holder = AtomicReference<Bitmap?>(null)
         val latch = CountDownLatch(1)
         runCatching {

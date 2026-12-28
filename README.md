@@ -1,4 +1,4 @@
-# AnyaAgent (v5.0)
+# AnyaAgent (v5.1)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -44,11 +44,10 @@ Please include these details in your email so the issue can be understood and fi
   - Launch web search, YouTube search, or Google Maps navigation
   - Place a call or start a message (using Contacts lookup)
   - Call/message `report` (local call log & SMS summary) and `tasks` (list recent task tabs)
-- **Multi-provider AI failover (bring your own API key)** — supports **Z.ai (GLM Flash)**, **Google Gemini (AI Studio)**, **Groq**, **Cloudflare Workers AI**, **OpenRouter**, or a custom OpenAI-compatible URL. If one provider hits a rate limit or error, it attempts to fall back to the next.
-- **Optional web search answers (Tavily)** — if you add a Tavily key in Settings → Search, Anya can answer factual questions via Tavily and caches answers locally for 6 hours.
-- **Offline speech recognition (`sherpa-onnx`) + voice options** — optional 305 MB on-device speech model download (Settings → Voice) so speech recognition can run offline after one-time download; also supports Android TTS or optional online TTS (VoiceRSS, Google Cloud TTS, ElevenLabs) and attempts Bluetooth SCO headset routing.
-- **"Hey Anya" wake word (off by default)** — optional 17 MB on-device `sherpa-onnx` keyword-spotting model (Settings → Voice). When turned on, it keeps the microphone open to listen for `"Hey Anya"` locally (nothing is recorded or uploaded), which uses extra battery.
-- **Incoming call announcements & notification access** — uses Notification Listener & TelecomManager to read notifications locally, announce incoming calls, and attempt answering/rejecting on voice command.
+- **Multi-provider AI failover (bring your own API key)** — the default path is one free key-based provider: **Google Gemini (AI Studio)**, **Groq**, **OpenRouter**, **DeepSeek**, or **Cloudflare Workers AI**, plus any custom OpenAI-compatible URL. Optional keyless trials (**Kilo AI Gateway**, **GrexLabs**) stay **off by default** until you explicitly opt in in Settings → Models. If one provider hits a rate limit or error, it attempts to fall back to the next.
+- **Optional web search answers (Tavily + keyless fallback)** — if you add a Tavily key in Settings → Search, Anya answers factual questions via Tavily. With no Tavily key (or if Tavily fails), it can use DuckDuckGo's keyless Instant Answer API. Answers are cached locally for 6 hours.
+- **Voice commands & voice options** — speech input uses Android's own system recogniser (your phone locale first, then Indian English/Hindi for Hinglish). Replies use Android TTS by default or optional online TTS (VoiceRSS, Google Cloud TTS, ElevenLabs) with locale fallback, and Anya attempts Bluetooth SCO headset routing. The old ~350 MB sherpa-onnx offline/wake-word model was removed; there is no bundled wake word or offline speech model.
+- **Call assistant (off by default) & notification access** — uses Notification Listener & TelecomManager to read notifications locally. The **Call assistant** is off by default: calls are not announced, the ringtone is not muted and nothing listens for voice commands. Turning it on enables caller announcements and Answer/Decline buttons; voice answer and audio takeover need the separate **speaker/audio takeover** opt-in, and your audio/ring settings are restored when the call ends.
 - **Task tabs & recipe memory** — keeps the last 10 task tabs (running / done / not done) and stores successful task steps locally to reduce repeat AI calls.
 - **Floating overlay & Quick Settings tile** — shows a floating Anya bubble, status captions, a notification with Stop/Mic controls, and a Quick Settings tile.
 - **Dedicated Permissions screen** — quick shortcuts to Accessibility, Notification Access, App Permissions, Autostart / background settings (MIUI & Vivo shortcuts + fallback), and Battery optimisation.
@@ -61,7 +60,7 @@ Please include these details in your email so the issue can be understood and fi
 | Permission | Purpose |
 |---|---|
 | Accessibility Service (`Screen Control`) | Read screen content and perform taps, typing, swipes, and scrolls during tasks |
-| Notification Access | Read notifications locally and announce incoming calls |
+| Notification Access | Read notifications locally; when Call assistant is on, announce incoming calls and ask whether to answer |
 | Microphone (`RECORD_AUDIO`) | Take voice commands |
 | Contacts (`READ_CONTACTS`) | Match spoken names to phone numbers |
 | SMS (`READ_SMS`) | Answer local "what message came?" queries |
@@ -72,7 +71,7 @@ Please include these details in your email so the issue can be understood and fi
 | Notifications (`POST_NOTIFICATIONS`) | Show running status, Stop button, and prompts |
 | Foreground Service (`microphone`, `specialUse`) | Keep listening / running tasks in the background |
 | Ignore Battery Optimisations | Reduce Android killing the background service / Accessibility |
-| Internet / Network State | Talk to your chosen AI provider, optional Tavily/TTS, and one-time offline model download |
+| Internet / Network State | Talk to your chosen AI provider, optional Tavily/TTS, or fetch a link you share |
 
 You can review or revoke permissions anytime from Android Settings or inside AnyaAgent (**Settings → Permissions**). See [`docs/privacy-policy.md`](docs/privacy-policy.md) for the full privacy policy.
 
@@ -89,28 +88,21 @@ You can review or revoke permissions anytime from Android Settings or inside Any
 
 ### Download APK (Testing Build)
 
-Built APKs (`versionName "5.0"` / `versionCode 6`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v5.0-apks`** artifact on each run (Actions tab → latest "Build APK" run).
+Built APKs (`versionName "5.1"` / `versionCode 7`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v5.1-apks`** artifact on each run (Actions tab → latest "Build APK" run). Unit tests run as a blocking step before the APK build, and artifact names follow the `versionName` in `app/build.gradle.kts`.
 
 ### Build From Source
 
-`app/libs/sherpa-onnx-2.0.4.aar` (~58 MB) and `gradle/wrapper/gradle-wrapper.jar` are binary files not stored in Git.
-
-Before running a local Gradle build, download the AAR into `app/libs/`:
+No prebuilt AAR or model download is needed. Build with Gradle `8.11.1` (JDK 17, Android SDK platform 36 + build-tools 35.0.0):
 
 ```bash
-mkdir -p app/libs
-curl -fL -o app/libs/sherpa-onnx-2.0.4.aar \
-  https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+gradle :app:testDebugUnitTest  # unit + Robolectric UI tests
+gradle :app:assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
+gradle :app:assembleRelease    # unsigned release build
 ```
 
-Then build with Gradle `8.11.1` (JDK 17+, Android SDK 36):
+If you prefer the wrapper, generate the wrapper jar once with Gradle 8.11.1 (`gradle wrapper --gradle-version 8.11.1`); CI uses `gradle/actions/setup-gradle` instead.
 
-```bash
-gradle :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
-gradle :app:assembleRelease   # unsigned release build
-```
-
-GitHub Actions (`.github/workflows/build.yml`) automatically downloads & caches `sherpa-onnx-2.0.4.aar`, runs unit tests, builds Debug & signed Release APKs, uploads Artifacts, and publishes them to GitHub Releases.
+GitHub Actions (`.github/workflows/build.yml`) runs the unit tests as a blocking step, then builds Debug & signed Release APKs, verifies every APK with `aapt2`/`apksigner`, and uploads them as workflow artifacts.
 
 ---
 
@@ -125,7 +117,7 @@ GitHub Actions (`.github/workflows/build.yml`) automatically downloads & caches 
 - **Untested outside Redmi Note 9:** Aggressive background killing, Accessibility shutdowns, Bluetooth SCO quirks, and permission screens behave very differently on Funtouch OS, OriginOS, ColorOS, Realme UI, One UI, OxygenOS, HyperOS, etc.
 - **Not every app is readable:** Games, DRM video, some custom UIs, and blocked apps (banking/UPI/password managers/system dialogs) cannot be controlled by Anya.
 - **Free-tier API limits:** Long or multi-step tasks can exhaust daily/minute quotas quickly.
-- **Voice & offline model:** The optional offline speech model (`sherpa-onnx`) is ~305 MB; online/system speech recognition and Bluetooth routing vary across devices.
+- **Voice:** Speech recognition uses Android's system recogniser and replies use Android TTS or an optional online TTS provider; Bluetooth routing and language support vary across devices. No offline speech or wake-word model is bundled.
 - **Model IDs change often:** Use **Models laao** in Settings to refresh the provider's current model list.
 
 ---

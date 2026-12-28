@@ -1,4 +1,4 @@
-# AnyaAgent 5.0 vs online phone / computer-use agents
+# AnyaAgent 5.1 vs online phone / computer-use agents
 
 Snapshot: December 2026. Sources are the public READMEs and descriptions of each project
 plus Anya's own source tree in this repository.
@@ -7,7 +7,7 @@ plus Anya's own source tree in this repository.
 
 | Project | Runs on phone? | Models / providers | Notable extras |
 |---|---|---|---|
-| **AnyaAgent 5.0** | Android 11–16, arm64-v8a | **Keyless free:** Kilo AI Gateway, GrexLabs. **Optional keys:** Gemini, Groq, OpenRouter, Cloudflare Workers AI | Accessibility-tree screen control, on-device OCR fallback, optional screenshot, Hinglish/Devanagari commands, WhatsApp/SMS/call actions, Bluetooth headsets, task recipes, user memory, per-app tips, no server/account |
+| **AnyaAgent 5.1** | Android 11–16, arm64-v8a | **Default free keys:** Gemini, Groq, OpenRouter, DeepSeek, Cloudflare Workers AI. **Opt-in keyless trial:** Kilo AI Gateway, GrexLabs | Accessibility-tree screen control, on-device OCR fallback, optional screenshot, Hinglish/Devanagari commands, WhatsApp/SMS/call actions, Bluetooth headsets, task recipes, user memory, per-app tips, no server/account |
 | OpenPhoneUse | Android 11+ | ChatGPT, Claude, Gemini, Grok, OpenRouter, Ollama | Trigger-based routines ("when I get to work, go silent") |
 | Droid (Zfinix/droid) | Android 8+ | Many providers, local Ollama/LM Studio | Screen mirroring (`/mirror`), chat-app control (Telegram/WhatsApp/iMessage), MCP-style control |
 | Jarvis (judejulius/jarvis) | Android 8+ | Claude, OpenAI, Gemini, Groq, OpenRouter, local endpoints | On-device wake word + offline STT/TTS, personal routines, per-app layout tips, guided "show me how" tutorials, multi-language UI, crash reports |
@@ -28,14 +28,14 @@ plus Anya's own source tree in this repository.
 | UI-TARS Desktop | Windows, macOS | Desktop + browser | End-to-end GUI grounding models |
 | Bytebot | Containerized Linux | VM desktop automation | Sandboxed parallel runs |
 
-## What Anya 5.0 now matches or beats
+## What Anya 5.1 now matches or beats
 
 - **No PC, no root, no ADB, no account, no AnyaAgent server** — everything runs in one
   Android app.
-- **Works out of the box with zero API keys** — Kilo AI Gateway and GrexLabs provide
-  free keyless models; optional key-based providers (Gemini, Groq, Cloudflare,
-  OpenRouter) sit behind them with automatic failover, rate limiting and a circuit
-  breaker. Kilo and GrexLabs are not in the provider list of most mobile agents.
+- **One free API key is enough** — Gemini, Groq, OpenRouter, DeepSeek and Cloudflare
+  Workers AI are supported with automatic failover, rate limiting and a circuit breaker.
+  Keyless Kilo AI Gateway and GrexLabs remain available as an explicit opt-in trial, off
+  by default so no prompt is sent to a third-party keyless endpoint without consent.
 - **Android 11–16 hardening** — edge-to-edge, predictive back, API-gated permissions,
   MediaStore/scoped-storage sharing, foreground-service type fallback, Quick Settings
   tile with activity fallback.
@@ -75,10 +75,11 @@ plus Anya's own source tree in this repository.
 
 ## Why these gaps were left
 
-The project goal is one small, private, free-model Android agent. Items 2–8 each add a
+The project goal is one small, private Android agent. Items 2–8 each add a
 new attack surface or background privilege (exact alarms/boot receiver, a listening
 socket, a bot token, an MCP server) and significant code. The 5.0 work focused on a
-reliably compiling base, removing the 350 MB voice dependency and z.ai, making free
-providers truly keyless, and adding low-risk quality improvements (memory commands,
-per-app tips, user memory in chat, UI/docs truthfulness). The remaining gaps are
-listed here for future versions.
+reliably compiling base, removing the 350 MB voice dependency and z.ai, and adding
+low-risk quality improvements. The 5.1 work focused on call assistant safety (off by
+default, explicit audio-takeover opt-in), voice/TTS reliability, model-output/prompt
+injection hardening, redaction, and truthful docs. The remaining gaps are listed here
+for future versions.

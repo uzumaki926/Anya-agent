@@ -9,6 +9,30 @@ class Prefs(context: Context) {
     private val sp: SharedPreferences =
         context.getSharedPreferences("anya_prefs", Context.MODE_PRIVATE)
 
+    init {
+        migrateLegacyKeylessChoice()
+    }
+
+    /**
+     * v5.0 users could switch Kilo/GrexLabs on without a separate consent key. Keep that
+     * explicit choice on upgrade and record it as consent; providers they had not enabled
+     * stay off instead of inheriting consent's Kilo-on default.
+     */
+    private fun migrateLegacyKeylessChoice() {
+        if (sp.contains("keyless_consent")) return
+        val hadKilo = sp.contains("enabled_kilo")
+        val hadGrex = sp.contains("enabled_grexlabs")
+        if (!hadKilo && !hadGrex) return
+        val kilo = hadKilo && sp.getBoolean("enabled_kilo", false)
+        val grex = hadGrex && sp.getBoolean("enabled_grexlabs", false)
+        if (!kilo && !grex) return
+        sp.edit()
+            .putBoolean("keyless_consent", true)
+            .putBoolean("enabled_kilo", kilo)
+            .putBoolean("enabled_grexlabs", grex)
+            .apply()
+    }
+
     /** Set when the user accepts the privacy policy on first run. */
     var privacyAccepted: Boolean
         get() = sp.getBoolean("privacy_accepted", false)
@@ -27,13 +51,57 @@ class Prefs(context: Context) {
         get() = sp.getString("provider_order", DEFAULT_ORDER) ?: DEFAULT_ORDER
         set(value) = sp.edit().putString("provider_order", value).apply()
 
-    /** Kilo and GrexLabs need no key; they stay OFF until the user turns them on. */
+    /**
+     * Kilo and GrexLabs need no key. They are a trial path, not the default: nothing is sent
+     * to them until the user explicitly opts in (checkbox in onboarding or the switch in
+     * Settings -> Models). Key-based providers (Gemini/Groq/OpenRouter/...) stay the default
+     * path once the user adds one free key.
+     */
     private val KEYLESS = setOf("kilo", "grexlabs")
 
-    fun enabled(provider: String): Boolean =
-        sp.getBoolean("enabled_$provider", provider !in KEYLESS)
-    fun setEnabled(provider: String, value: Boolean) =
-        sp.edit().putBoolean("enabled_$provider", value).apply()
+    /**
+     * Explicit opt-in to the keyless free-model trial. Off by default.
+     * Turning it off forgets the per-provider choices; turning it on again starts from
+     * the documented default (Kilo on, GrexLabs off).
+     */
+    var keylessConsent: Boolean
+        get() = sp.getBoolean("keyless_consent", false)
+        set(value) {
+            val edit = sp.edit().putBoolean("keyless_consent", value)
+            if (!value) {
+                edit.remove("enabled_kilo").remove("enabled_grexlabs")
+            }
+            edit.apply()
+        }
+
+    fun enabled(provider: String): Boolean {
+        if (provider in KEYLESS) {
+            if (!keylessConsent) return false
+            // Consent enables the single trial provider (Kilo) by default; GrexLabs is a
+            // separate opt-in switch. Both remain user-switchable in Settings.
+            return sp.getBoolean("enabled_$provider", provider == "kilo")
+        }
+        return sp.getBoolean("enabled_$provider", true)
+    }
+
+    fun setEnabled(provider: String, value: Boolean) {
+        if (provider in KEYLESS && value) {
+            // Flipping a keyless provider on is itself an explicit opt-in.
+            sp.edit().putBoolean("keyless_consent", true).putBoolean("enabled_$provider", true).apply()
+        } else {
+            sp.edit().putBoolean("enabled_$provider", value).apply()
+        }
+    }
+
+    /** Call assistant (announce caller, Answer/Decline notification, voice commands). Off by default. */
+    var callAssistantEnabled: Boolean
+        get() = sp.getBoolean("call_assistant", false)
+        set(value) = sp.edit().putBoolean("call_assistant", value).apply()
+
+    /** Speakerphone/mode takeover and ringtone muting during calls. Separate explicit opt-in. */
+    var callAudioTakeover: Boolean
+        get() = sp.getBoolean("call_audio_takeover", false)
+        set(value) = sp.edit().putBoolean("call_audio_takeover", value).apply()
 
     fun model(provider: String): String =
         sp.getString("model_$provider", "") ?: ""
@@ -62,7 +130,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean("confirm_send", value).apply()
 
     /** Read the answer out loud. */
-    /** "system" (phone voice) or "voicerss" / "google" / "elevenlabs" with a key in SecureStore. */
+    /** "system" (phone voice) or optional "voicerss" / "google" / "elevenlabs" with a key. */
     var ttsProvider: String
         get() = sp.getString("tts_provider", "system") ?: "system"
         set(value) = sp.edit().putString("tts_provider", value).apply()
@@ -85,25 +153,22 @@ class Prefs(context: Context) {
         get() = sp.getString("cf_account", "") ?: ""
         set(value) = sp.edit().putString("cf_account", value.trim()).apply()
 
-    /** Ek goal me maximum model calls. 40 was a runaway: 15 poore task ke liye kaafi hai. */
+    /** Maximum model calls per goal. Kept modest so a stuck loop cannot burn a free day. */
     var maxSteps: Int
-        get() = sp.getInt("max_steps", 60)
-        set(value) = sp.edit().putInt("max_steps", value).apply()
+        get() = sp.getInt("max_steps", DEFAULT_MAX_STEPS).coerceIn(6, 200)
+        set(value) = sp.edit().putInt("max_steps", value.coerceIn(6, 200)).apply()
 
     /**
-     * Ek goal ka hard token budget. Free key khatam hone se pehle Anya saaf ruk
-     * jaati hai, beech me adhoora chhod ke nahi marti.
+     * Per-goal token budget. 0 means no explicit cap (the default is finite so a broken
+     * loop stops cleanly before the free daily quota is gone).
      */
     var taskTokenBudget: Int
-        get() = sp.getInt("task_token_budget", 0)
+        get() = sp.getInt("task_token_budget", DEFAULT_TOKEN_BUDGET).coerceIn(0, 200_000)
         set(value) = sp.edit().putInt("task_token_budget", value.coerceIn(0, 200_000)).apply()
 
-    /**
-     * Ek goal ke liye time limit. Ek agent jo ghanton tak screen par tap karta
-     * rahe woh bura hai — 3 minute default, user badal sakta hai.
-     */
+    /** Per-goal time limit in seconds. 0 means no explicit cap. */
     var taskTimeLimitSeconds: Int
-        get() = sp.getInt("task_time_limit", 0)
+        get() = sp.getInt("task_time_limit", DEFAULT_TIME_LIMIT_SECONDS).coerceIn(0, 3600)
         set(value) = sp.edit().putInt("task_time_limit", value.coerceIn(0, 3600)).apply()
 
     fun requestCount(provider: String, day: String): Int =
@@ -114,9 +179,23 @@ class Prefs(context: Context) {
         sp.edit().putInt(key, sp.getInt(key, 0) + 1).apply()
     }
 
+    /** Local token ledger per provider/day so the UI can show real usage across restarts. */
+    fun tokenCount(provider: String, day: String): Int =
+        sp.getInt("tok_${provider}_$day", 0)
+
+    fun addTokenUsage(provider: String, day: String, tokens: Int) {
+        if (tokens <= 0) return
+        val key = "tok_${provider}_$day"
+        sp.edit().putInt(key, sp.getInt(key, 0) + tokens).apply()
+    }
+
     companion object {
-        // Key-based free tiers first (Gemini, Groq, OpenRouter, DeepSeek); the keyless
-        // gateways (Kilo, GrexLabs) are last and off by default.
+        const val DEFAULT_MAX_STEPS = 20
+        const val DEFAULT_TOKEN_BUDGET = 30_000
+        const val DEFAULT_TIME_LIMIT_SECONDS = 180
+
+        // One free key path first (Gemini, Groq, OpenRouter, DeepSeek); keyless trial
+        // providers (Kilo, GrexLabs) stay off unless the user explicitly opts in.
         const val DEFAULT_ORDER = "gemini,groq,openrouter,deepseek,kilo,grexlabs"
     }
 }

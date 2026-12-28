@@ -22,10 +22,16 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.anyaagent.app.core.AnyaStatus
 
 @Composable
@@ -40,8 +46,11 @@ fun OnboardingScreen(
     onAskMic: () -> Unit,
     onAskNotif: () -> Unit,
     onOpenKeys: () -> Unit,
-    onFinish: () -> Unit
+    onFinish: () -> Unit,
+    keylessConsent: Boolean = false,
+    onKeylessConsent: (Boolean) -> Unit = {}
 ) {
+    var keylessOn by remember { mutableStateOf(keylessConsent) }
     // No key gate: the app opens without one, the key can be added any time later.
     val ready = accessibilityOn
     Column(
@@ -77,12 +86,34 @@ fun OnboardingScreen(
 
         StepCard(
             number = 1,
-            title = "Free models (no key needed)",
-            body = "Kilo and GrexLabs work without any key or signup. Gemini, Groq, Cloudflare and OpenRouter can be added later in Settings → Models.",
-            done = hasKey,
+            title = "Add a free model key",
+            body = "Default path: one free API key (Gemini, Groq, OpenRouter, DeepSeek). Keyless trial providers (Kilo / GrexLabs) are off unless you explicitly allow them below or in Settings → Models.",
+            done = hasKey || keylessOn,
             actionLabel = if (hasKey) "Models" else "Models kholo",
             onAction = onOpenKeys
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = LocalSpacing.current.sm, vertical = LocalSpacing.current.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.Checkbox(
+                checked = keylessOn,
+                onCheckedChange = {
+                    keylessOn = it
+                    onKeylessConsent(it)
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = "Allow keyless trial (Kilo / GrexLabs)"
+                }
+            )
+            Text(
+                text = "Allow keyless trial (Kilo / GrexLabs) — free endpoints may keep prompts",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         StepCard(
             number = 2,
             title = "Screen Control permission",

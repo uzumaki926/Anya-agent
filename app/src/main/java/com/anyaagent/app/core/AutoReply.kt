@@ -11,7 +11,8 @@ import org.json.JSONArray
  */
 object AutoReply {
 
-    const val DELAY_MS = 60 * 1000L
+    /** Three minutes: matches the user-facing text in Settings and the doc above. */
+    const val DELAY_MS = 3 * 60 * 1000L
 
     const val TEXT =
         "Main Anya hoon, inki assistant. Boss abhi busy hain, thodi der me aapko reply karenge."
@@ -81,15 +82,17 @@ object AutoReply {
 
     private val pending = HashSet<String>()
 
+    private fun isBlockedByCall(): Boolean = CallGuard.active
+
     /**
      * Called for every incoming message notification. Schedules the reply only for a
      * picked contact, in a 1-1 chat, and only if auto reply is switched on.
      */
     fun onMessage(context: Context, sender: String, text: String, isGroup: Boolean = false) {
         if (!isEnabled(context)) return
-        // A group summary notification is never answered. A 1-1 message that happens to
-        // contain a colon ("Note: kal aana") is still answered.
-        if (sender.isBlank() || isGroup) return
+        // A group summary or group chat is never answered.
+        if (sender.isBlank() || text.isBlank() || isGroup) return
+        if (isBlockedByCall()) return
         val name = contacts(context).firstOrNull { it.equals(sender.trim(), true) } ?: return
         // WhatsApp posts several notifications for one message: reply once.
         val key = sender.trim().lowercase() + "|" + text.trim().take(60)
@@ -99,7 +102,8 @@ object AutoReply {
         Handler(Looper.getMainLooper()).postDelayed({
             synchronized(pending) { pending.remove(key) }
             if (!isEnabled(context)) return@postDelayed
-            // The person answered by themselves while the 3-minute timer ran: no auto-reply.
+            if (isBlockedByCall()) return@postDelayed
+            // The person answered by themselves while the timer ran: no auto-reply.
             if (lastUserReply(context) > at) return@postDelayed
             // Android 12+ blocks starting a foreground service from the background. If the
             // service is already alive we can just hand it the task; otherwise one tap.

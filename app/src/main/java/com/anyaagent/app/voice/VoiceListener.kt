@@ -14,6 +14,10 @@ import java.util.Locale
  * Wraps Android's own speech recogniser. No audio ever leaves the phone through
  * this app: the recogniser belongs to the system and its own settings decide
  * whether it works on-device.
+ *
+ * Hinglish is heard badly by an en-IN-only recogniser and Hindi-only is worse for app names,
+ * so the phone's own locale comes first and the other Indian language is tried for the same
+ * utterance before giving up. All mutable state stays on the main thread.
  */
 class VoiceListener(
     private val context: Context,
@@ -28,6 +32,8 @@ class VoiceListener(
     private var languageAttempt = 0
     /** Retries after the speech server drops the connection (error 11 on many phones). */
     private var recoverTries = 0
+    private var destroyed = false
+    private var restartRunnable: Runnable? = null
 
     /**
      * Hands-free: after every result or error the listener starts again by itself, so the
@@ -38,42 +44,68 @@ class VoiceListener(
     /** Consecutive failures; after three the hands-free loop stops instead of spinning. */
     private var errorStreak = 0
 
+    /** Preferred language first, then the other Indian language for Hinglish accuracy. */
+    private val languages: List<String> = buildLanguages()
+
+    private fun buildLanguages(): List<String> {
+        val primary = preferredLanguage()
+        val list = when {
+            primary.startsWith("hi", true) -> listOf("hi-IN", "en-IN")
+            primary.startsWith("en-IN", true) -> listOf("en-IN", "hi-IN")
+            primary.startsWith("en", true) -> listOf(primary, "en-IN", "hi-IN")
+            else -> listOf(primary, "en-IN", "hi-IN")
+        }
+        return list.distinct().take(3)
+    }
+
+    private fun cancelRestart() {
+        restartRunnable?.let { main.removeCallbacks(it) }
+        restartRunnable = null
+    }
+
     private fun restartSoon() {
+        if (destroyed) return
         errorStreak++
         if (errorStreak >= 3) {
             continuous = false
             onError("Voice input stopped after repeated errors.")
             return
         }
-        main.postDelayed({
-            if (continuous && !listening) {
+        cancelRestart()
+        val delay = 350L * errorStreak
+        val runnable = Runnable {
+            restartRunnable = null
+            if (continuous && !listening && !destroyed) {
                 languageAttempt = 0
                 startWith(languages.first())
             }
-        }, 350L * errorStreak)
+        }
+        restartRunnable = runnable
+        main.postDelayed(runnable, delay)
     }
 
-    /**
-     * Hinglish is heard badly by an en-IN-only recogniser and Hindi-only is worse for app names,
-     * so we try en-IN first and retry the same utterance once in hi-IN before giving up.
-     */
-    private val languages = listOf("en-IN", "hi-IN")
-
     fun start() {
-        // Offline model downloaded? Then use it: it hears Hinglish better and stops by itself
-        languageAttempt = 0
-        recoverTries = 0
-        errorStreak = 0
-        startWith(languages.first())
+        main.post {
+            if (destroyed) return@post
+            cancelRestart()
+            languageAttempt = 0
+            recoverTries = 0
+            errorStreak = 0
+            startWith(languages.first())
+        }
     }
 
     private fun startWith(language: String) {
         main.post {
+            if (destroyed) return@post
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                listening = false
                 onError("This phone has no speech recogniser.")
                 return@post
             }
             if (recognizer == null) recognizer = build()
+            // A previous utterance might still be open: cancel it so the new language takes effect.
+            if (listening) runCatching { recognizer?.cancel() }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -83,25 +115,33 @@ class VoiceListener(
                 // Three alternatives let us pick the one that actually looks like a command.
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLanguage())
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
             }
             listening = true
-            runCatching { recognizer?.startListening(intent) }
-                .onFailure { onError("Mic did not start: ${it.message}") }
+            val started = runCatching { recognizer?.startListening(intent) }.isSuccess
+            if (!started) {
+                listening = false
+                onError("Mic did not start.")
+                if (continuous) restartSoon()
+            }
         }
     }
 
     fun stop() {
         main.post {
             listening = false
+            cancelRestart()
             runCatching { recognizer?.stopListening() }
         }
     }
 
     fun destroy() {
         main.post {
+            destroyed = true
             listening = false
+            cancelRestart()
+            runCatching { recognizer?.cancel() }
             runCatching { recognizer?.destroy() }
             recognizer = null
         }
@@ -117,6 +157,7 @@ class VoiceListener(
                 override fun onEndOfSpeech() = Unit
 
                 override fun onError(error: Int) {
+                    if (destroyed) return
                     listening = false
                     // 11 = ERROR_SERVER_DISCONNECTED, 14 = ERROR_SERVER_BUSY, 4 = ERROR_SERVER,
                     // 5 = ERROR_CLIENT, 8 = ERROR_RECOGNIZER_BUSY, 1/2 = network.
@@ -126,9 +167,10 @@ class VoiceListener(
                     if (dropped && recoverTries < 2) {
                         recoverTries++
                         main.postDelayed({
+                            if (destroyed) return@postDelayed
                             runCatching { recognizer?.destroy() }
                             recognizer = null
-                            if (!listening) startWith(languages[languageAttempt])
+                            if (!listening) startWith(languages[languageAttempt.coerceIn(0, languages.lastIndex)])
                         }, 450L)
                         return
                     }
@@ -145,6 +187,7 @@ class VoiceListener(
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (destroyed) return
                     listening = false
                     recoverTries = 0
                     errorStreak = 0
@@ -163,6 +206,7 @@ class VoiceListener(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (destroyed || !listening) return
                     val text = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -177,8 +221,8 @@ class VoiceListener(
     private fun preferredLanguage(): String {
         val tag = Locale.getDefault().toLanguageTag()
         return when {
-            tag.startsWith("hi") -> "en-IN"
-            tag.startsWith("en") -> tag
+            tag.startsWith("hi", true) -> "hi-IN"
+            tag.startsWith("en", true) -> tag
             else -> tag
         }
     }
@@ -186,8 +230,19 @@ class VoiceListener(
     /** Picks the transcript that looks most like a real command, not the first one offered. */
     private fun score(text: String): Int {
         val lower = text.lowercase(Locale.ROOT)
-        val hits = COMMAND_WORDS.count { lower.contains(it) }
+        val hits = COMMAND_WORDS.count { word ->
+            containsWord(lower, word)
+        }
         return hits * 10 + lower.length.coerceAtMost(40)
+    }
+
+    private fun containsWord(haystack: String, word: String): Boolean {
+        if (word.isEmpty()) return false
+        val nonLatin = word.any { it.code > 127 }
+        return if (nonLatin) haystack.contains(word) else {
+            Regex("(?<![\\p{L}\\p{N}])${Regex.escape(word)}(?![\\p{L}\\p{N}])")
+                .containsMatchIn(haystack)
+        }
     }
 
     private companion object {
@@ -196,7 +251,8 @@ class VoiceListener(
             "dhundo", "band", "volume", "alarm", "timer", "torch", "wifi", "bluetooth",
             "settings", "youtube", "whatsapp", "telegram", "instagram", "gaana", "gana",
             "video", "message", "call", "photo", "camera", "battery", "time", "batao",
-            "ruko", "stop", "aage", "karo"
+            "ruko", "stop", "aage", "karo", "खोलो", "चलाओ", "भेजो", "बंद", "समय",
+            "बजे", "टॉर्च", "सेट", "कॉल", "मैसेज"
         )
     }
 

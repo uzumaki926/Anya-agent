@@ -104,30 +104,38 @@ sealed interface AgentAction {
      * Anya should finish the goal on her own.
      */
     fun permissionReason(snapshot: ScreenSnapshot): String? {
-        // Only money needs a yes. Messages, deletes and everything else run without asking.
         val label = when (this) {
             is Tap -> snapshot.nodes.getOrNull(index)?.text
             is LongPress -> snapshot.nodes.getOrNull(index)?.text
+            is TapLabel -> label
             else -> null
-        }?.lowercase().orEmpty()
+        }?.lowercase()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         val screen = snapshot.nodes.joinToString(" ") { it.text }.lowercase()
-        val paymentScreen = listOf(
-            "pay now", "proceed to pay", "confirm payment", "complete payment", "make payment",
-            "checkout", "place order", "buy now", "send money", "add money", "upi pin",
-            "enter upi", "scan & pay", "scan and pay", "pay ₹", "pay rs", "amount to pay"
-        ).any { screen.contains(it) }
-        if (label.isNotEmpty() && MONEY.any { label.contains(it) }) return "payment"
-        if (paymentScreen && this is Tap) return "payment"
+        val paymentScreen = PAYMENT_SCREEN.any { screen.contains(it) }
+        if (label.isNotEmpty() && MONEY.any { matchesPhrase(label, it) }) return "payment"
+        if (paymentScreen && (this is Tap || this is TapAt || this is LongPress || this is TapLabel)) {
+            return "payment"
+        }
         return null
+    }
+
+    private fun matchesPhrase(haystack: String, phrase: String): Boolean {
+        val joined = phrase.split(' ').filter { it.isNotBlank() }
+            .joinToString("\\s+") { Regex.escape(it) }
+        return Regex("(?<![\\p{L}\\p{N}])$joined(?![\\p{L}\\p{N}])").containsMatchIn(haystack)
     }
 
     private companion object {
         val MONEY = listOf(
-            "pay", "buy", "order", "purchase", "checkout", "transfer",
-            "place order", "book now", "bhejo paisa", "pay now"
+            "pay", "pay now", "buy", "buy now", "order", "place order", "purchase",
+            "checkout", "transfer", "send money", "add money", "book now", "bhejo paisa",
+            "paisa bhejo", "proceed to pay", "confirm payment", "complete payment", "make payment"
         )
-        val MESSAGE = listOf("send", "share", "post", "forward", "publish")
-        val DESTRUCTIVE = listOf("delete", "remove", "uninstall", "clear data", "logout")
+        val PAYMENT_SCREEN = listOf(
+            "pay now", "proceed to pay", "confirm payment", "complete payment", "make payment",
+            "checkout", "place order", "buy now", "send money", "add money", "upi pin",
+            "enter upi", "scan & pay", "scan and pay", "pay ₹", "pay rs", "amount to pay"
+        )
     }
 }
 
@@ -207,57 +215,131 @@ object ActionParser {
 
     private fun toAction(json: JSONObject, say: String): AgentAction {
         val type = (json.optString("type").ifBlank { json.optString("op") }).lowercase().trim()
+        fun bad(why: String): AgentAction = AgentAction.Stop("Action galat tha ($type): $why")
+        fun idRequired(): Pair<Int, AgentAction?> {
+            val id = idOf(json)
+            return id to if (id < 0) bad("id missing") else null
+        }
         return when (type) {
-            "tap", "click" -> if (json.optString("label").isNotBlank()) AgentAction.TapLabel(json.optString("label")) else AgentAction.Tap(idOf(json))
-            "tap_xy", "tap_at" -> AgentAction.TapAt(json.optInt("x", -1), json.optInt("y", -1))
-            "long_press", "longpress" -> AgentAction.LongPress(idOf(json))
-            "type", "type_text", "input" ->
-                if (json.optString("label").isNotBlank())
-                    AgentAction.TypeLabel(json.optString("label"), json.optString("text"))
-                else
-                    AgentAction.TypeText(idOf(json), json.optString("text"))
-            "swipe" -> AgentAction.Swipe(json.optString("direction", "up"))
-            "scroll" -> AgentAction.Scroll(json.optString("direction", "down"))
+            "tap", "click", "taptool", "tap_tool" -> {
+                val label = json.optString("label").trim()
+                if (label.isNotBlank()) AgentAction.TapLabel(label)
+                else { val (id, err) = idRequired(); err ?: AgentAction.Tap(id) }
+            }
+            // Coordinate taps bypass the label-based policy gate (a coordinate cannot be
+            // checked against "delete"/"pay" labels), so the model must use a screen id.
+            "tap_xy", "tap_at" -> bad("use a screen id, not coordinates")
+            "long_press", "longpress" -> {
+                val (id, err) = idRequired(); err ?: AgentAction.LongPress(id)
+            }
+            "type", "type_text", "input", "typetexttool", "typetext", "type_text_tool" -> {
+                val text = json.optString("text")
+                val label = json.optString("label").trim()
+                when {
+                    text.isEmpty() -> bad("empty text")
+                    label.isNotBlank() -> AgentAction.TypeLabel(label, text)
+                    else -> { val (id, err) = idRequired(); err ?: AgentAction.TypeText(id, text) }
+                }
+            }
+            "swipe", "swipetool", "swipe_tool" -> {
+                val d = json.optString("direction", json.optString("dir", "up")).lowercase().trim()
+                if (d !in setOf("up", "down", "left", "right")) bad("bad swipe direction")
+                else AgentAction.Swipe(d)
+            }
+            "scroll", "scrolltool", "scroll_tool" -> {
+                val d = json.optString("direction", json.optString("dir", "down")).lowercase().trim()
+                if (d !in setOf("up", "down")) bad("bad scroll direction")
+                else AgentAction.Scroll(d)
+            }
             "back" -> AgentAction.Back
             "home" -> AgentAction.Home
             "recents", "recent" -> AgentAction.Recents
-            "open_app" -> AgentAction.OpenApp(json.optString("name"))
-            "open_url" -> AgentAction.OpenUrl(json.optString("url"))
+            "open_app" -> {
+                val name = json.optString("name").trim()
+                if (name.isEmpty()) bad("app name missing") else AgentAction.OpenApp(name)
+            }
+            "open_url" -> {
+                val url = json.optString("url").trim()
+                if (!isSafeUrl(url)) bad("unsafe or empty url") else AgentAction.OpenUrl(url)
+            }
             "wait" -> AgentAction.Wait(json.optInt("ms", 800).coerceIn(200, 5000))
-            "ask", "question" -> AgentAction.Ask(json.optString("question").ifBlank { say })
-            "done", "finish" -> AgentAction.Done(json.optString("text").ifBlank { say })
+            "ask", "question" -> {
+                val q = json.optString("question").ifBlank { say }.trim()
+                if (q.isEmpty()) bad("empty question") else AgentAction.Ask(q)
+            }
+            "done", "finish" -> AgentAction.Done(
+                json.optString("text").ifBlank { say }.ifBlank { "Ho gaya." }
+            )
             "enter", "ime_enter" -> AgentAction.Enter
             "read_screen", "read", "readscreentool", "read_screen_tool" -> AgentAction.ReadScreen
             "look_at_screen", "lookatscreen", "lookatscreentool", "screenshot", "look" -> AgentAction.LookAtScreen
             "getrox", "get_context", "getcontext", "context", "memory" -> AgentAction.GetContext
-            "wait_for_text", "waitfortext", "wait_text" -> AgentAction.WaitForText(
-                json.optString("text"),
-                json.optInt("timeout", json.optInt("timeout_ms", 4000)).coerceIn(500, 15000)
-            )
-            "web_search", "websearch", "search_web", "google" -> AgentAction.WebSearch(
-                json.optString("query").ifBlank { json.optString("text") }
-            )
-            "scroll_to_text", "scrolltotext", "find_scroll" -> AgentAction.ScrollToText(
-                json.optString("text"),
-                json.optInt("max", json.optInt("max_scrolls", 4)).coerceIn(1, 12)
-            )
-            "taptool", "tap_tool" -> if (json.optString("label").isNotBlank()) AgentAction.TapLabel(json.optString("label")) else AgentAction.Tap(idOf(json))
-            "typetexttool", "typetext", "type_text_tool" ->
-                if (json.optString("label").isNotBlank())
-                    AgentAction.TypeLabel(json.optString("label"), json.optString("text"))
-                else
-                    AgentAction.TypeText(idOf(json), json.optString("text"))
-            "scrolltool", "scroll_tool" -> AgentAction.Scroll(json.optString("direction", json.optString("dir", "down")))
-            "swipetool", "swipe_tool" -> AgentAction.Swipe(json.optString("direction", json.optString("dir", "up")))
-            "sms_read" -> AgentAction.SmsRead(json.optString("filter", "latest"))
-            "sms_send" -> AgentAction.SmsSend(json.optString("to"), json.optString("text"))
-            "wa_send", "whatsapp_send" -> AgentAction.WaSend(json.optString("to"), json.optString("text"))
-            "wa_read", "whatsapp_read" -> AgentAction.WaRead(json.optString("filter", "latest"))
-            "wa_reply", "whatsapp_reply" -> AgentAction.WaReply(json.optString("to"), json.optString("text"))
-            "call", "make_call", "dial" -> AgentAction.Call(json.optString("to").ifBlank { json.optString("contact") })
-            "stop", "abort" -> AgentAction.Stop(json.optString("reason").ifBlank { say })
-            else -> AgentAction.Done(say.ifBlank { "Mujhe ye action samajh nahi aaya: $type" })
+            "wait_for_text", "waitfortext", "wait_text" -> {
+                val text = json.optString("text").trim()
+                if (text.isEmpty()) bad("empty text")
+                else AgentAction.WaitForText(
+                    text,
+                    json.optInt("timeout", json.optInt("timeout_ms", 4000)).coerceIn(500, 15000)
+                )
+            }
+            "web_search", "websearch", "search_web", "google" -> {
+                val query = json.optString("query").ifBlank { json.optString("text") }.trim()
+                if (query.isEmpty()) bad("empty query") else AgentAction.WebSearch(query)
+            }
+            "scroll_to_text", "scrolltotext", "find_scroll" -> {
+                val text = json.optString("text").trim()
+                if (text.isEmpty()) bad("empty text")
+                else AgentAction.ScrollToText(
+                    text,
+                    json.optInt("max", json.optInt("max_scrolls", 4)).coerceIn(1, 12)
+                )
+            }
+            "sms_read" -> AgentAction.SmsRead(json.optString("filter", "latest").trim().ifBlank { "latest" })
+            "sms_send" -> {
+                val to = json.optString("to").trim()
+                val text = json.optString("text")
+                if (to.isEmpty() || text.isEmpty()) bad("recipient or text missing")
+                else AgentAction.SmsSend(to, text)
+            }
+            "wa_send", "whatsapp_send" -> {
+                val to = json.optString("to").ifBlank { json.optString("contact") }.trim()
+                val text = json.optString("text")
+                if (to.isEmpty() || text.isEmpty()) bad("recipient or text missing")
+                else AgentAction.WaSend(to, text)
+            }
+            "wa_read", "whatsapp_read" -> AgentAction.WaRead(json.optString("filter", "latest").trim().ifBlank { "latest" })
+            "wa_reply", "whatsapp_reply" -> {
+                val to = json.optString("to").ifBlank { json.optString("contact") }.trim()
+                val text = json.optString("text")
+                if (to.isEmpty() || text.isEmpty()) bad("recipient or text missing")
+                else AgentAction.WaReply(to, text)
+            }
+            "call", "make_call", "dial" -> {
+                val to = json.optString("to").ifBlank { json.optString("contact") }.trim()
+                if (to.isEmpty()) bad("number or name missing") else AgentAction.Call(to)
+            }
+            "stop", "abort" -> AgentAction.Stop(json.optString("reason").ifBlank { say }.ifBlank { "Ruk gayi." })
+            else -> AgentAction.Stop("Mujhe ye action samajh nahi aaya: ${type.ifBlank { "missing" }}")
         }
+    }
+
+    /** Only http(s) or a bare host; blocks javascript:, file:, intent:, data: and control chars. */
+    private fun isSafeUrl(raw: String): Boolean {
+        if (raw.isBlank() || raw.length > 2048) return false
+        if (raw.any { it.isWhitespace() || it.code < 32 || it.code == 127 }) return false
+        val lower = raw.lowercase()
+        val schemeIdx = lower.indexOf("://")
+        val colonIdx = lower.indexOf(':')
+        if (schemeIdx >= 0) {
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        } else if (colonIdx > 0 && lower.substring(0, colonIdx).all { it.isLetter() || it == '+' || it == '-' || it == '.' }) {
+            return false
+        }
+        val hostPart = lower.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+        if (hostPart.isBlank() || hostPart.startsWith(".") || hostPart.endsWith(".")) return false
+        if (hostPart.contains('@')) return false
+        val host = hostPart.substringBefore(':')
+        return host.matches(Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"))
     }
 
     /** Finds the outermost JSON object even when the model added text around it. */
