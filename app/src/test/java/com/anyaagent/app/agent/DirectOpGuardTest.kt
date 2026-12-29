@@ -50,4 +50,25 @@ class DirectOpGuardTest {
         }
         assertNull(DirectOpGuard.violation("open https://example.com", listOf(DirectOp.OpenUrl("https://example.com"))))
     }
+
+    @Test
+    fun openUrlRequiresHostMatch() {
+        val evil = DirectOp.OpenUrl("https://evil.example")
+        assertNotNull(DirectOpGuard.violation("open WhatsApp", listOf(evil)))
+        assertNull(DirectOpGuard.violation("open example.com", listOf(DirectOp.OpenUrl("https://www.example.com/x"))))
+        assertNotNull(DirectOpGuard.violation("open example.com", listOf(evil)))
+    }
+
+    @Test
+    fun trustedUserAuthoredSceneAuthorizesButModelGoalDoesNot() {
+        val send = DirectOp.SendWhatsApp("Ratan", "Good night")
+        assertNotNull(DirectOpGuard.violation("gn", listOf(send)))
+        assertNull(
+            DirectOpGuard.violation(
+                "gn",
+                listOf(send),
+                trustedAuthority = listOf("Good night message", "Ratan ko message bhejo")
+            )
+        )
+    }
 }

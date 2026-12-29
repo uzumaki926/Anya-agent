@@ -8,15 +8,29 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /**
- * On-device OCR. When the accessibility tree cannot describe a screen (canvas, game,
- * image-only UI) this reads the text straight off the pixels, so the model gets words
- * instead of a screenshot — 0 vision tokens, and nothing leaves the phone.
+ * On-device OCR. Uses the bundled standalone ML Kit model (not Play Services), so
+ * non-GMS/Chinese ROMs still get OCR. If OCR cannot start for any reason this degrades
+ * gracefully to null: the caller simply continues with the accessibility tree.
  */
 object OcrReader {
 
     suspend fun read(bitmap: Bitmap): String? = suspendCancellableCoroutine { cont ->
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+        val recognizer = runCatching {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        }.getOrNull()
+        if (recognizer == null) {
+            if (cont.isActive) cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val task = runCatching {
+            recognizer.process(InputImage.fromBitmap(bitmap, 0))
+        }.getOrNull()
+        if (task == null) {
+            runCatching { recognizer.close() }
+            if (cont.isActive) cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        task
             .addOnSuccessListener { result ->
                 val text = result.textBlocks.joinToString("\n") { it.text }.trim()
                 runCatching { recognizer.close() }

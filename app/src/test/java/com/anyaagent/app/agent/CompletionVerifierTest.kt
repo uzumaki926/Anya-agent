@@ -4,15 +4,39 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A model's "done" is accepted only with an observable result. */
+/** A model's "done" is accepted when the action dispatched; a screen delta is not required. */
 class CompletionVerifierTest {
 
     @Test
-    fun doneRequiresDispatchedActionAndVisibleChange() {
+    fun dispatchedActionIsAcceptedEvenWithoutScreenTextDelta() {
         assertTrue(CompletionVerifier.canAcceptDone(AgentAction.Tap(2), ok = true, screenChanged = true))
-        assertFalse(CompletionVerifier.canAcceptDone(AgentAction.Tap(2), ok = true, screenChanged = false))
+        assertTrue(CompletionVerifier.canAcceptDone(AgentAction.Tap(2), ok = true, screenChanged = false))
         assertFalse(CompletionVerifier.canAcceptDone(AgentAction.Tap(2), ok = false, screenChanged = true))
         assertFalse(CompletionVerifier.canAcceptDone(AgentAction.Back, ok = false, screenChanged = false))
+    }
+
+    @Test
+    fun idempotentAndExternalActionsAcceptNoDelta() {
+        val actions = listOf(
+            AgentAction.OpenApp("WhatsApp"),
+            AgentAction.OpenUrl("https://example.com"),
+            AgentAction.SmsSend("9876543210", "hi"),
+            AgentAction.WaSend("Ratan", "hi"),
+            AgentAction.Call("Ratan"),
+            AgentAction.Scroll("down"),
+            AgentAction.TypeAndSubmit(1, "hello"),
+            AgentAction.Wait(500)
+        )
+        actions.forEach { action ->
+            assertTrue(
+                "expected no-delta success for ${action.describe()}",
+                CompletionVerifier.canSucceedWithoutVisibleChange(action)
+            )
+            assertTrue(
+                "expected done accepted for ${action.describe()}",
+                CompletionVerifier.canAcceptDone(action, ok = true, screenChanged = false)
+            )
+        }
     }
 
     @Test

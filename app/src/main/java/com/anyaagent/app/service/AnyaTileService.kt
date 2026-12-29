@@ -37,7 +37,7 @@ class AnyaTileService : TileService() {
                 val open = Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(com.anyaagent.app.core.ListenTrigger.EXTRA_START_LISTENING, true)
-                startActivity(com.anyaagent.app.core.ListenTrigger.attach(open))
+                startActivity(com.anyaagent.app.core.ListenTrigger.attach(this, open))
             }
         }
         qsTile?.apply {

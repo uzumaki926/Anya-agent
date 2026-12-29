@@ -68,14 +68,19 @@ fun PermissionsScreen(onBack: () -> Unit) {
     }
 
     val sdk = android.os.Build.VERSION.SDK_INT
-    // Android 11/12 use READ_EXTERNAL_STORAGE; Android 13+ use READ_MEDIA_IMAGES/VIDEO.
-    val photoPerms = if (sdk >= android.os.Build.VERSION_CODES.TIRAMISU) {
-        arrayOf(
+    // Android 13+ uses READ_MEDIA_IMAGES/VIDEO. Android 11/12 uses READ_EXTERNAL_STORAGE.
+    // Android 8-10 (API 26-28) also needs legacy WRITE_EXTERNAL_STORAGE to save screenshots
+    // into public Pictures/Anya; MediaStore handles Android 10+ without it.
+    val photoPerms = when {
+        sdk >= android.os.Build.VERSION_CODES.TIRAMISU -> arrayOf(
             android.Manifest.permission.READ_MEDIA_IMAGES,
             android.Manifest.permission.READ_MEDIA_VIDEO
         )
-    } else {
-        arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        sdk <= android.os.Build.VERSION_CODES.P -> arrayOf(
+            android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        else -> arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
     fun open(action: String) {

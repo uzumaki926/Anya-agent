@@ -142,32 +142,45 @@ object BrainParser {
  * call/message/share. Unsafe URLs are rejected before anything opens.
  */
 object DirectOpGuard {
-    fun violation(task: String, ops: List<DirectOp>): String? {
+
+    /**
+     * [task] is the current plan text; [trustedAuthority] holds user-authored scene/skill/
+     * recipe goals and steps. Model-rewritten goals are never passed here as authority.
+     */
+    fun violation(
+        task: String,
+        ops: List<DirectOp>,
+        trustedAuthority: List<String> = emptyList()
+    ): String? {
+        val sources = (listOf(task) + trustedAuthority).filter { it.isNotBlank() }
+        fun asked(kind: Policy.Kind): Boolean = sources.any { Policy.askedFor(it, kind) }
+        fun askedOpen(url: String): Boolean = sources.any { Policy.askedForOpenUrl(it, url) }
+
         for (op in ops) {
             when (op) {
                 is DirectOp.OpenUrl -> {
                     if (!ActionParser.isSafeUrl(op.url)) {
                         return "Ye link safe nahi hai, isliye main nahi kholungi."
                     }
-                    if (!Policy.askedFor(task, Policy.Kind.OPEN)) {
-                        return "Link kholne ke liye aapne nahi kaha tha, isliye main nahi kholungi."
+                    if (!askedOpen(op.url)) {
+                        return "Link kholne ke liye aapne nahi kaha tha (ya host match nahi hua), isliye main nahi kholungi."
                     }
                 }
-                is DirectOp.SendWhatsApp, is DirectOp.SendSms -> if (!Policy.askedFor(task, Policy.Kind.SEND)) {
+                is DirectOp.SendWhatsApp, is DirectOp.SendSms -> if (!asked(Policy.Kind.SEND)) {
                     return "Message bhejne ke liye aapne nahi kaha tha, isliye main nahi bhejungi."
                 }
-                is DirectOp.CallContact -> if (!Policy.askedFor(task, Policy.Kind.CALL)) {
+                is DirectOp.CallContact -> if (!asked(Policy.Kind.CALL)) {
                     return "Call ke liye aapne nahi kaha tha, isliye main call nahi karungi."
                 }
                 is DirectOp.RunIntent -> when (op.intent) {
-                    is Intent.Message -> if (!Policy.askedFor(task, Policy.Kind.SEND)) {
+                    is Intent.Message -> if (!asked(Policy.Kind.SEND)) {
                         return "Message bhejne ke liye aapne nahi kaha tha, isliye main nahi bhejungi."
                     }
-                    is Intent.Dial -> if (!Policy.askedFor(task, Policy.Kind.CALL)) {
+                    is Intent.Dial -> if (!asked(Policy.Kind.CALL)) {
                         return "Call ke liye aapne nahi kaha tha, isliye main call nahi karungi."
                     }
-                    is Intent.ShareFile -> if (!Policy.askedFor(task, Policy.Kind.SEND) &&
-                        !Policy.askedFor(task, Policy.Kind.UPLOAD)
+                    is Intent.ShareFile -> if (!asked(Policy.Kind.SEND) &&
+                        !asked(Policy.Kind.UPLOAD)
                     ) {
                         return "Koi file share karne ke liye aapne nahi kaha tha, isliye main nahi bhejungi."
                     }

@@ -57,6 +57,9 @@ class AgentForegroundService : Service() {
     private var busy = false
     private var taskJob: Job? = null
     private var lastGoal: String = ""
+    /** The user's own words for the last task (not a model/plan rewrite). */
+    private var lastOriginalRequest: String = ""
+    private var lastTrustedAuthority: List<String> = emptyList()
     /** True while a hands-free listening session is running. */
     private var handsFree = false
     /** Other ways the recogniser heard the same sentence — sent to the planner. */
@@ -239,14 +242,22 @@ class AgentForegroundService : Service() {
                 // "aage badho" / "jahan ruka tha" — Room se adhura task uthao.
                 var goal = incoming
                 var carried: List<String> = emptyList()
+                var originalRequest: String? = null
+                var trustedAuthority: List<String> = emptyList()
                 if (isDoItYourself(text) && lastGoal.isNotBlank()) {
                     // "tum karo" is not a new task: it means "finish what I just asked".
                     goal = "$lastGoal — — finish it yourself, do not ask me again"
+                    originalRequest = lastOriginalRequest.takeIf { it.isNotBlank() } ?: lastGoal
+                    trustedAuthority = lastTrustedAuthority
                 } else if (isResumePhrase(text)) {
                     val saved = runCatching { taskStore.load() }.getOrNull()
                     if (saved != null) {
+                        // saved.goal is plan context only; authority comes from the frozen
+                        // original user request and user-authored scene/skill/recipe text.
                         goal = saved.goal
                         carried = saved.steps
+                        originalRequest = saved.userGoal
+                        trustedAuthority = saved.trustedAuthority
                         AppState.setCaption("wahin se: ${saved.goal.take(40)}")
                     }
                 }
@@ -255,7 +266,13 @@ class AgentForegroundService : Service() {
                     com.anyaagent.app.service.ScreenAgentService.instance?.currentPackage().orEmpty()
                 }.getOrDefault("")
                 com.anyaagent.app.core.TaskTabs.open(this@AgentForegroundService, goal, currentApp, carried)
-                val result = controller.run(goal, carried, alternatives = alts)
+                val result = controller.run(
+                    goal,
+                    carried,
+                    alternatives = alts,
+                    originalRequest = originalRequest,
+                    trustedAuthority = trustedAuthority
+                )
                 com.anyaagent.app.core.TaskTabs.finish(
                     this@AgentForegroundService,
                     goal,
@@ -263,6 +280,8 @@ class AgentForegroundService : Service() {
                     result.text.take(100)
                 )
                 lastGoal = goal
+                lastOriginalRequest = originalRequest ?: incoming
+                lastTrustedAuthority = trustedAuthority
                 AppState.addAnya(result.text)
                 // Ask "did this work?" so the task can be saved as a recipe or a lesson.
                 if (result.actions.isNotEmpty()) {
@@ -272,7 +291,15 @@ class AgentForegroundService : Service() {
                     showFeedbackNotification(goal)
                 }
                 if (result.pendingAction != null) {
-                    AppState.setPending(PendingRun(text, result.steps, result.pendingAction))
+                    AppState.setPending(
+                        PendingRun(
+                            task = goal,
+                            steps = result.steps,
+                            action = result.pendingAction,
+                            originalRequest = originalRequest ?: incoming,
+                            trustedAuthority = trustedAuthority
+                        )
+                    )
                 } else {
                     AppState.clearPending()
                 }
@@ -418,11 +445,21 @@ class AgentForegroundService : Service() {
                 val result = controller.run(
                     task = pending.task,
                     carrySteps = pending.steps,
-                    resumeWith = pending.action
+                    resumeWith = pending.action,
+                    originalRequest = pending.originalRequest,
+                    trustedAuthority = pending.trustedAuthority
                 )
                 AppState.addAnya(result.text)
                 if (result.pendingAction != null) {
-                    AppState.setPending(PendingRun(pending.task, result.steps, result.pendingAction))
+                    AppState.setPending(
+                        PendingRun(
+                            task = pending.task,
+                            steps = result.steps,
+                            action = result.pendingAction,
+                            originalRequest = pending.originalRequest,
+                            trustedAuthority = pending.trustedAuthority
+                        )
+                    )
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

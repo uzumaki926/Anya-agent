@@ -2,6 +2,7 @@ package com.anyaagent.app.voice
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +35,10 @@ class VoiceListener(
     private var recoverTries = 0
     private var destroyed = false
     private var restartRunnable: Runnable? = null
+    /** True while the current recogniser is the API 31+ on-device one. */
+    private var usingOnDevice = false
+    /** Set after an on-device recogniser fails so the rest of the session uses the system one. */
+    private var forceSystemRecognizer = false
 
     /**
      * Hands-free: after every result or error the listener starts again by itself, so the
@@ -98,7 +103,10 @@ class VoiceListener(
     private fun startWith(language: String) {
         main.post {
             if (destroyed) return@post
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }
+                    .getOrDefault(false)
+            if (!SpeechRecognizer.isRecognitionAvailable(context) && !onDeviceAvailable) {
                 listening = false
                 onError("This phone has no speech recogniser.")
                 return@post
@@ -117,6 +125,8 @@ class VoiceListener(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLanguage())
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                // Prefer on-device recognition when the API 31+ recogniser is in use.
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, usingOnDevice)
             }
             listening = true
             val started = runCatching { recognizer?.startListening(intent) }.isSuccess
@@ -147,8 +157,16 @@ class VoiceListener(
         }
     }
 
-    private fun build(): SpeechRecognizer =
-        SpeechRecognizer.createSpeechRecognizer(context).apply {
+    private fun build(): SpeechRecognizer {
+        val onDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !forceSystemRecognizer) {
+            runCatching {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                } else null
+            }.getOrNull()
+        } else null
+        usingOnDevice = onDevice != null
+        return (onDevice ?: SpeechRecognizer.createSpeechRecognizer(context)).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
@@ -159,6 +177,11 @@ class VoiceListener(
                 override fun onError(error: Int) {
                     if (destroyed) return
                     listening = false
+                    if (usingOnDevice) {
+                        // On-device recogniser unusable on this ROM: fall back to the system one.
+                        forceSystemRecognizer = true
+                        usingOnDevice = false
+                    }
                     // 11 = ERROR_SERVER_DISCONNECTED, 14 = ERROR_SERVER_BUSY, 4 = ERROR_SERVER,
                     // 5 = ERROR_CLIENT, 8 = ERROR_RECOGNIZER_BUSY, 1/2 = network.
                     val dropped = error == 11 || error == 14 || error == 4 || error == 5 ||
@@ -217,6 +240,7 @@ class VoiceListener(
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
         }
+    }
 
     private fun preferredLanguage(): String {
         val tag = Locale.getDefault().toLanguageTag()

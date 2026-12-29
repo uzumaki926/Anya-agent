@@ -8,12 +8,19 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "task_state")
 data class TaskEntity(
     @PrimaryKey val id: Int = 1,
+    /** Current plan goal/context (may be a scene/skill/brain rewrite). */
     val goal: String,
     /** Plan ke steps, "\n" se jude hue. */
     val plan: String,
     /** Jo steps ho chuke, "\n" se jude hue. */
     val steps: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    /** Immutable original user request — never overwritten by a model rewrite. */
+    val userGoal: String = "",
+    /** Fingerprint of [userGoal] for audit/debug. */
+    val userGoalFingerprint: String = "",
+    /** User-authored scene/skill/recipe authority lines, "\n" se jude hue. */
+    val trustedAuthority: String = ""
 )
 
 /** Repeat command ka cache — dobara wahi command par 0 token. */

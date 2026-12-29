@@ -10,6 +10,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
@@ -161,6 +163,8 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     private fun captureBitmap(): Bitmap? {
+        // AccessibilityService.takeScreenshot is API 30+. On Android 8-10 use the tree only.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val holder = AtomicReference<Bitmap?>(null)
         val latch = CountDownLatch(1)
         runCatching {
@@ -435,6 +439,8 @@ class ScreenAgentService : AccessibilityService() {
      *  1. Try ACTION_SET_TEXT and verify the node actually contains the text.
      *  2. If that fails (common on WebViews/Compose/Instagram), tap to focus and paste via
      *     ClipboardManager, then restore the user's previous clipboard.
+     *  3. If clipboard is blocked, try commitText through the optional Anya IME when the
+     *     user has selected it as the current keyboard.
      */
     fun typeInto(index: Int, text: String): Boolean {
         val ref = lastNodes.getOrNull(index) ?: return false
@@ -453,7 +459,22 @@ class ScreenAgentService : AccessibilityService() {
         if (trySetTextAndVerify(node, text)) return true
 
         // Clipboard paste fallback (restoring the previous clip afterwards)
-        return tryClipboardPaste(node, text)
+        if (tryClipboardPaste(node, text)) return true
+        // IME commitText fallback for WebView/Compose fields that block paste.
+        return tryImeCommit(node, text)
+    }
+
+    private fun tryImeCommit(node: AccessibilityNodeInfo, text: String): Boolean {
+        if (!AnyaImeService.isActive()) return false
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val committed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            committed.set(AnyaImeService.commitText(text))
+            latch.countDown()
+        }
+        latch.await(1, TimeUnit.SECONDS)
+        return committed.get()
     }
 
     private fun trySetTextAndVerify(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -476,7 +497,7 @@ class ScreenAgentService : AccessibilityService() {
         val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return false
         var previousClip: android.content.ClipData? = null
         val latch = CountDownLatch(1)
-        mainExecutor.execute {
+        Handler(Looper.getMainLooper()).post {
             runCatching {
                 previousClip = cm.primaryClip
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("", text))
@@ -488,7 +509,7 @@ class ScreenAgentService : AccessibilityService() {
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         }.getOrDefault(false)
-        mainExecutor.execute {
+        Handler(Looper.getMainLooper()).post {
             runCatching {
                 if (previousClip != null) cm.setPrimaryClip(previousClip!!)
                 else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
@@ -930,6 +951,8 @@ class ScreenAgentService : AccessibilityService() {
         maxWidth: Int = 720,
         quality: Int = 60
     ): String? {
+        // AccessibilityService.takeScreenshot is API 30+.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val pkg = currentPackage()
         if (pkg.isNotBlank() && Redactor.isBlockedPackage(pkg)) return null
         val holder = AtomicReference<Bitmap?>(null)

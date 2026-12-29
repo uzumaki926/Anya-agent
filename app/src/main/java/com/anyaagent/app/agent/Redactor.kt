@@ -105,6 +105,11 @@ object Redactor {
         "गुप्त", "सत्यापन कोड", "बैंक खाता"
     )
 
+    /** Postal-code wording contains "pin" but is not a banking PIN. */
+    private val PINCODE_CONTEXT = Regex(
+        """(?i)\b(?:pin\s*code|pincode|postal\s*code|post\s*code|zip\s*code|zipcode)\b|पिन\s*कोड|पिनकोड"""
+    )
+
     private fun normalize(input: String): String =
         input.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
 
@@ -122,7 +127,7 @@ object Redactor {
 
     /** True when the text around a field suggests a secret. */
     fun looksSecret(hint: String, text: String): Boolean {
-        val haystack = normalize("$hint $text")
+        val haystack = normalize("$hint $text").replace(PINCODE_CONTEXT, " ")
         if (haystack.isEmpty()) return false
         return SECRET_WORDS.any { containsPhrase(haystack, it) }
     }

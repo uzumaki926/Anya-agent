@@ -66,37 +66,100 @@ object Policy {
     private val ASKED: Map<Kind, List<String>> = mapOf(
         Kind.PAY to listOf(
             "pay", "payment", "buy", "purchase", "order", "checkout", "transfer",
-            "paisa", "paise", "kharid", "book", "recharge", "bhar", "bhugtan",
-            "bill", "upi", "भुगतान", "पैसा", "पैसे", "खरीद", "रीचार्ज", "बिल"
+            "paisa", "paise", "kharid", "book", "recharge", "bhugtan",
+            "bill bharo", "bill bhar do", "bill", "upi",
+            "भुगतान", "पैसा", "पैसे", "खरीद", "रीचार्ज", "बिल"
         ),
         Kind.DELETE to listOf(
             "delete", "remove", "uninstall", "clear", "wipe", "erase", "hata", "hatao",
-            "mita", "mitao", "saaf", "band", "reset", "हटा", "मिटा", "साफ", "बंद", "डिलीट"
+            "mita", "mitao", "saaf", "reset", "हटा", "मिटा", "साफ", "डिलीट"
         ),
         Kind.UPLOAD to listOf(
             "upload", "attach", "bhej", "share", "अपलोड", "भेज", "शेयर"
         ),
+        // Never bare "do"/"karo"/"access": "bhej do" / "khol do" / "settings access"
+        // must not authorize tapping an Allow/Grant permission control.
         Kind.GRANT to listOf(
-            "allow", "grant", "permit", "access", "do", "इजाजत", "अनुमति"
+            "allow", "grant", "permit", "allow access", "grant access", "give access",
+            "इजाजत", "अनुमति", "अनुमति दो", "इजाजत दो"
         ),
         Kind.RUN to listOf(
-            "run", "execute", "command", "chala", "terminal", "script", "shell",
-            "चला", "कमांड", "स्क्रिप्ट"
+            "run command", "run script", "command chalao", "script chalao",
+            "execute", "command", "terminal", "script", "shell",
+            "कमांड चलाओ", "स्क्रिप्ट चलाओ", "कमांड", "स्क्रिप्ट", "टर्मिनल"
         ),
         Kind.SEND to listOf(
-            "send", "bhej", "bhejo", "share", "post", "forward", "publish", "message",
-            "msg", "likh", "reply", "jawab", "भेज", "शेयर", "संदेश", "जवाब"
+            "send", "bhej", "bhejo", "share", "post", "forward", "publish",
+            "message bhejo", "msg bhejo", "message karo", "msg karo",
+            "reply", "jawab", "भेज", "शेयर", "संदेश भेजो", "जवाब"
         ),
         Kind.CALL to listOf(
             "call", "dial", "फोन", "कॉल", "call karo", "phone karo"
         ),
+        // Opening a URL must be asked for explicitly: generic "open app" verbs
+        // (open/kholo/khol/chrome/browser/page/site/load) are NOT link intent.
         Kind.OPEN to listOf(
-            "open", "visit", "browse", "go to", "goto", "load", "link", "url",
-            "website", "web site", "site", "page", "khol", "kholo", "khol do",
-            "link kholo", "website kholo", "browser", "chrome",
-            "खोलो", "खोल", "लिंक", "वेबसाइट"
+            "link", "links", "url", "website", "web site", "browse", "visit",
+            "open link", "open the link", "open url", "open website",
+            "link kholo", "link khol", "website kholo", "website khol",
+            "browse karo", "visit karo",
+            "लिंक", "वेबसाइट", "लिंक खोलो", "वेबसाइट खोलो"
         )
     )
+
+    private val FILE_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "pdf", "txt", "mp4", "mov",
+        "mp3", "wav", "apk", "zip", "rar", "doc", "docx", "xls", "xlsx", "ppt",
+        "pptx", "csv", "json", "xml", "html", "htm"
+    )
+
+    /** Host names/URLs mentioned in the user's own words, e.g. "open example.com". */
+    private val DOMAIN = Regex(
+        """(?<![@\p{L}\p{N}._-])(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,24})(?![a-z0-9@-])""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun validHost(host: String): Boolean {
+        if (host.isBlank() || host.contains('@') || host.contains(' ')) return false
+        if (!host.matches(Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"))) {
+            return false
+        }
+        val tld = host.substringAfterLast('.')
+        return tld.length >= 2 && tld !in FILE_EXTENSIONS
+    }
+
+    fun hostsIn(text: String): Set<String> =
+        DOMAIN.findAll(text.lowercase(Locale.ROOT))
+            .map { it.groupValues[1].trimEnd('.').removePrefix("www.") }
+            .filter { validHost(it) }
+            .toSet()
+
+    private fun hostOf(url: String): String? {
+        val raw = url.trim().lowercase(Locale.ROOT)
+        if (raw.isEmpty()) return null
+        val noScheme = when {
+            raw.startsWith("https://") -> raw.substring(8)
+            raw.startsWith("http://") -> raw.substring(7)
+            raw.contains("://") -> return null
+            else -> raw
+        }
+        val host = noScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringBefore(':').trimEnd('.').removePrefix("www.")
+        return host.takeIf(::validHost)
+    }
+
+    /**
+     * True when the user's own sentence both asks to open a link and (if a host was
+     * mentioned) the proposed URL is for that host. "open WhatsApp" never authorises
+     * an open_url step; "open example.com" authorises example.com / www.example.com only.
+     */
+    fun askedForOpenUrl(task: String, url: String): Boolean {
+        if (!askedFor(task, Kind.OPEN)) return false
+        val target = hostOf(url) ?: return false
+        val mentioned = hostsIn(task)
+        if (mentioned.isEmpty()) return true
+        return mentioned.any { it == target }
+    }
 
     /** Terminal lines that delete for good, give away control or publish. */
     private val DESTRUCTIVE = Regex(
@@ -146,6 +209,7 @@ object Policy {
     fun askedFor(task: String, kind: Kind): Boolean {
         val t = normalize(task)
         if (t.isEmpty()) return false
+        if (kind == Kind.OPEN && hostsIn(t).isNotEmpty()) return true
         return ASKED.getValue(kind).any { containsPhrase(t, it) }
     }
 

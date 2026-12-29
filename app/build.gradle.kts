@@ -14,15 +14,15 @@ android {
 
     defaultConfig {
         applicationId = "com.anyaagent.app"
-        // Android 11 (API 30) → Android 16 (API 36)
-        minSdk = 30
+        // Android 8.0 (API 26) → Android 16 (API 36). Screenshots require Android 11+;
+        // older devices fall back to the accessibility tree and typed gestures.
+        minSdk = 26
         targetSdk = 36
         versionCode = 7
         versionName = "5.1"
         vectorDrawables { useSupportLibrary = true }
-        // Only 64-bit phones: no app-specific native libraries since sherpa-onnx was removed.
-        // (AndroidX still contributes its tiny arm64-v8a graphics-path helper.)
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // No app-specific native libraries since sherpa-onnx was removed, so no ABI
+        // restriction is needed; the AndroidX graphics-path helper ships per-ABI.
     }
 
     buildTypes {
@@ -90,8 +90,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // On-device OCR via Play Services: ~1 MB instead of a bundled model.
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // Bundled standalone ML Kit OCR: ~a few MB, but works without Google Play Services
+    // (non-GMS/Chinese ROMs) instead of failing on missing Play Services.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")

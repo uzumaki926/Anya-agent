@@ -114,7 +114,10 @@ object Backup {
         val prefs = Prefs(context)
         // Imported data is still untrusted input: validate ids and sanitize every
         // string that will later be injected into prompts or used as a prefs key.
-        prefs.userNote = MemoryGuard.sanitizeNote(json.optString("userNote", prefs.userNote))
+        // A partial/older backup without "userNote" must never rewrite the existing note.
+        if (json.has("userNote") && !json.isNull("userNote")) {
+            prefs.userNote = MemoryGuard.sanitizeNote(json.optString("userNote"))
+        }
         val allowedProviders = ProviderIds.all.toSet()
         val order = json.optString("providerOrder", prefs.providerOrder)
             .split(',').map { it.trim() }.filter { it in allowedProviders }.distinct()

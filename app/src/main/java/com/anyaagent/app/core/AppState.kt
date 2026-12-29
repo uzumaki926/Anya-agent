@@ -18,7 +18,11 @@ data class FeedbackPrompt(
 data class PendingRun(
     val task: String,
     val steps: List<String>,
-    val action: AgentAction
+    val action: AgentAction,
+    /** Original user request carried across confirmation (never a model rewrite). */
+    val originalRequest: String? = null,
+    /** User-authored scene/skill/recipe authority lines. */
+    val trustedAuthority: List<String> = emptyList()
 )
 
 /**

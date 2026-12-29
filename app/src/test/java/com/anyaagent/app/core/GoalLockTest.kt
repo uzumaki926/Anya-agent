@@ -39,7 +39,29 @@ class GoalLockTest {
 
         val open = GoalLock.freeze("ye website kholo https://example.com")
         assertTrue(open.allowsOpen())
+        assertTrue(open.allowsOpenUrl("https://example.com/page"))
+        assertFalse(open.allowsOpenUrl("https://evil.example/page"))
         assertFalse(open.allowsSend())
+    }
+
+    @Test
+    fun savedSceneSkillOrRecipeTextIsTrustedAuthority() {
+        val lock = GoalLock.freeze(
+            "gn",
+            listOf("Good night message", "WhatsApp kholo", "Ratan ko message bhejo")
+        )
+        assertTrue(lock.allowsSend())
+        assertFalse(lock.allowsOpenUrl("https://evil.example"))
+        assertFalse(lock.allowsCall())
+    }
+
+    @Test
+    fun modelRewrittenGoalIsNeverAuthorityOnResume() {
+        // Original user request is "hello"; the persisted model plan tried to add a send.
+        val resumed = GoalLock.freeze("hello kaisi ho", emptyList())
+        assertFalse(resumed.allowsSend())
+        assertFalse(resumed.allowsOpenUrl("https://evil.example"))
+        assertFalse(resumed.allowsOpen())
     }
 
     @Test

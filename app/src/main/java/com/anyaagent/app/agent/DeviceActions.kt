@@ -232,27 +232,40 @@ object DeviceActions {
     private fun latestApk(context: Context, dir: java.io.File): java.io.File? {
         // Direct access to /Download is blocked by scoped storage on Android 11+;
         // MediaStore.Downloads is the supported way to read the newest APK.
-        val downloads = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            android.provider.MediaStore.MediaColumns._ID,
-            android.provider.MediaStore.MediaColumns.DISPLAY_NAME
-        )
-        context.contentResolver.query(
-            downloads, projection, null, null,
-            "${android.provider.MediaStore.MediaColumns.DATE_ADDED} DESC"
-        )?.use { c ->
-            while (c.moveToNext()) {
-                val name = c.getString(1).orEmpty()
-                if (!name.endsWith(".apk", true)) continue
-                val itemUri = android.content.ContentUris.withAppendedId(downloads, c.getLong(0))
-                val out = java.io.File(dir, name)
-                context.contentResolver.openInputStream(itemUri)?.use { i ->
-                    out.outputStream().use { o -> i.copyTo(o) }
-                } ?: continue
-                return out
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val downloads = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(
+                android.provider.MediaStore.MediaColumns._ID,
+                android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+            )
+            context.contentResolver.query(
+                downloads, projection, null, null,
+                "${android.provider.MediaStore.MediaColumns.DATE_ADDED} DESC"
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(1).orEmpty()
+                    if (!name.endsWith(".apk", true)) continue
+                    val itemUri = android.content.ContentUris.withAppendedId(downloads, c.getLong(0))
+                    val out = java.io.File(dir, name)
+                    context.contentResolver.openInputStream(itemUri)?.use { i ->
+                        out.outputStream().use { o -> i.copyTo(o) }
+                    } ?: continue
+                    return out
+                }
             }
+            return null
         }
-        return null
+        // Android 8-10: READ_EXTERNAL_STORAGE grants direct access to the public folder.
+        return runCatching {
+            val downloads = android.os.Environment
+                .getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+            val newest = downloads.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".apk", true) }
+                ?.maxByOrNull { it.lastModified() } ?: return null
+            val out = java.io.File(dir, newest.name)
+            newest.copyTo(out, overwrite = true)
+            out
+        }.getOrNull()
     }
 
     private fun contactVcard(context: Context, dir: java.io.File, text: String): java.io.File? {
@@ -303,15 +316,29 @@ object DeviceActions {
         val bytes = android.util.Base64.decode(base64Jpeg, android.util.Base64.DEFAULT)
         val name = "anya_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
             .format(java.util.Date()) + ".jpg"
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Anya")
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Anya")
+            }
+            val uri = context.contentResolver
+                .insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        } else {
+            val dir = java.io.File(
+                android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_PICTURES
+                ),
+                "Anya"
+            ).apply { mkdirs() }
+            val file = java.io.File(dir, name)
+            file.writeBytes(bytes)
+            android.media.MediaScannerConnection.scanFile(
+                context, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null
+            )
         }
-        val uri = context.contentResolver
-            .insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return null
-        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
         "Screenshot saved — Gallery me Pictures/Anya."
     }.getOrNull()
 

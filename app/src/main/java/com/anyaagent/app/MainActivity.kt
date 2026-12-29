@@ -51,6 +51,7 @@ import com.anyaagent.app.ui.SettingsScreen
 class MainActivity : ComponentActivity() {
 
     private var startListeningOnLaunch = false
+    private var listenRequestRejected = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,8 +60,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppState.load()
         // Exported launcher activity: a raw EXTRA_START_LISTENING from another app
-        // must not open the microphone. Only our Quick Settings tile has the token.
-        startListeningOnLaunch = com.anyaagent.app.core.ListenTrigger.isValid(intent)
+        // must not open the microphone. Only our Quick Settings tile has the nonce.
+        handleListenIntent(intent)
         setContent {
             AnyaTheme { AnyaRoot() }
         }
@@ -68,10 +69,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (com.anyaagent.app.core.ListenTrigger.isValid(intent)) {
-            startListeningOnLaunch = true
-            maybeStartListeningFromTile()
-        }
+        handleListenIntent(intent)
+        maybeStartListeningFromTile()
+    }
+
+    private fun handleListenIntent(intent: Intent?) {
+        val requested = com.anyaagent.app.core.ListenTrigger.isRequested(intent)
+        startListeningOnLaunch = com.anyaagent.app.core.ListenTrigger.isValid(this, intent)
+        listenRequestRejected = requested && !startListeningOnLaunch
     }
 
     override fun onResume() {
@@ -82,12 +87,26 @@ class MainActivity : ComponentActivity() {
 
     /** Fallback path when the Quick Settings tile could not start the FGS in background. */
     private fun maybeStartListeningFromTile() {
+        if (listenRequestRejected) {
+            listenRequestRejected = false
+            AppState.addAnya(
+                "Voice start request expire ho gaya. Quick Settings tile dobara dabao.",
+                error = true
+            )
+        }
         if (!startListeningOnLaunch) return
         startListeningOnLaunch = false
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             == PackageManager.PERMISSION_GRANTED
         ) {
-            AgentForegroundService.listen(this)
+            if (!AgentForegroundService.listen(this)) {
+                AppState.addAnya(
+                    "Listening start nahi hui. Anya ko foreground me khol ke dobara try karo.",
+                    error = true
+                )
+            }
+        } else {
+            AppState.addAnya("Microphone permission chahiye. App khol ke allow karo.", error = true)
         }
     }
 
@@ -412,8 +431,4 @@ class MainActivity : ComponentActivity() {
         AgentForegroundService.run(context, text)
     }
 
-    companion object {
-        /** Sent by the Quick Settings tile when its background FGS start was refused. */
-        const val EXTRA_START_LISTENING = "com.anyaagent.app.START_LISTENING"
-    }
 }

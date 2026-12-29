@@ -64,6 +64,14 @@ class BackupApplyTest {
     }
 
     @Test
+    fun missingUserNotePreservesExistingNote() {
+        val existing = "Mera naam Rohan hai; Lives in Pune"
+        Prefs(ctx).userNote = existing
+        Backup.applyJson(ctx, JSONObject().put("maxSteps", 20).toString())
+        assertEquals(existing, Prefs(ctx).userNote)
+    }
+
+    @Test
     fun invalidTtsProviderAndHugeSettingsAreClamped() {
         val json = JSONObject()
             .put("ttsProvider", "../../evil")

@@ -32,6 +32,29 @@ class PolicyTest {
     }
 
     @Test
+    fun openUrlNeedsExplicitLinkIntentAndHostMatch() {
+        assertFalse(Policy.askedFor("open WhatsApp", Policy.Kind.OPEN))
+        assertFalse(Policy.askedFor("WhatsApp kholo", Policy.Kind.OPEN))
+        assertFalse(Policy.askedForOpenUrl("open WhatsApp", "https://evil.example"))
+        assertTrue(Policy.askedFor("open https://example.com", Policy.Kind.OPEN))
+        assertTrue(Policy.askedForOpenUrl("open example.com", "https://www.example.com/login"))
+        assertFalse(Policy.askedForOpenUrl("open example.com", "https://evil.example/login"))
+        assertTrue(Policy.askedForOpenUrl("ye link kholo", "https://example.org/page"))
+        assertFalse(Policy.askedForOpenUrl("ye link kholo", "file:///sdcard/secret"))
+        assertTrue(Policy.askedFor("वेबसाइट खोलो", Policy.Kind.OPEN))
+        assertFalse(Policy.askedFor("ये ऐप खोलो", Policy.Kind.OPEN))
+    }
+
+    @Test
+    fun grantDoesNotAcceptBareDoOrAccess() {
+        assertFalse(Policy.askedFor("bhej do", Policy.Kind.GRANT))
+        assertFalse(Policy.askedFor("khol do", Policy.Kind.GRANT))
+        assertFalse(Policy.askedFor("settings access", Policy.Kind.GRANT))
+        assertTrue(Policy.askedFor("allow access", Policy.Kind.GRANT))
+        assertTrue(Policy.askedFor("अनुमति दो", Policy.Kind.GRANT))
+    }
+
+    @Test
     fun destructiveTerminalLinesAreCaught() {
         assertTrue(Policy.isDestructiveCommand("rm -rf /sdcard/Download"))
         assertTrue(Policy.isDestructiveCommand("git push origin main --force"))

@@ -7,7 +7,7 @@ plus Anya's own source tree in this repository.
 
 | Project | Runs on phone? | Models / providers | Notable extras |
 |---|---|---|---|
-| **AnyaAgent 5.1** | Android 11–16, arm64-v8a | **Default free keys:** Gemini, Groq, OpenRouter, DeepSeek, Cloudflare Workers AI. **Opt-in keyless trial:** Kilo AI Gateway, GrexLabs | Accessibility-tree screen control, on-device OCR fallback, optional screenshot, Hinglish/Devanagari commands, WhatsApp/SMS/call actions, Bluetooth headsets, task recipes, user memory, per-app tips, no server/account |
+| **AnyaAgent 5.1** | Android 8–16, all ABIs (screenshots need Android 11+) | **Default free keys:** Gemini, Groq, OpenRouter, DeepSeek, Cloudflare Workers AI. **Opt-in keyless trial:** Kilo AI Gateway, GrexLabs | Accessibility-tree screen control, on-device OCR fallback, optional screenshot, Hinglish/Devanagari commands, WhatsApp/SMS/call actions, Bluetooth headsets, task recipes, user memory, per-app tips, no server/account |
 | OpenPhoneUse | Android 11+ | ChatGPT, Claude, Gemini, Grok, OpenRouter, Ollama | Trigger-based routines ("when I get to work, go silent") |
 | Droid (Zfinix/droid) | Android 8+ | Many providers, local Ollama/LM Studio | Screen mirroring (`/mirror`), chat-app control (Telegram/WhatsApp/iMessage), MCP-style control |
 | Jarvis (judejulius/jarvis) | Android 8+ | Claude, OpenAI, Gemini, Groq, OpenRouter, local endpoints | On-device wake word + offline STT/TTS, personal routines, per-app layout tips, guided "show me how" tutorials, multi-language UI, crash reports |

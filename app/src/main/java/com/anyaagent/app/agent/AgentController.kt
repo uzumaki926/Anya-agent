@@ -82,9 +82,11 @@ class AgentController(
         task: String,
         carrySteps: List<String> = emptyList(),
         resumeWith: AgentAction? = null,
-        alternatives: List<String> = emptyList()
+        alternatives: List<String> = emptyList(),
+        originalRequest: String? = null,
+        trustedAuthority: List<String> = emptyList()
     ): RunResult = try {
-        runInner(task, carrySteps, resumeWith, alternatives)
+        runInner(task, carrySteps, resumeWith, alternatives, originalRequest, trustedAuthority)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -111,7 +113,9 @@ class AgentController(
         task: String,
         carrySteps: List<String> = emptyList(),
         resumeWith: AgentAction? = null,
-        alternatives: List<String> = emptyList()
+        alternatives: List<String> = emptyList(),
+        originalRequest: String? = null,
+        initialTrustedAuthority: List<String> = emptyList()
     ): RunResult {
         taskStartedAt = SystemClock.elapsedRealtime()
         val steps = carrySteps.toMutableList()
@@ -128,9 +132,11 @@ class AgentController(
         var planGoal = task
         var planList: List<String> = emptyList()
         var preRouted = false
-        // Frozen before any untrusted screen text is read. Only this contract can
-        // justify send/call/share/delete/open_url steps later in the run.
-        val goalLock = GoalLock.freeze(task)
+        // Frozen before any untrusted screen text is read. Only the user's original
+        // request plus explicitly user-authored scene/skill/recipe text can justify
+        // send/call/share/delete/open_url steps later in the run.
+        val frozenUserRequest = originalRequest?.takeIf { it.isNotBlank() } ?: task
+        val trustedAuthority = initialTrustedAuthority.toMutableList()
         val loopGuard = LoopGuard()
 
         // 1. Instant local commands (0 tokens) & saved scenes
@@ -144,6 +150,8 @@ class AgentController(
             val cleanedTask = Nlu.cleanSpokenFumbles(task).ifBlank { task }
             memory.matchScene(cleanedTask)?.let { scene ->
                 planGoal = scene.goal
+                // Scenes are written by the user in Settings: trusted authority.
+                trustedAuthority += scene.goal
             }
 
             val parts = CommandRouter.splitCompound(cleanedTask)
@@ -201,6 +209,9 @@ class AgentController(
             if (skill != null) {
                 planGoal = skill.name
                 planList = skill.steps
+                // User-written skill file: its name and steps are trusted authority.
+                trustedAuthority += skill.name
+                trustedAuthority += skill.steps
                 steps += "plan (skill: ${skill.name})"
                 preRouted = true
             } else {
@@ -208,6 +219,9 @@ class AgentController(
                 if (savedRecipe != null && savedRecipe.ok && savedRecipe.plan.isNotEmpty()) {
                     planGoal = savedRecipe.goal
                     planList = savedRecipe.plan
+                    // Recipe the user explicitly marked as working.
+                    trustedAuthority += savedRecipe.goal
+                    trustedAuthority += savedRecipe.plan
                     steps += "plan (saved): " + planList.joinToString(" | ")
                     preRouted = true
                 } else {
@@ -215,6 +229,8 @@ class AgentController(
                     if (tpl != null) {
                         planGoal = tpl.first.goal
                         planList = tpl.second
+                        trustedAuthority += tpl.first.goal
+                        trustedAuthority += tpl.second
                         steps += "plan (template): " + planList.joinToString(" | ")
                         preRouted = true
                     }
@@ -234,7 +250,12 @@ class AgentController(
                     appsLine = AppCatalog.promptLine(context)
                 )
                 if (brain != null) {
-                    if (brain.remember.isNotBlank()) {
+                    // Memory writes from a screen-driven model turn are never trusted:
+                    // screen text is untrusted and must not poison long-term memory.
+                    if (brain.remember.isNotBlank() &&
+                        (brain.mode == BrainMode.CHAT || brain.mode == BrainMode.CLARIFY) &&
+                        !PromptInjectionScanner.suspicious(screenHint)
+                    ) {
                         memory.rememberFact(brain.remember)
                     }
                     when (brain.mode) {
@@ -245,7 +266,9 @@ class AgentController(
                             return finish(reply, null, steps, finished = true)
                         }
                         BrainMode.DIRECT -> {
-                            val blocked = DirectOpGuard.violation(task, brain.directActions)
+                            val blocked = DirectOpGuard.violation(
+                                frozenUserRequest, brain.directActions, trustedAuthority.toList()
+                            )
                             if (blocked != null) {
                                 speak(blocked)
                                 taskStore.clear()
@@ -286,6 +309,9 @@ class AgentController(
             }
         }
 
+        // Built after local scene/skill/recipe discovery: brain.goal and corrections are
+        // deliberately never part of this authority.
+        val goalLock = GoalLock.freeze(frozenUserRequest, trustedAuthority.toList())
         lastPlan = planList
         AppState.setProgress(
             if (planList.isNotEmpty()) AppState.Progress(planList.size, 0, planList.first()) else null
@@ -304,7 +330,13 @@ class AgentController(
         for (round in 0 until stepLimit) {
             while (CallGuard.active) delay(600L)
             if (UserPause.take()) {
-                runCatching { taskStore.save(planGoal, planList, steps) }
+                runCatching {
+                    taskStore.save(
+                        planGoal, planList, steps,
+                        userGoal = frozenUserRequest,
+                        trustedAuthority = trustedAuthority.toList()
+                    )
+                }
                 return finish(
                     "Paused — you touched the screen. Say \"aage badho\" to continue from here.",
                     null, steps
@@ -544,8 +576,8 @@ class AgentController(
             }
             // A model-proposed link is opt-in from the user's own sentence, never from
             // text planted on the screen. This blocks injected phishing URLs.
-            if (action is AgentAction.OpenUrl && !goalLock.allowsOpen()) {
-                val refused = "Koi link kholne ke liye aapne nahi kaha tha, isliye main nahi kholungi."
+            if (action is AgentAction.OpenUrl && !goalLock.allowsOpenUrl(action.url)) {
+                val refused = "Is link ko kholne ke liye aapne nahi kaha tha (ya host match nahi hua), isliye main nahi kholungi."
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -799,12 +831,14 @@ class AgentController(
                 steps += "media chal raha hai (Pause dikha)"
             }
 
+            val acceptedNoDelta = CompletionVerifier.canSucceedWithoutVisibleChange(action)
             steps += when {
                 !ok -> "$label → fail (id screen par nahi mila — screen dobara padho)"
+                !changed && acceptedNoDelta -> "$label → ok"
                 !changed -> "$label → no visible change"
                 else -> "$label → ok"
             }
-            failures = if (ok && (changed || action is AgentAction.TypeText)) 0 else failures + 1
+            failures = if (ok && (changed || acceptedNoDelta)) 0 else failures + 1
 
             // If batch execution is active: stop the remaining batch if this step failed, OR if
             // the screen/package changed before a raw numeric snapshot-id action.
@@ -826,8 +860,15 @@ class AgentController(
                 }
             }
 
-            // 4. Checkpoint: har step disk par, taaki resume ho sake.
-            runCatching { taskStore.save(planGoal, planList, steps) }
+            // 4. Checkpoint: har step disk par, taaki resume ho sake. Original user request
+            // is saved separately and never overwritten by a scene/skill/brain plan rewrite.
+            runCatching {
+                taskStore.save(
+                    planGoal, planList, steps,
+                    userGoal = frozenUserRequest,
+                    trustedAuthority = trustedAuthority.toList()
+                )
+            }
 
             // Model explicitly set "done":true on this final action. Accept it only
             // when the action really produced an observable screen change (or was a wait).
