@@ -10,6 +10,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -38,13 +39,15 @@ object WebSearch {
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
-        .dns { hostname ->
-            val resolved = Dns.SYSTEM.lookup(hostname)
-            if (resolved.isEmpty() || resolved.any { WebUrlPolicy.isPrivateAddress(it) }) {
-                throw java.net.UnknownHostException("blocked private address for $hostname")
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val resolved = Dns.SYSTEM.lookup(hostname)
+                if (resolved.isEmpty() || resolved.any { WebUrlPolicy.isPrivateAddress(it) }) {
+                    throw java.net.UnknownHostException("blocked private address for $hostname")
+                }
+                return resolved
             }
-            resolved
-        }
+        })
         .build()
 
     private fun sp(context: Context) =
