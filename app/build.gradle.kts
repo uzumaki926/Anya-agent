@@ -43,6 +43,14 @@ android {
             // library; on ARM64 hosts (Termux / ARM CI) it crashes before any test runs.
             // The BC provider is enough for these unit + Compose UI tests.
             it.systemProperty("robolectric.conscryptMode", "OFF")
+            // Robolectric downloads its android-all runtime jars on first use. Maven
+            // Central rate-limits shared CI runner IPs with HTTP 429, so use Google's
+            // official Maven Central mirror for those fetches.
+            it.systemProperty("robolectric.dependency.repo.id", "google-maven-central")
+            it.systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2"
+            )
         }
     }
 
