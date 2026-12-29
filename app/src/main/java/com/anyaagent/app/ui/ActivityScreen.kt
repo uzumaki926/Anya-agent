@@ -1,7 +1,8 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.GlassCard
+import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.theme.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,8 +30,8 @@ import com.anyaagent.app.service.RecentEvents
 import com.anyaagent.app.service.RecentNotifications
 
 /**
- * What Anya saw today: the calls and messages she logged, and the notifications that came
- * in. This is the same data the "report" command reads, shown so the user can check it.
+ * What Anya saw today: calls, messages and notifications. Improved card layout,
+ * clearer status colors, better spacing — same data, same features.
  */
 @Composable
 fun ActivityScreen(tick: Int) {
@@ -54,7 +55,7 @@ fun ActivityScreen(tick: Int) {
 
         if (events.isEmpty()) {
             item {
-                EmptyNote(
+                EmptyState(
                     title = "No calls or messages yet",
                     body = "When someone calls or a message arrives, it will be listed here."
                 )
@@ -66,43 +67,16 @@ fun ActivityScreen(tick: Int) {
 
         if (notes.isNotEmpty()) {
             item {
+                Spacer(Modifier.height(LocalSpacing.current.md))
                 Text(
                     "Recent notifications",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.xs)
+                    modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
                 )
             }
             items(notes) { note ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Column(Modifier.padding(LocalSpacing.current.sm)) {
-                        Text(
-                            text = note.title.ifBlank { note.pkg },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (note.text.isNotBlank()) {
-                            Text(
-                                text = note.text,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = note.pkg.substringAfterLast('.') + "  ·  " + ago(note.at),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                NotificationCard(note)
             }
         }
 
@@ -136,10 +110,12 @@ private fun EventCard(event: RecentEvents.Event) {
         "answered" -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Card(
+
+    GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.medium
+        shape = MaterialTheme.shapes.medium,
+        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     ) {
         Row(
             modifier = Modifier.padding(LocalSpacing.current.sm),
@@ -148,7 +124,8 @@ private fun EventCard(event: RecentEvents.Event) {
             Text(
                 text = if (isCall) "CALL" else "MSG",
                 style = MaterialTheme.typography.labelSmall,
-                color = accent
+                color = accent,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
             )
             Spacer(Modifier.width(LocalSpacing.current.sm))
             Column(Modifier.weight(1f)) {
@@ -175,5 +152,65 @@ private fun EventCard(event: RecentEvents.Event) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+private fun NotificationCard(note: RecentNotifications.Item) {
+    GlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    ) {
+        Column(Modifier.padding(LocalSpacing.current.sm)) {
+            Text(
+                text = note.title.ifBlank { note.pkg },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (note.text.isNotBlank()) {
+                Text(
+                    text = note.text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(LocalSpacing.current.xs))
+            Text(
+                text = note.pkg.substringAfterLast('.') + "  ·  " + ago(note.at),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, body: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = LocalSpacing.current.lg)
+            .align(Alignment.CenterHorizontally)
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Spacer(Modifier.height(LocalSpacing.current.xs))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** "2 min ago" / "3 h ago" / "24 Dec" — short enough for a one-line meta row. */
+fun ago(at: Long): String {
+    val diff = System.currentTimeMillis() - at
+    return when {
+        diff < 60_000L -> "just now"
+        diff < 3_600_000L -> "${diff / 60_000L} min ago"
+        diff < 86_400_000L -> "${diff / 3_600_000L} h ago"
+        else -> java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(at))
     }
 }

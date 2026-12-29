@@ -1,9 +1,14 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.GlassButton
+import com.anyaagent.app.ui.components.GlassChip
+import com.anyaagent.app.ui.components.GlassCard
+import com.anyaagent.app.ui.components.GlassSurface
+import com.anyaagent.app.ui.components.GlassTextButton
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.animation.animateContentSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,9 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,12 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.LinearGradient
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anyaagent.app.core.AnyaStatus
 import com.anyaagent.app.core.AppState
 import com.anyaagent.app.core.ChatMessage
+import com.anyaagent.app.core.Presets
 
 @Composable
 fun HomeScreen(
@@ -130,7 +135,17 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF050607),
+                        Color(0xFF0A0C0E),
+                        Color(0xFF050607)
+                    ),
+                    start = Alignment.TopCenter,
+                    end = Alignment.BottomCenter
+                )
+            )
             .imePadding()
     ) {
         AnyaTopBar(title = "Anya", subtitle = statusWord(status))
@@ -144,17 +159,18 @@ fun HomeScreen(
         }
 
         if (!online) {
-            androidx.compose.material3.Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                shape = MaterialTheme.shapes.small,
+            GlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = LocalSpacing.current.md)
+                    .padding(horizontal = LocalSpacing.current.md),
+                shape = MaterialTheme.shapes.medium,
+                fillColor = Color(0xFFEF4444).copy(alpha = 0.15f),
+                borderColor = Color(0xFFEF4444).copy(alpha = 0.4f)
             ) {
                 Text(
                     text = "Internet band hai — Anya tab tak jawab nahi de sakti.",
                     style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFF87171),
                     modifier = Modifier.padding(LocalSpacing.current.sm)
                 )
             }
@@ -172,8 +188,8 @@ fun HomeScreen(
 
         Text(
             text = caption.ifBlank { statusHint(status) },
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = if (status == AnyaStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (status == AnyaStatus.ERROR) Color(0xFFF87171) else GlassMuted,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
@@ -190,30 +206,36 @@ fun HomeScreen(
         ) {
             if (messages.isEmpty()) {
                 item {
-                    Text(
-                        text = "Speak or type — for example \"Open WhatsApp and message Riya that I am 10 minutes late\".",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = LocalSpacing.current.md)
-                    )
+                    GlassSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        fillColor = GlassFill.copy(alpha = 0.3f),
+                        borderEnabled = false
+                    ) {
+                        Text(
+                            text = "Speak or type — for example \"Open WhatsApp and message Riya that I am 10 minutes late\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = GlassMuted,
+                            modifier = Modifier.padding(top = LocalSpacing.current.md)
+                        )
+                    }
                 }
             }
             items(messages) { message -> MessageBubble(message) }
         }
 
         if (pending != null) {
-            Card(
+            GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(animationSpec = if (animationsEnabled(ctx)) Motion.medium() else androidx.compose.animation.core.tween(0))
-                    .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                    .animateContentSize(animationSpec = if (animationsEnabled(ctx)) GlassMotion.medium() else androidx.compose.animation.core.tween(0))
+                    .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)
             ) {
                 Column(Modifier.padding(LocalSpacing.current.sm)) {
                     Text(
                         text = "Next step: ${pending!!.action.describe()}",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GlassText
                     )
                     Row(
                         modifier = Modifier
@@ -221,14 +243,19 @@ fun HomeScreen(
                             .padding(top = LocalSpacing.current.sm),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = onCancelPending) {
-                            Text("Nahi", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        GlassTextButton(
+                            onClick = onCancelPending,
+                            label = { Text("Nahi", color = GlassMuted) }
                         }
                         Spacer(Modifier.width(LocalSpacing.current.sm))
-                        Button(onClick = {
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            onConfirm()
-                        }) { Text("Yes, go ahead") }
+                        GlassButton(
+                            onClick = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                onConfirm()
+                            },
+                            primary = true,
+                            label = { Text("Yes, go ahead") }
+                        )
                     }
                 }
             }
@@ -242,8 +269,8 @@ fun HomeScreen(
             ),
             horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
         ) {
-            items(com.anyaagent.app.core.Presets.all) { preset ->
-                androidx.compose.material3.FilterChip(
+            items(Presets.all) { preset ->
+                GlassChip(
                     selected = false,
                     onClick = { onSend(preset.command) },
                     label = { Text(preset.label, style = MaterialTheme.typography.labelLarge) }
@@ -261,23 +288,32 @@ fun HomeScreen(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Ask Anya…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                placeholder = { Text("Ask Anya…", color = GlassPlaceholder) },
                 shape = MaterialTheme.shapes.extraLarge,
-                maxLines = 4
+                maxLines = 4,
+                colors = androidx.compose.material3.TextFieldDefaults.colors(
+                    backgroundColor = GlassFill.copy(alpha = 0.6f),
+                    focusedIndicatorColor = GlassBorderFocused,
+                    unfocusedIndicatorColor = GlassBorder,
+                    cursorColor = GlassTeal40
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassText),
+                placeholderStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassPlaceholder)
             )
             Spacer(Modifier.width(LocalSpacing.current.sm))
             IconButton(
                 onClick = onListen,
                 modifier = Modifier
                     .size(Dimens.touchTarget)
-                    .background(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.shapes.extraLarge)
+                    .background(GlassFill.copy(alpha = 0.6f), MaterialTheme.shapes.extraLarge)
+                    .border(1.dp, GlassBorder, MaterialTheme.shapes.extraLarge)
             ) {
                 Icon(
                     painter = androidx.compose.ui.res.painterResource(
                         com.anyaagent.app.R.drawable.ic_mic
                     ),
                     contentDescription = "Speak",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = GlassTeal40
                 )
             }
             Spacer(Modifier.width(LocalSpacing.current.xs))
@@ -285,14 +321,15 @@ fun HomeScreen(
                 onClick = onLiveCall,
                 modifier = Modifier
                     .size(Dimens.touchTarget)
-                    .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraLarge)
+                    .background(GlassFill.copy(alpha = 0.6f), MaterialTheme.shapes.extraLarge)
+                    .border(1.dp, GlassBorder, MaterialTheme.shapes.extraLarge)
             ) {
                 Icon(
                     painter = androidx.compose.ui.res.painterResource(
                         com.anyaagent.app.R.drawable.ic_call
                     ),
                     contentDescription = "Live call",
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    tint = GlassViolet40
                 )
             }
             Spacer(Modifier.width(LocalSpacing.current.xs))
@@ -307,12 +344,12 @@ fun HomeScreen(
                 },
                 modifier = Modifier
                     .size(Dimens.touchTarget)
-                    .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.extraLarge)
+                    .background(GlassTeal40, MaterialTheme.shapes.extraLarge)
             ) {
                 Icon(
                     imageVector = Icons.Default.Send,
                     contentDescription = "Send",
-                    tint = MaterialTheme.colorScheme.onPrimary
+                    tint = Color(0xFF000000)
                 )
             }
         }
@@ -326,20 +363,26 @@ private fun MessageBubble(message: ChatMessage) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start
     ) {
-        Surface(
-            color = when {
-                fromUser -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                message.error -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-                else -> MaterialTheme.colorScheme.surfaceContainer
-            },
+        GlassSurface(
+            modifier = Modifier.fillMaxWidth(0.88f),
             shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth(0.86f)
+            fillColor = when {
+                fromUser -> GlassTeal40.copy(alpha = 0.12f)
+                message.error -> Color(0xFFEF4444).copy(alpha = 0.12f)
+                else -> GlassFill.copy(alpha = 0.5f)
+            },
+            borderColor = when {
+                fromUser -> GlassBorderFocused.copy(alpha = 0.5f)
+                message.error -> Color(0xFFEF4444).copy(alpha = 0.5f)
+                else -> GlassBorder.copy(alpha = 0.3f)
+            },
+            borderEnabled = true
         ) {
             Box(Modifier.padding(horizontal = LocalSpacing.current.sm, vertical = LocalSpacing.current.sm)) {
                 Text(
                     text = message.text,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                    color = if (message.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (message.error) Color(0xFFF87171) else GlassText
                 )
             }
         }

@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.GlassTextButton
+import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.theme.*
 import android.content.Context
 import android.content.Intent
@@ -224,21 +226,44 @@ fun PermissionsScreen(onBack: () -> Unit) {
 
 @Composable
 private fun PermissionRow(label: String, why: String, granted: Boolean, onAsk: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = MaterialTheme.colorScheme.onSurface)
-            Text(why, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = LocalSpacing.current.xs),
+        shape = MaterialTheme.shapes.medium,
+        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        borderColor = if (granted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(LocalSpacing.current.sm)
+        ) {
             Text(
-                if (granted) "Granted" else "Not granted",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                if (granted) "✓" else "○",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = LocalSpacing.current.sm)
             )
-        }
-        if (!granted) {
-            TextButton(
-                onClick = onAsk,
-                modifier = Modifier.heightIn(min = Dimens.touchTarget)
-            ) { Text("Allow") }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(label, color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(why, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (granted) "Granted" else "Not granted",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (!granted) {
+                GlassTextButton(
+                    onClick = onAsk,
+                    modifier = Modifier.heightIn(min = Dimens.touchTarget),
+                    label = { Text("Allow") }
+                )
+            }
         }
     }
 }

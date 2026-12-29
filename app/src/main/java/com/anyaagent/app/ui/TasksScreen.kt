@@ -1,5 +1,6 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,16 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,8 +30,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Every task Anya has run, newest first, and the recipes she learned from the ones the
- * user marked as working. Read-only: nothing here starts a task, it only shows history.
+ * Every task Anya has run, newest first, and learned recipes. Improved card layout and
+ * status indicators — read-only, nothing here starts a task, all features unchanged.
  */
 @Composable
 fun TasksScreen(tick: Int) {
@@ -58,7 +55,7 @@ fun TasksScreen(tick: Int) {
 
         if (tabs.isEmpty()) {
             item {
-                EmptyNote(
+                EmptyState(
                     title = "No tasks yet",
                     body = "Ask Anya something from Home — \"WhatsApp par Riya ko message bhejo\" — and it will show up here."
                 )
@@ -69,18 +66,20 @@ fun TasksScreen(tick: Int) {
 
         if (recipes.isNotEmpty()) {
             item {
+                Spacer(Modifier.height(LocalSpacing.current.md))
                 Text(
                     "What Anya learned",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.xs)
+                    modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
                 )
             }
             items(recipes) { recipe ->
-                Card(
+                GlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    shape = MaterialTheme.shapes.medium
+                    shape = MaterialTheme.shapes.medium,
+                    fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 ) {
                     Row(
                         modifier = Modifier.padding(LocalSpacing.current.sm),
@@ -129,10 +128,11 @@ private fun TaskCard(tab: TaskTabs.Tab) {
         "not done" -> "Not done"
         else -> "Still open"
     }
-    Card(
+    GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.medium
+        shape = MaterialTheme.shapes.medium,
+        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        borderColor = statusColor.copy(alpha = 0.4f)
     ) {
         Column(Modifier.padding(LocalSpacing.current.sm)) {
             Text(
@@ -174,7 +174,7 @@ private fun TaskCard(tab: TaskTabs.Tab) {
 }
 
 @Composable
-fun EmptyNote(title: String, body: String) {
+fun EmptyState(title: String, body: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()

@@ -356,7 +356,7 @@ class MainActivity : ComponentActivity() {
                     modifier = androidx.compose.ui.Modifier.fillMaxSize()
                 ) {
                     androidx.compose.material3.NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f)
                     ) {
                         tabs.forEach { (id, label, icon) ->
                             androidx.compose.material3.NavigationRailItem(
@@ -373,9 +373,14 @@ class MainActivity : ComponentActivity() {
                                 label = {
                                     androidx.compose.material3.Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelSmall
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (tab == id) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
+                                },
+                                colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                )
                             )
                         }
                     }

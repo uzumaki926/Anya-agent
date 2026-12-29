@@ -93,18 +93,32 @@ fun AnyaAvatar(
         val cy = h / 2f
         val r = min(w, h) / 2f * breathe
 
-        // soft glow behind the head
+        // soft multi-layer glow behind the head
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(accent.copy(alpha = 0.26f), Color.Transparent),
+                colors = listOf(accent.copy(alpha = 0.30f), Color.Transparent),
                 center = Offset(cx, cy),
-                radius = r
+                radius = r * 1.15f
             ),
-            radius = r,
+            radius = r * 1.15f,
             center = Offset(cx, cy)
         )
 
-        // halo ring, brighter while she listens
+        // outer frosted halo (glass rim)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.10f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = r * 0.94f
+            ),
+            radius = r * 0.94f,
+            center = Offset(cx, cy)
+        )
+
+        // halo rings, brighter while she listens
         val ringAlpha = when (status) {
             AnyaStatus.LISTENING -> 0.35f + 0.45f * pulse
             AnyaStatus.THINKING -> 0.45f
@@ -115,6 +129,12 @@ fun AnyaAvatar(
             radius = r * 0.86f,
             center = Offset(cx, cy),
             style = Stroke(width = r * 0.012f)
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.12f),
+            radius = r * 0.92f,
+            center = Offset(cx, cy),
+            style = Stroke(width = r * 0.006f)
         )
 
         // hair

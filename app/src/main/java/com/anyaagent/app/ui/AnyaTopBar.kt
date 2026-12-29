@@ -16,9 +16,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 
 /**
- * The one screen header every screen uses (Material 3 TopAppBar), so the title height,
- * back button and insets are the same everywhere. Insets are zero because the Scaffold
- * in MainActivity already applies the window insets.
+ * The one screen header every screen uses. Clean transparent glass surface so the
+ * background flows through; title hierarchy and back button stay consistent.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,8 +58,8 @@ fun AnyaTopBar(
         actions = actions,
         windowInsets = WindowInsets(0.dp),
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.background
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent
         )
     )
 }

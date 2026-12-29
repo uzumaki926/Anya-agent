@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.GlassButton
+import com.anyaagent.app.ui.components.GlassCard
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
@@ -67,7 +69,7 @@ fun OnboardingScreen(
         )
         Text(
             text = "I am Anya",
-            style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -76,7 +78,7 @@ fun OnboardingScreen(
         )
         Text(
             text = "I live on your phone. Tell me what to do — I read the screen and tap, type and scroll myself. Runs on free-tier APIs.",
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -148,19 +150,17 @@ fun OnboardingScreen(
         )
 
         Spacer(Modifier.height(LocalSpacing.current.md))
-        Button(
+        GlassButton(
             onClick = onFinish,
             enabled = ready,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Dimens.ctaHeight),
-            shape = MaterialTheme.shapes.extraLarge
-        ) {
-            Text(if (ready) "Shuru karo" else "Pehle Screen Control on karo")
-        }
+            label = { Text(if (ready) "Shuru karo" else "Pehle Screen Control on karo") }
+        )
         Text(
             text = "Privacy: password fields, banking/UPI apps and OTPs never reach the model.",
-            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier
@@ -179,24 +179,23 @@ private fun StepCard(
     actionLabel: String,
     onAction: () -> Unit
 ) {
-    Card(
+    GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.large
+        elevated = false
     ) {
         Column(Modifier.padding(LocalSpacing.current.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (done) "✓" else "$number",
-                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.width(LocalSpacing.current.sm))
                 Text(
                     text = title,
-                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -206,7 +205,7 @@ private fun StepCard(
             }
             Text(
                 text = body,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

@@ -5,15 +5,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
 /**
- * Anya's theme: dark only, brand seed #00D2A0, dynamic colour off.
- * Colour, type, shape and spacing all come from the token files next to this one.
+ * Anya Glass Theme — dark only, frosted glass surfaces with teal glow.
+ * Brand seed #00D2A0 (teal). Every surface is translucent with a 1px hairline border.
+ * All existing features unchanged — only visuals.
  */
 @Composable
 fun AnyaTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = AnyaDarkColors,
-        typography = AnyaTypography,
-        shapes = AnyaShapes
+        colorScheme = GlassColorScheme,
+        typography = GlassTypography,
+        shapes = GlassShapes
     ) {
         CompositionLocalProvider(LocalSpacing provides Spacing(), content = content)
     }

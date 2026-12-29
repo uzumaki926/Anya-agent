@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.GlassButton
+import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -147,16 +149,26 @@ private fun Body(text: String) {
 
 @Composable
 private fun Perm(name: String, why: String) {
-    Text(
-        text = name,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-        fontWeight = FontWeight.SemiBold
-    )
-    Text(
-        text = why,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = LocalSpacing.current.sm)
-    )
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = LocalSpacing.current.xs),
+        shape = MaterialTheme.shapes.small,
+        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    ) {
+        Column(Modifier.padding(LocalSpacing.current.sm)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = why,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
