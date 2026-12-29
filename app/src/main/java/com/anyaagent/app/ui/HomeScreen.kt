@@ -299,8 +299,7 @@ fun HomeScreen(
                     unfocusedIndicatorColor = GlassBorder,
                     cursorColor = GlassTeal40
                 ),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassText),
-                placeholderStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassPlaceholder)
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassText)
             )
             Spacer(Modifier.width(LocalSpacing.current.sm))
             IconButton(
