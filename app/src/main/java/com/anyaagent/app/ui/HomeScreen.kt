@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -142,8 +143,8 @@ fun HomeScreen(
                         Color(0xFF0A0C0E),
                         Color(0xFF050607)
                     ),
-                    start = Alignment.TopCenter,
-                    end = Alignment.BottomCenter
+                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                    end = androidx.compose.ui.geometry.Offset(0f, 1400f)
                 )
             )
             .imePadding()
@@ -246,7 +247,7 @@ fun HomeScreen(
                         GlassTextButton(
                             onClick = onCancelPending,
                             label = { Text("Nahi", color = GlassMuted) }
-                        }
+                        )
                         Spacer(Modifier.width(LocalSpacing.current.sm))
                         GlassButton(
                             onClick = {

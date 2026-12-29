@@ -3,6 +3,7 @@ package com.anyaagent.app.ui
 import com.anyaagent.app.ui.components.GlassButton
 import com.anyaagent.app.ui.components.GlassCard
 import com.anyaagent.app.ui.components.GlassSurface
+import com.anyaagent.app.ui.components.GlassTextButton
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +29,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -326,7 +328,7 @@ fun SettingsScreen(
                             val file = com.anyaagent.app.core.Backup.exportFile(ctx, backupPass)
                             com.anyaagent.app.core.Backup.share(ctx, file)
                             "Backup file bana di — share karke kahin bhi rakh lo."
-                        }.getOrElse { "Backup nahi bana: ${it.message}" }
+                        ).getOrElse { "Backup nahi bana: ${it.message}" }
                     },
                     label = { Text("Backup banao") }
                 )

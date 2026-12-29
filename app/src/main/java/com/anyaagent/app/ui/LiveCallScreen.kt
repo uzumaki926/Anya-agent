@@ -86,8 +86,8 @@ fun LiveCallScreen(
                 Color(0xFF0A0C0E),
                 Color(0xFF050607)
             ),
-            start = Alignment.TopCenter,
-            end = Alignment.BottomCenter
+            start = androidx.compose.ui.geometry.Offset(0f, 0f),
+            end = androidx.compose.ui.geometry.Offset(0f, 1400f)
         )
     }
 
@@ -216,7 +216,7 @@ fun LiveCallScreen(
                             GlassTextButton(
                                 onClick = onCancelPending,
                                 label = { Text("Nahi", color = GlassMuted) }
-                            }
+                            )
                             GlassButton(
                                 onClick = onConfirm,
                                 primary = true,

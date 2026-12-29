@@ -1,8 +1,8 @@
 package com.anyaagent.app.ui
 
-import com.anyaagent.app.ui.components.GlassCard
 import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.theme.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -190,27 +189,3 @@ private fun NotificationCard(note: RecentNotifications.Item) {
     }
 }
 
-@Composable
-private fun EmptyState(title: String, body: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = LocalSpacing.current.lg)
-            .align(Alignment.CenterHorizontally)
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        Spacer(Modifier.height(LocalSpacing.current.xs))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** "2 min ago" / "3 h ago" / "24 Dec" — short enough for a one-line meta row. */
-fun ago(at: Long): String {
-    val diff = System.currentTimeMillis() - at
-    return when {
-        diff < 60_000L -> "just now"
-        diff < 3_600_000L -> "${diff / 60_000L} min ago"
-        diff < 86_400_000L -> "${diff / 3_600_000L} h ago"
-        else -> java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(at))
-    }
-}
