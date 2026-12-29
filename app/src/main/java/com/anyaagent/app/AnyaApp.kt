@@ -24,6 +24,7 @@ class AnyaApp : Application() {
         router = ModelRouter(prefs, secure)
         com.anyaagent.app.service.RecentEvents.init(this)
         com.anyaagent.app.core.AppCatalog.refresh(this)
+        com.anyaagent.app.core.ReminderStore.rescheduleAll(this)
         createChannels()
     }
 

@@ -147,7 +147,9 @@ object Policy {
             is com.anyaagent.app.agent.AgentAction.Tap -> snapshot.nodes.getOrNull(action.index)?.text
             is com.anyaagent.app.agent.AgentAction.LongPress -> snapshot.nodes.getOrNull(action.index)?.text
             is com.anyaagent.app.agent.AgentAction.TapLabel -> action.label
+            is com.anyaagent.app.agent.AgentAction.TapListItem -> action.kind
             is com.anyaagent.app.agent.AgentAction.TypeLabel -> action.label
+            is com.anyaagent.app.agent.AgentAction.TypeAndSubmitLabel -> action.label
             is com.anyaagent.app.agent.AgentAction.SmsSend -> "send"
             is com.anyaagent.app.agent.AgentAction.WaSend -> "send"
             is com.anyaagent.app.agent.AgentAction.WaReply -> "send"

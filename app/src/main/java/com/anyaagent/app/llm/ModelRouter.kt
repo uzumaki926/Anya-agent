@@ -110,6 +110,18 @@ class ModelRouter(
                     if (index > 0) prefs.setModel(provider.id, model)
                     return reply
                 } catch (e: LlmException) {
+                    // Text-only models (e.g. DeepSeek/Groq text models) reject image_url with 400.
+                    // Retry the same model with the text UI tree + OCR instead of burning the provider.
+                    if (image != null && e.failure == LlmFailure.BAD_RESPONSE) {
+                        val textFallback = runCatching {
+                            provider.chat(model, system, turns, null)
+                        }.getOrNull()
+                        if (textFallback != null) {
+                            prefs.bumpRequestCount(provider.id, today())
+                            failStreak.remove(provider.id)
+                            return textFallback
+                        }
+                    }
                     failures += "${provider.label} ($model): ${e.message}"
                     if (e.failure == LlmFailure.RATE_LIMIT || e.failure == LlmFailure.MODEL_MISSING) {
                         // This model is spent — try the next free model on the same key.

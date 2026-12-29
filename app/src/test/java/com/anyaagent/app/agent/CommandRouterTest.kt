@@ -133,4 +133,20 @@ class CommandRouterTest {
         assertTrue(CommandRouter.isChitChat("hello"))
         assertTrue(!CommandRouter.isChitChat("which app is this"))
     }
+
+    @Test
+    fun remindersAndContactMessagesRouteCleanly() {
+        val rem = local("remind me in 10 minutes to take medicine")
+        assertTrue(rem is Intent.SetReminder)
+        assertEquals(Intent.ListReminders, local("show my reminders"))
+
+        val msg = local("ratan ko whatsapp par message bhejo ki main 10 min late hoon")
+        assertEquals(Intent.Message("ratan", "main 10 min late hoon", whatsapp = true), msg)
+
+        // Do not split "call X aur bolo ki Y" into separate commands.
+        assertEquals(
+            listOf("satyam ko call karo aur bolo ki main aa raha hoon"),
+            CommandRouter.splitCompound("satyam ko call karo aur bolo ki main aa raha hoon")
+        )
+    }
 }

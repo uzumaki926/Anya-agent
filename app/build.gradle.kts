@@ -1,3 +1,6 @@
+import java.net.InetSocketAddress
+import java.net.Socket
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -109,4 +112,24 @@ dependencies {
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.8.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.8.2")
+}
+
+
+// Termux devices may route dependency downloads through a local proxy. Only configure
+// it when that proxy is actually listening, so offline builds do not fail on a dead port.
+if (System.getenv("CI") != "true" && System.getenv("TERMUX_VERSION") != null) {
+    val proxyOpen = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", 3128), 250)
+            true
+        }
+    }.getOrDefault(false)
+    if (proxyOpen) {
+        tasks.withType<Test>().configureEach {
+            systemProperty("http.proxyHost", "127.0.0.1")
+            systemProperty("http.proxyPort", "3128")
+            systemProperty("https.proxyHost", "127.0.0.1")
+            systemProperty("https.proxyPort", "3128")
+        }
+    }
 }

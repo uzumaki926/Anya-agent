@@ -12,7 +12,7 @@ import com.anyaagent.app.llm.LlmTurn
 object Conversation {
 
     /** How many messages (user + Anya) go with a prompt. */
-    const val KEEP = 8
+    const val KEEP = 10
 
     /** History turns, oldest first, not including the message being handled now. */
     fun turns(limit: Int = KEEP): List<LlmTurn> {
@@ -22,6 +22,17 @@ object Conversation {
         // prompt is built), so it is not sent twice.
         val list = if (all.last().fromUser) all.dropLast(1) else all
         return list.takeLast(limit).map { m -> LlmTurn(fromUser = m.fromUser, text = m.text) }
+    }
+
+    /** Older conversation lines outside the active [KEEP] window, compressed into one brief line. */
+    fun earlierSummary(limit: Int = KEEP): String {
+        val all = AppState.messages.value
+        val list = if (all.isNotEmpty() && all.last().fromUser) all.dropLast(1) else all
+        if (list.size <= limit) return ""
+        val older = list.dropLast(limit).takeLast(6)
+        return older.joinToString(" | ") { m ->
+            (if (m.fromUser) "U" else "A") + ": " + m.text.replace("\n", " ").take(55)
+        }
     }
 
     /** The last thing the user said that is not the current message. */
@@ -44,7 +55,9 @@ object Conversation {
             )
             append(". ")
         }
-        if (userNote.isNotBlank()) append("about the user: ").append(userNote.take(120)).append(". ")
+        if (userNote.isNotBlank()) append("about the user: ").append(userNote.take(360)).append(". ")
+        val earlier = earlierSummary()
+        if (earlier.isNotBlank()) append("earlier: ").append(earlier.take(220)).append(". ")
         if (LastResult.hasList()) {
             append("result list on screen: yes, last tapped row ").append(LastResult.lastTapped() + 1)
             append(". ")

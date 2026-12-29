@@ -110,7 +110,7 @@ jobs:
               emit_safe_warning "empty_keystore"
             else
               BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-              if ! "$BUILD_TOOLS/zipalign" -f -p 4 -P 16 "$UNSIGNED_REL" "$ALIGNED_APK" 2>"$SIGN_ERR"; then
+              if ! "$BUILD_TOOLS/zipalign" -f -P 16 4 "$UNSIGNED_REL" "$ALIGNED_APK" 2>"$SIGN_ERR"; then
                 emit_safe_warning "zipalign"
               else
                 SIGN_ATTEMPT_OK=0

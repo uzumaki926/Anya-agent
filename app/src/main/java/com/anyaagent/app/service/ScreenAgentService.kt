@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
 class ScreenAgentService : AccessibilityService() {
 
     private var lastNodes: List<UiNode> = emptyList()
+    private val snapshotCounter = java.util.concurrent.atomic.AtomicLong(0L)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -236,7 +237,20 @@ class ScreenAgentService : AccessibilityService() {
             runCatching { collect(root, mutableListOf(), 0, collected) }
         }
         lastNodes = collected
-        return ScreenSnapshot(pkg, label, collected, null, screenWidth, screenHeight)
+        val ver = snapshotCounter.incrementAndGet()
+        val kbd = runCatching {
+            windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        }.getOrDefault(false)
+        return ScreenSnapshot(
+            packageName = pkg,
+            appLabel = label,
+            nodes = collected,
+            blockedReason = null,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            version = ver,
+            keyboardOpen = kbd
+        )
     }
 
     private fun collect(
@@ -265,7 +279,10 @@ class ScreenAgentService : AccessibilityService() {
                     clickable = node.isClickable,
                     scrollable = node.isScrollable,
                     bounds = bounds,
-                    sensitive = sensitive
+                    sensitive = sensitive,
+                    focused = node.isFocused,
+                    selected = node.isSelected,
+                    checked = if (node.isCheckable) node.isChecked else null
                 )
             )
         }
@@ -413,24 +430,113 @@ class ScreenAgentService : AccessibilityService() {
         return gesture(bounds.centerX(), bounds.centerY(), bounds.centerX(), bounds.centerY(), 700)
     }
 
+    /**
+     * Rox-style verified text entry:
+     *  1. Try ACTION_SET_TEXT and verify the node actually contains the text.
+     *  2. If that fails (common on WebViews/Compose/Instagram), tap to focus and paste via
+     *     ClipboardManager, then restore the user's previous clipboard.
+     */
     fun typeInto(index: Int, text: String): Boolean {
-        val node = nodeAt(index) ?: return false
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val args = Bundle()
-        args.putCharSequence(
-            AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-            text
-        )
-        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
-        // The stored centre may be stale; resolve the node again and tap where it is now.
         val ref = lastNodes.getOrNull(index) ?: return false
-        val current = resolve(ref) ?: return false
+        var node = resolve(ref) ?: return false
+        if (trySetTextAndVerify(node, text)) return true
+
+        // Tap to focus and retry ACTION_SET_TEXT once
         val bounds = Rect()
-        current.getBoundsInScreen(bounds)
-        tapPoint(bounds.centerX(), bounds.centerY())
-        Thread.sleep(250)
-        val fresh = nodeAt(index) ?: return false
-        return fresh.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        runCatching { node.getBoundsInScreen(bounds) }
+        val cx = if (bounds.width() > 0) bounds.centerX() else ref.centerX
+        val cy = if (bounds.height() > 0) bounds.centerY() else ref.centerY
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        tapPoint(cx, cy)
+        Thread.sleep(180)
+        node = resolve(ref) ?: node
+        if (trySetTextAndVerify(node, text)) return true
+
+        // Clipboard paste fallback (restoring the previous clip afterwards)
+        return tryClipboardPaste(node, text)
+    }
+
+    private fun trySetTextAndVerify(node: AccessibilityNodeInfo, text: String): Boolean {
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val ok = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+            .getOrDefault(false)
+        if (!ok) return false
+        if (text.isEmpty()) return true
+        Thread.sleep(60)
+        runCatching { node.refresh() }
+        val current = runCatching { node.text?.toString().orEmpty() }.getOrDefault("")
+        // Many fields append cursor/hint or keep text; verify match if field exposes text.
+        return current.isEmpty() || current.contains(text) || current.equals(text, ignoreCase = true)
+    }
+
+    private fun tryClipboardPaste(node: AccessibilityNodeInfo, text: String): Boolean {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return false
+        var previousClip: android.content.ClipData? = null
+        val latch = CountDownLatch(1)
+        mainExecutor.execute {
+            runCatching {
+                previousClip = cm.primaryClip
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("", text))
+            }
+            latch.countDown()
+        }
+        latch.await(1, TimeUnit.SECONDS)
+        val pasted = runCatching {
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }.getOrDefault(false)
+        mainExecutor.execute {
+            runCatching {
+                if (previousClip != null) cm.setPrimaryClip(previousClip!!)
+                else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
+            }
+        }
+        return pasted
+    }
+
+    /** Types into [index], waits briefly, then submits with IME Enter or visible Search/Go button. */
+    fun typeAndSubmit(index: Int, text: String): Boolean {
+        if (!typeInto(index, text)) return false
+        Thread.sleep(80)
+        return pressEnter() || tapSearchOrGoButton()
+    }
+
+    fun typeAndSubmitLabel(label: String, text: String): Boolean {
+        if (!typeLabel(label, text)) return false
+        Thread.sleep(80)
+        return pressEnter() || tapSearchOrGoButton()
+    }
+
+    /** Andee-style 4x6 grid tap: "A1" (top-left) .. "D6" (bottom-right). */
+    fun tapGrid(cell: String): Boolean {
+        val clean = cell.trim().uppercase()
+        if (clean.length !in 2..3) return false
+        val col = clean[0] - 'A'
+        val row = clean.substring(1).toIntOrNull()?.minus(1) ?: return false
+        if (col !in 0..3 || row !in 0..5) return false
+        val (w, h) = displaySize()
+        val x = ((col + 0.5f) / 4f * w).toInt().coerceIn(1, w - 1)
+        val y = ((row + 0.5f) / 6f * h).toInt().coerceIn(1, h - 1)
+        return tapPoint(x, y)
+    }
+
+    /** 1-indexed list item tap (generalized from YouTube/search/chat lists). */
+    fun tapListItem(index: Int, kind: String = ""): Boolean {
+        if (index < 1) return false
+        // Prefer Rox-style result rows when present, otherwise clickable rows in the middle area.
+        if (tapResult(index - 1)) return true
+        val nodes = runCatching { snapshot().nodes }.getOrDefault(emptyList())
+        val (_, h) = displaySize()
+        val rows = nodes.filter { n ->
+            n.clickable && n.text.isNotBlank() &&
+                n.bounds.top > h * 0.14 && n.bounds.bottom < h * 0.88 &&
+                (kind.isBlank() || n.text.lowercase().contains(kind.lowercase()))
+        }.sortedBy { it.centerY }
+        val target = rows.getOrNull(index - 1) ?: return false
+        return tapNode(target.index)
     }
 
     fun tapPoint(x: Int, y: Int): Boolean = gesture(x, y, x, y, 80)
@@ -670,8 +776,41 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     fun pressEnter(): Boolean {
-        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        return focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null &&
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** Rox-style safe Search/Go button tap (explicitly excludes Pay/Send/Buy/Upgrade). */
+    private fun tapSearchOrGoButton(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val forbidden = listOf("send", "post", "submit", "pay", "confirm", "buy", "checkout", "upgrade", "premium")
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 250) {
+            val node = queue.removeFirst()
+            visited++
+            val label = (node.text?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty())
+                .trim().lowercase()
+            if ((label == "search" || label == "go" || label == "search button" || label == "go button") &&
+                forbidden.none { label.contains(it) }
+            ) {
+                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.width() > 0 && rect.height() > 0) return tapPoint(rect.centerX(), rect.centerY())
+            }
+            val count = runCatching { node.childCount }.getOrDefault(0)
+            for (i in 0 until count) {
+                runCatching { node.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
+        }
+        return false
     }
 
     fun openApp(name: String): Boolean {
@@ -868,6 +1007,36 @@ class ScreenAgentService : AccessibilityService() {
                 }
                 out
             }.getOrDefault(scaled)
+        } else if (nodes.isEmpty()) {
+            // Andee-style 4x6 coordinate grid overlay when accessibility tree is empty.
+            runCatching {
+                val out = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                val canvas = android.graphics.Canvas(out)
+                val linePaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.argb(130, 0, 210, 160)
+                    strokeWidth = 2f
+                }
+                val textPaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.WHITE
+                    textSize = 24f
+                    isAntiAlias = true
+                    isFakeBoldText = true
+                    setShadowLayer(3f, 0f, 0f, android.graphics.Color.BLACK)
+                }
+                val cols = 4
+                val rows = 6
+                val cw = out.width.toFloat() / cols
+                val ch = out.height.toFloat() / rows
+                for (c in 1 until cols) canvas.drawLine(c * cw, 0f, c * cw, out.height.toFloat(), linePaint)
+                for (r in 1 until rows) canvas.drawLine(0f, r * ch, out.width.toFloat(), r * ch, linePaint)
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        val cell = "${('A' + c)}${r + 1}"
+                        canvas.drawText(cell, c * cw + 10f, r * ch + 28f, textPaint)
+                    }
+                }
+                out
+            }.getOrDefault(scaled)
         } else {
             scaled
         }
@@ -880,7 +1049,7 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     companion object {
-        private const val MAX_NODES = 70
+        private const val MAX_NODES = 90
         private const val MAX_DEPTH = 30
 
         /** Last time Android told us the screen changed; used for event-driven settling. */
