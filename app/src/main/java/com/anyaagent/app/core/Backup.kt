@@ -112,14 +112,22 @@ object Backup {
     fun applyJson(context: Context, jsonText: String): String {
         val json = JSONObject(jsonText)
         val prefs = Prefs(context)
-        prefs.userNote = json.optString("userNote", prefs.userNote)
-        prefs.providerOrder = json.optString("providerOrder", prefs.providerOrder)
+        // Imported data is still untrusted input: validate ids and sanitize every
+        // string that will later be injected into prompts or used as a prefs key.
+        prefs.userNote = MemoryGuard.sanitizeNote(json.optString("userNote", prefs.userNote))
+        val allowedProviders = ProviderIds.all.toSet()
+        val order = json.optString("providerOrder", prefs.providerOrder)
+            .split(',').map { it.trim() }.filter { it in allowedProviders }.distinct()
+        if (order.isNotEmpty()) prefs.providerOrder = order.joinToString(",")
         if (json.has("visionEnabled")) prefs.visionEnabled = json.optBoolean("visionEnabled")
         if (json.has("confirmBeforeSend")) prefs.confirmBeforeSend = json.optBoolean("confirmBeforeSend")
         if (json.has("speakReplies")) prefs.speakReplies = json.optBoolean("speakReplies")
         if (json.has("overlayBubble")) prefs.overlayBubble = json.optBoolean("overlayBubble")
         if (json.has("strictPrivacy")) prefs.strictPrivacy = json.optBoolean("strictPrivacy")
-        if (json.has("ttsProvider")) prefs.ttsProvider = json.optString("ttsProvider")
+        if (json.has("ttsProvider")) {
+            val tts = json.optString("ttsProvider").trim().lowercase()
+            if (tts in setOf("system", "voicerss", "google", "elevenlabs")) prefs.ttsProvider = tts
+        }
         if (json.has("maxSteps")) prefs.maxSteps = json.optInt("maxSteps", prefs.maxSteps)
         if (json.has("taskTokenBudget")) prefs.taskTokenBudget = json.optInt("taskTokenBudget", prefs.taskTokenBudget)
         if (json.has("taskTimeLimitSeconds")) prefs.taskTimeLimitSeconds =
@@ -128,32 +136,45 @@ object Backup {
         json.optJSONArray("providers")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id")
-                if (id.isBlank()) continue
+                val id = o.optString("id").trim()
+                if (id !in allowedProviders) continue
                 prefs.setEnabled(id, o.optBoolean("enabled", prefs.enabled(id)))
-                prefs.setModel(id, o.optString("model", prefs.model(id)))
+                prefs.setModel(id, o.optString("model", prefs.model(id)).trim().take(120))
             }
         }
 
         val recipes = mutableListOf<Recipe>()
         json.optJSONArray("recipes")?.let { arr ->
-            for (i in 0 until arr.length()) {
+            for (i in 0 until minOf(arr.length(), 100)) {
                 val o = arr.optJSONObject(i) ?: continue
+                val goal = cleanText(o.optString("goal"), 300)
+                if (goal.isBlank()) continue
                 val actions = o.optJSONArray("actions") ?: JSONArray()
                 val plan = o.optJSONArray("plan") ?: JSONArray()
                 recipes += Recipe(
-                    goal = o.optString("goal"),
-                    actions = (0 until actions.length()).mapNotNull { actions.optString(it).ifBlank { null } },
+                    goal = goal,
+                    actions = (0 until minOf(actions.length(), 12)).mapNotNull {
+                        cleanText(actions.optString(it), 200).ifBlank { null }
+                    },
                     ok = o.optBoolean("ok", false),
-                    note = o.optString("note"),
-                    at = o.optLong("at"),
-                    plan = (0 until plan.length()).mapNotNull { plan.optString(it).ifBlank { null } }
+                    note = cleanText(o.optString("note"), 160),
+                    at = o.optLong("at").takeIf { it > 0 } ?: System.currentTimeMillis(),
+                    plan = (0 until minOf(plan.length(), 8)).mapNotNull {
+                        cleanText(plan.optString(it), 300).ifBlank { null }
+                    }
                 )
             }
         }
-        if (recipes.isNotEmpty()) RecipeStore(context).replaceAll(recipes)
+        if (recipes.isNotEmpty()) RecipeStore(context).replaceAll(recipes.take(50))
         return "Backup lag gaya — ${recipes.size} recipe."
     }
+
+    /** Strips control chars and clamps imported text to a safe length. */
+    private fun cleanText(raw: String, max: Int): String = raw
+        .replace(Regex("[\\u0000-\\u001F\\u007F]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(max)
 
     /** Writes the encrypted backup into the share cache and returns the file. */
     fun exportFile(context: Context, passphrase: String): File {

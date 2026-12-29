@@ -155,7 +155,8 @@ object Prompts {
     /** Adds the remembered "About you" facts to a chat-style system prompt. */
     fun withUserMemory(system: String, note: String?): String =
         if (note.isNullOrBlank()) system
-        else system.trimEnd() + "\n\nABOUT THE USER (remembered; use when relevant): " + note.trim().take(800)
+        else system.trimEnd() + "\n\nABOUT THE USER (remembered; use when relevant): " +
+            ContextManager.sanitizeUntrusted(note.trim(), 800)
 
     /**
      * The fast decision call: one word back, asked only after repeated failures.

@@ -3,12 +3,14 @@ package com.anyaagent.app.agent
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -20,10 +22,29 @@ import java.util.concurrent.TimeUnit
 object WebSearch {
 
     private const val TTL = 6 * 60 * 60 * 1000L
+    private const val MAX_PAGE_BYTES = 200_000
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Page fetcher: HTTPS only, no automatic redirects (each hop is re-checked),
+     * and DNS answers pointing at loopback/private/link-local ranges are refused.
+     */
+    private val pageClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .dns { hostname ->
+            val resolved = Dns.SYSTEM.lookup(hostname)
+            if (resolved.isEmpty() || resolved.any { WebUrlPolicy.isPrivateAddress(it) }) {
+                throw java.net.UnknownHostException("blocked private address for $hostname")
+            }
+            resolved
+        }
         .build()
 
     private fun sp(context: Context) =
@@ -92,27 +113,69 @@ object WebSearch {
     /** Reads a page (a GitHub repo's README when it is a repo link) and returns sanitized text. */
     suspend fun fetchPage(url: String): String? = withContext(Dispatchers.IO) {
         runCatching {
-            if (!url.startsWith("https://") && !url.startsWith("http://")) return@runCatching null
-            val repo = Regex("github\\.com/([^/]+)/([^/#?]+)").find(url)
+            if (!WebUrlPolicy.isSafeFetchUrl(url)) return@runCatching null
+            val repo = githubRepo(url)
             val target = if (repo != null) {
-                "https://api.github.com/repos/${repo.groupValues[1]}/${repo.groupValues[2]}/readme"
-            } else url
-            val request = Request.Builder()
-                .url(target)
+                "https://api.github.com/repos/${repo.first}/${repo.second}/readme"
+            } else {
+                url.trim()
+            }
+            if (!WebUrlPolicy.isSafeFetchUrl(target)) return@runCatching null
+
+            fun requestFor(u: String) = Request.Builder()
+                .url(u)
                 .header("Accept", if (repo != null) "application/vnd.github.raw" else "text/html")
                 .header("User-Agent", "AnyaAgent")
                 .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val body = response.body?.string().orEmpty().take(40_000)
-                val text = if (repo != null) body else body
-                    .replace(Regex("<script[\\s\\S]*?</script>"), " ")
-                    .replace(Regex("<style[\\s\\S]*?</style>"), " ")
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), " ")
-                sanitize(text, 4000).ifBlank { null }
+
+            var request = requestFor(target)
+            var decoded: String? = null
+            var hops = 0
+            while (decoded == null && hops <= 3) {
+                var nextUrl: String? = null
+                pageClient.newCall(request).execute().use { response ->
+                    if (response.isRedirect) {
+                        val location = response.header("Location")
+                        if (location != null) {
+                            val resolved = response.request.url.resolve(location)?.toString()
+                            if (resolved != null && WebUrlPolicy.isSafeFetchUrl(resolved)) {
+                                nextUrl = resolved
+                            }
+                        }
+                    } else if (response.isSuccessful) {
+                        val body = runCatching {
+                            response.peekBody(MAX_PAGE_BYTES.toLong()).string()
+                        }.getOrDefault("").take(MAX_PAGE_BYTES)
+                        val text = if (repo != null) body else stripHtml(body)
+                        decoded = sanitize(text, 4000).ifBlank { null }
+                    }
+                }
+                if (decoded != null) break
+                val next = nextUrl ?: return@runCatching null
+                hops++
+                request = requestFor(next)
             }
+            decoded
         }.getOrNull()
+    }
+
+    private fun stripHtml(body: String): String = body
+        .replace(Regex("<script[\\s\\S]*?</script>"), " ")
+        .replace(Regex("<style[\\s\\S]*?</style>"), " ")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace(Regex("\\s+"), " ")
+
+    private fun githubRepo(url: String): Pair<String, String>? {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        if (host != "github.com" && host != "www.github.com") return null
+        val parts = uri.path.orEmpty().trim('/').split('/')
+        if (parts.size < 2) return null
+        val owner = parts[0]
+        val repo = parts[1].removeSuffix(".git")
+        val valid = Regex("[A-Za-z0-9_.-]+")
+        if (!valid.matches(owner) || !valid.matches(repo)) return null
+        return owner to repo
     }
 
     /** One Tavily call: returns the short answer (or a summary of the top results). */

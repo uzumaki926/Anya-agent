@@ -10,6 +10,7 @@ import com.anyaagent.app.core.AutoReply
 import com.anyaagent.app.core.CallGuard
 import com.anyaagent.app.core.Conversation
 import com.anyaagent.app.core.DebugDump
+import com.anyaagent.app.core.GoalLock
 import com.anyaagent.app.core.MemoryStore
 import com.anyaagent.app.core.Nlu
 import com.anyaagent.app.core.Policy
@@ -127,6 +128,10 @@ class AgentController(
         var planGoal = task
         var planList: List<String> = emptyList()
         var preRouted = false
+        // Frozen before any untrusted screen text is read. Only this contract can
+        // justify send/call/share/delete/open_url steps later in the run.
+        val goalLock = GoalLock.freeze(task)
+        val loopGuard = LoopGuard()
 
         // 1. Instant local commands (0 tokens) & saved scenes
         if (pending == null && steps.isEmpty()) {
@@ -312,6 +317,7 @@ class AgentController(
                     steps += "user correction: $c"
                     queued.clear()
                     queuedDone = false
+                    loopGuard.reset()
                 }
             }
             if (timeLimit > 0 && System.currentTimeMillis() > deadline) {
@@ -531,8 +537,15 @@ class AgentController(
             // The check reads the task, never the model's JSON, so the model cannot approve
             // itself. A step the request never asked for is blocked, not questioned.
             val stepKind = Policy.kindOf(Policy.labelOf(action, snapshot))
-            if (stepKind != null && !Policy.askedFor(task, stepKind)) {
+            if (stepKind != null && !goalLock.allows(stepKind)) {
                 val refused = "Ye step (${action.describe()}) aapne nahi maanga tha, isliye main ise nahi karungi."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+            // A model-proposed link is opt-in from the user's own sentence, never from
+            // text planted on the screen. This blocks injected phishing URLs.
+            if (action is AgentAction.OpenUrl && !goalLock.allowsOpen()) {
+                val refused = "Koi link kholne ke liye aapne nahi kaha tha, isliye main nahi kholungi."
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -595,6 +608,27 @@ class AgentController(
                 }
                 delay(200)
                 continue
+            }
+
+            // Deterministic loop circuit-breaker: same action on the same screen is
+            // warned on the second try and stopped before the third one runs.
+            if (!action.isTerminal()) {
+                val loop = loopGuard.observe(
+                    ContextManager.cacheKey(planGoal, beforeText),
+                    action.describe()
+                )
+                when (loop.verdict) {
+                    LoopGuard.Verdict.STOP -> {
+                        val msg = "Main ek hi step loop mein ja rahi hoon (${loop.reason}) — " +
+                            "ruki, kuch aur try karo ya batao kya karna hai."
+                        speak(msg)
+                        return finish(msg, null, steps)
+                    }
+                    LoopGuard.Verdict.WARN -> {
+                        steps += "loop warning: ${loop.reason} — choose a different element or scroll"
+                    }
+                    LoopGuard.Verdict.OK -> Unit
+                }
             }
 
             when (action) {
@@ -795,12 +829,17 @@ class AgentController(
             // 4. Checkpoint: har step disk par, taaki resume ho sake.
             runCatching { taskStore.save(planGoal, planList, steps) }
 
-            // Model explicitly set "done":true on this final action and it succeeded.
+            // Model explicitly set "done":true on this final action. Accept it only
+            // when the action really produced an observable screen change (or was a wait).
             if (stepDoneFlag && ok) {
-                val doneReply = stepSay.ifBlank { "Ho gaya." }
-                if (doneReply != lastNarrated) speak(doneReply)
-                taskStore.clear()
-                return finish(doneReply, null, steps, finished = true)
+                if (CompletionVerifier.canAcceptDone(action, ok, changed)) {
+                    val doneReply = stepSay.ifBlank { "Ho gaya." }
+                    if (doneReply != lastNarrated) speak(doneReply)
+                    taskStore.clear()
+                    return finish(doneReply, null, steps, finished = true)
+                }
+                steps += CompletionVerifier.rejectionNote(action)
+                failures = maxOf(failures, 1)
             }
 
             if (failures >= 2) {

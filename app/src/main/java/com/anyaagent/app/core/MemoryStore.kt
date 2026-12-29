@@ -21,8 +21,7 @@ class MemoryStore(private val context: Context, private val prefs: Prefs = Prefs
         .filter { it.isNotEmpty() }
 
     fun rememberFact(fact: String): Boolean {
-        val clean = fact.replace(Regex("\\s+"), " ").trim().trimEnd('.', '!', '।')
-        if (clean.length < 3) return false
+        val clean = MemoryGuard.cleanFact(fact) ?: return false
         val merged = MemoryCommand.merge(prefs.userNote, clean, limit = MAX_FACTS_CHARS)
         val changed = merged != prefs.userNote
         prefs.userNote = merged

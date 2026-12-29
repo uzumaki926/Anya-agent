@@ -96,10 +96,12 @@ object MemoryCommand {
         }
         return when (val command = parse(text)) {
             is Command.Remember -> {
-                if (command.fact.length < 3) {
-                    "Kya yaad rakhna hai? Bolo: yaad rakho ki ..."
+                val safe = com.anyaagent.app.core.MemoryGuard.cleanFact(command.fact)
+                if (safe == null) {
+                    if (command.fact.length < 3) "Kya yaad rakhna hai? Bolo: yaad rakho ki ..."
+                    else "Ye baat main memory me nahi rakh sakti — password/OTP jaise secrets ya instructions yaad nahi rakhti."
                 } else {
-                    prefs.userNote = merge(prefs.userNote, command.fact)
+                    prefs.userNote = merge(prefs.userNote, safe)
                     "Yaad rakh liya."
                 }
             }

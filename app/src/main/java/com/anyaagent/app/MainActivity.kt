@@ -58,7 +58,9 @@ class MainActivity : ComponentActivity() {
         // and let Scaffold/insets keep controls clear of the status and gesture bars.
         enableEdgeToEdge()
         AppState.load()
-        startListeningOnLaunch = intent?.getBooleanExtra(EXTRA_START_LISTENING, false) == true
+        // Exported launcher activity: a raw EXTRA_START_LISTENING from another app
+        // must not open the microphone. Only our Quick Settings tile has the token.
+        startListeningOnLaunch = com.anyaagent.app.core.ListenTrigger.isValid(intent)
         setContent {
             AnyaTheme { AnyaRoot() }
         }
@@ -66,7 +68,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_START_LISTENING, false)) {
+        if (com.anyaagent.app.core.ListenTrigger.isValid(intent)) {
             startListeningOnLaunch = true
             maybeStartListeningFromTile()
         }

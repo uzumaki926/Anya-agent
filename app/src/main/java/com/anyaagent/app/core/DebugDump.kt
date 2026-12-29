@@ -22,7 +22,9 @@ object DebugDump {
     private const val KEEP = 10
 
     fun write(context: Context, title: String, detail: String): File? = runCatching {
-        val dir = File(context.getExternalFilesDir(null), "debug").apply { mkdirs() }
+        // Internal app storage only: prompt/screen dumps are sensitive and must not be
+        // readable by other apps or over USB without an explicit share.
+        val dir = File(context.filesDir, "debug").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val file = File(dir, "anya-$stamp.txt")
         file.writeText(
@@ -45,7 +47,7 @@ object DebugDump {
     }.getOrNull()
 
     fun latest(context: Context): File? = runCatching {
-        File(context.getExternalFilesDir(null), "debug")
+        File(context.filesDir, "debug")
             .listFiles()
             ?.maxByOrNull { it.lastModified() }
     }.getOrNull()

@@ -16,9 +16,13 @@ import java.util.Locale
  */
 object Policy {
 
-    enum class Kind { PAY, DELETE, UPLOAD, GRANT, RUN, SEND, CALL }
+    enum class Kind { PAY, DELETE, UPLOAD, GRANT, RUN, SEND, CALL, OPEN }
 
-    /** Order matters: "pay" is checked before "send", "delete" before "send". */
+    /**
+     * Label classification order. OPEN is deliberately not here: a generic "Open"
+     * button inside an app is not an irreversible action, while model-proposed
+     * open_url steps are gated explicitly with [Kind.OPEN] against the user request.
+     */
     private val ORDER = listOf(Kind.PAY, Kind.DELETE, Kind.UPLOAD, Kind.GRANT, Kind.RUN, Kind.SEND, Kind.CALL)
 
     private val WORDS: Map<Kind, List<String>> = mapOf(
@@ -85,6 +89,12 @@ object Policy {
         ),
         Kind.CALL to listOf(
             "call", "dial", "फोन", "कॉल", "call karo", "phone karo"
+        ),
+        Kind.OPEN to listOf(
+            "open", "visit", "browse", "go to", "goto", "load", "link", "url",
+            "website", "web site", "site", "page", "khol", "kholo", "khol do",
+            "link kholo", "website kholo", "browser", "chrome",
+            "खोलो", "खोल", "लिंक", "वेबसाइट"
         )
     )
 
@@ -129,7 +139,7 @@ object Policy {
     fun kindOf(label: String): Kind? {
         val l = normalize(label)
         if (l.isEmpty()) return null
-        return ORDER.firstOrNull { k -> WORDS.getValue(k).any { containsPhrase(l, it) } }
+        return ORDER.firstOrNull { k -> WORDS[k].orEmpty().any { containsPhrase(l, it) } }
     }
 
     /** True when the user's own request asked for this kind of step. */
