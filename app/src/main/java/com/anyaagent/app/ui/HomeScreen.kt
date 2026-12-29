@@ -293,7 +293,8 @@ fun HomeScreen(
                 shape = MaterialTheme.shapes.extraLarge,
                 maxLines = 4,
                 colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    backgroundColor = GlassFill.copy(alpha = 0.6f),
+                    focusedContainerColor = GlassFill.copy(alpha = 0.6f),
+                    unfocusedContainerColor = GlassFill.copy(alpha = 0.45f),
                     focusedIndicatorColor = GlassBorderFocused,
                     unfocusedIndicatorColor = GlassBorder,
                     cursorColor = GlassTeal40

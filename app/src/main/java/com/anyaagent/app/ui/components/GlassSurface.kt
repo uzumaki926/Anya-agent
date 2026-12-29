@@ -5,8 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ChipDefaults
-import androidx.compose.material3.ChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,7 +19,6 @@ import com.anyaagent.app.ui.theme.GlassBorder
 import com.anyaagent.app.ui.theme.GlassBorderFocused
 import com.anyaagent.app.ui.theme.GlassElevated
 import com.anyaagent.app.ui.theme.GlassFill
-import com.anyaagent.app.ui.theme.GlassTeal40
 
 /**
  * GlassSurface — a frosted glass layer: translucent gradient fill + 1px hairline
@@ -97,10 +94,6 @@ fun GlassChip(
         label = label,
         modifier = modifier,
         shape = MaterialTheme.shapes.extraLarge,
-        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, GlassBorder),
-        colors = ChipDefaults.filterChipColors(
-            containerColor = GlassFill.copy(alpha = 0.6f),
-            selectedContainerColor = GlassTeal40.copy(alpha = 0.25f)
-        )
+        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, GlassBorder)
     )
 }

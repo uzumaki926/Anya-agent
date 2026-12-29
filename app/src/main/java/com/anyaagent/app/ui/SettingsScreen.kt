@@ -328,7 +328,7 @@ fun SettingsScreen(
                             val file = com.anyaagent.app.core.Backup.exportFile(ctx, backupPass)
                             com.anyaagent.app.core.Backup.share(ctx, file)
                             "Backup file bana di — share karke kahin bhi rakh lo."
-                        ).getOrElse { "Backup nahi bana: ${it.message}" }
+                        }.getOrElse { "Backup nahi bana: ${it.message}" }
                     },
                     label = { Text("Backup banao") }
                 )
