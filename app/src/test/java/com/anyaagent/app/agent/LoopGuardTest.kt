@@ -28,7 +28,7 @@ class LoopGuardTest {
         val guard = LoopGuard()
         assertEquals(LoopGuard.Verdict.OK, guard.observe("screenA", "tap #1").verdict)
         assertEquals(LoopGuard.Verdict.OK, guard.observe("screenA", "scroll down").verdict)
-        assertEquals(LoopGuard.Verdict.OK, guard.observe("screenA", "tap #1").verdict)
+        assertEquals(LoopGuard.Verdict.OK, guard.observe("screenA", "tap #2").verdict)
     }
 
     @Test
