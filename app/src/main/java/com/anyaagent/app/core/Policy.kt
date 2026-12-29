@@ -28,8 +28,10 @@ object Policy {
     private val WORDS: Map<Kind, List<String>> = mapOf(
         Kind.PAY to listOf(
             "pay", "pay now", "payment", "make payment", "buy", "buy now", "purchase",
-            "checkout", "place order", "order now", "transfer", "send money", "add money",
-            "book now", "proceed to pay", "confirm payment", "complete payment", "recharge",
+            "checkout", "place order", "place your order", "order now", "order karo",
+            "order kar do", "submit order", "transfer", "send money", "add money",
+            "book now", "proceed to pay", "proceed to payment", "continue to payment",
+            "confirm payment", "complete payment", "recharge",
             "pay bill", "bill payment", "bhejo paisa", "paisa bhejo", "paise bhejo", "paisa bhej do",
             "upi", "gpay", "google pay", "phonepe", "paytm", "kharid", "khareedo",
             "भुगतान", "पैसा भेजो", "पैसे भेजो", "पैसे भेज दो", "खरीदो", "खरीद", "रीचार्ज", "बिल भरो"
@@ -202,6 +204,8 @@ object Policy {
     fun kindOf(label: String): Kind? {
         val l = normalize(label)
         if (l.isEmpty()) return null
+        // Exact "Order" button (payment placement) is a hard block; "Order details" is not.
+        if (l == "order") return Kind.PAY
         return ORDER.firstOrNull { k -> WORDS[k].orEmpty().any { containsPhrase(l, it) } }
     }
 

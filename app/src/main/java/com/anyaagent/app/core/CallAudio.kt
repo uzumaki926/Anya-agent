@@ -18,8 +18,39 @@ object CallAudio {
     private var savedSpeaker: Boolean = false
     private var active: Boolean = false
 
+    /** Saved pre-mute state while a real call is answered during a live-call session. */
+    private var savedMicMuted: Boolean? = null
+
     @Synchronized
     fun isActive(): Boolean = active
+
+    @Synchronized
+    fun isMicMutedForCall(): Boolean = savedMicMuted != null
+
+    /**
+     * Immediately mutes the phone's call microphone so the person on a real call cannot
+     * hear anything while an agent session is active. Restores the user's own mic choice
+     * afterwards via [restoreMic].
+     */
+    @Synchronized
+    fun muteMic(context: Context) {
+        if (savedMicMuted != null) return
+        runCatching {
+            val am = context.applicationContext.getSystemService(AudioManager::class.java) ?: return
+            savedMicMuted = am.isMicrophoneMute
+            if (!am.isMicrophoneMute) am.isMicrophoneMute = true
+        }
+    }
+
+    @Synchronized
+    fun restoreMic(context: Context) {
+        val wasMuted = savedMicMuted ?: return
+        savedMicMuted = null
+        runCatching {
+            val am = context.applicationContext.getSystemService(AudioManager::class.java) ?: return
+            if (!wasMuted && am.isMicrophoneMute) am.isMicrophoneMute = false
+        }
+    }
 
     @Synchronized
     fun on(context: Context) {

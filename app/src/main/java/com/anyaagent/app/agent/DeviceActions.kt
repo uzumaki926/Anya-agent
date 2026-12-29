@@ -455,6 +455,10 @@ object DeviceActions {
     }
 
     private fun message(context: Context, target: String, body: String, whatsapp: Boolean): String {
+        // Hard outgoing-secret guard: this is also the fallback path for local routes.
+        if (Redactor.containsSensitiveData(body)) {
+            return "OTP, password ya card jaisa sensitive text main nahi bhejungi. Aap khud bhejiye."
+        }
         var digits = target.filter { it.isDigit() }
         if (digits.length < 10) {
             // Naam se number: contacts me dhoondo (OpenDroid isi tarah karta hai).

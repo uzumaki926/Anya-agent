@@ -599,8 +599,10 @@ class AgentController(
                 else -> null
             }
             if (typedText != null) {
-                // Skytaps-style hard block: a secret field is never typed into, whatever
-                // the settings say. The user fills passwords and OTPs themselves.
+                // Secret fields are never typed into EXCEPT a local OTP login box: the user
+                // wants Flipkart-style phone + OTP login handled on the phone itself. Card,
+                // password, PIN, CVV and Aadhaar remain blocked, and a bare OTP is never
+                // typed into a chat/send surface.
                 val idx = when (action) {
                     is AgentAction.TypeText -> action.index
                     is AgentAction.TypeAndSubmit -> action.index
@@ -613,18 +615,44 @@ class AgentController(
                 }
                 val target = if (idx >= 0) snapshot.nodes.getOrNull(idx) else {
                     label?.let { l ->
+                        val want = l.trim().lowercase()
                         snapshot.nodes.firstOrNull { node ->
-                            node.editable && node.text.lowercase().contains(l.trim().lowercase())
+                            node.editable && (node.text.lowercase().contains(want) ||
+                                node.hint.lowercase().contains(want))
                         }
                     }
                 }
-                val hintLabel = label ?: snapshot.nodes.getOrNull(idx)?.text.orEmpty()
-                if ((idx >= 0 && target == null) || target?.sensitive == true ||
+                val hintLabel = label ?: listOfNotNull(target?.text, target?.hint)
+                    .filter { it.isNotBlank() }.joinToString(" ")
+                val missingTarget = idx >= 0 && target == null
+                val fieldText = listOfNotNull(target?.text, target?.hint, hintLabel)
+                    .filter { it.isNotBlank() }.joinToString(" ")
+                val screenHasOtp = snapshot.nodes.any {
+                    Redactor.looksOtpField(it.text) || Redactor.looksOtpField(it.hint)
+                }
+                val otpShape = Redactor.looksOtpCode(typedText)
+                val otpEntry = otpShape &&
+                    !PaymentGuard.isPaymentScreen(snapshot) &&
+                    (Redactor.looksOtpField(hintLabel) ||
+                        Redactor.looksOtpField(fieldText) || screenHasOtp)
+                val outgoingSurface = Redactor.isMessagingPackage(snapshot.packageName) ||
+                    snapshot.nodes.any { node ->
+                        node.text.trim().lowercase() in setOf(
+                            "send", "post", "share", "bhejo", "reply"
+                        )
+                    } ||
+                    Regex("(?i)\\b(message|msg|type a message|chat|reply|comment|caption)\\b")
+                        .containsMatchIn(fieldText)
+                val secretBlocked = target?.sensitive == true ||
                     Redactor.looksSecret(hintLabel, typedText) ||
                     Redactor.looksSecret("", typedText)
-                ) {
+                val sensitivePayload = Redactor.containsSensitiveData(typedText)
+                val blockedTyping = missingTarget ||
+                    ((secretBlocked || sensitivePayload) && !otpEntry &&
+                        !(otpShape && !outgoingSurface && !secretBlocked))
+                if (blockedTyping) {
                     return finish(
-                        "Ye password/OTP jaisa field hai — wahan main type nahi karungi. Aap khud bhar do, phir say.",
+                        "Ye password/card jaisa sensitive field ya data hai — wahan main type nahi karungi. Aap khud bhar do, phir say.",
                         null, steps
                     )
                 }
@@ -1021,6 +1049,9 @@ class AgentController(
             val b64 = if (svc == null) null else withContext(Dispatchers.IO) { svc.screenshotBase64() }
             return b64?.let { DeviceActions.saveScreenshot(context, it) }
         }
+        if (intent is Intent.Message && Redactor.containsSensitiveData(intent.body)) {
+            return "OTP, password ya card jaisa sensitive text main nahi bhejungi. Aap khud bhejiye."
+        }
         if (intent is Intent.Message && intent.whatsapp) {
             AutoReply.noteUserReply(context)
             var digits = intent.target.filter { it.isDigit() }
@@ -1108,6 +1139,10 @@ class AgentController(
                     DeviceActions.answer(context, AgentAction.ReadScreen)?.let { notes += it }
                 }
                 is DirectOp.SendWhatsApp -> {
+                    if (Redactor.containsSensitiveData(op.text)) {
+                        notes += "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                        continue
+                    }
                     AutoReply.noteUserReply(context)
                     var digits = op.to.filter { it.isDigit() }
                     if (digits.length < 10) {
@@ -1129,6 +1164,10 @@ class AgentController(
                     }
                 }
                 is DirectOp.SendSms -> {
+                    if (Redactor.containsSensitiveData(op.text)) {
+                        notes += "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                        continue
+                    }
                     val digits = op.to.filter { it.isDigit() }.ifBlank {
                         ContactResolver.resolve(context, op.to).orEmpty()
                     }

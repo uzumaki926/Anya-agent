@@ -24,9 +24,11 @@ object CallActions {
     /** Whole utterances that mean "pick up". Kept exact so ordinary speech cannot match. */
     private val ANSWER_PHRASES = setOf(
         "answer", "answer the call", "answer call", "answer it", "answer karo",
+        "answer the phone", "call answer karo", "phone attend karo", "attend the phone",
         "attend", "attend the call", "attend call",
         "utha", "uthao", "utha lo", "utha le", "utha do", "uthao isko", "phone uthao",
-        "call uthao", "call utha lo", "phone utha lo", "utha lo call", "haan uthao", "haan utha lo",
+        "call uthao", "call utha lo", "phone utha lo", "utha lo call",
+        "utha lo phone", "haan uthao", "haan utha lo",
         "haan answer", "haan answer karo", "haan attend", "yes answer", "yes answer it",
         "le lo", "le lo call", "pick", "pick up", "pick up the call", "pick up call",
         "receive", "receive call", "receive the call", "accept", "accept call", "accept the call",
@@ -120,15 +122,20 @@ object CallActions {
         }
     }
 
-    /** Returns the sentence to speak, or null when the words were not a call command. */
-    fun handle(context: Context, said: String): String? {
+    /** "answer"/"reject" when the utterance is a whole call command, else null. */
+    fun commandFor(said: String): String? {
         val t = normalize(said)
         if (t.isEmpty()) return null
-        val wish = when {
+        return when {
             t in REJECT_PHRASES -> "reject"
             t in ANSWER_PHRASES -> "answer"
-            else -> return null
+            else -> null
         }
+    }
+
+    /** Returns the sentence to speak, or null when the words were not a call command. */
+    fun handle(context: Context, said: String): String? {
+        val wish = commandFor(said) ?: return null
         val telecom = runCatching { context.getSystemService(TelecomManager::class.java) }.getOrNull()
         val canAnswer = hasPermission(context, android.Manifest.permission.ANSWER_PHONE_CALLS)
         val state = callState(context, telecom)

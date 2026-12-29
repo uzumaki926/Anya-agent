@@ -286,7 +286,8 @@ class ScreenAgentService : AccessibilityService() {
                     sensitive = sensitive,
                     focused = node.isFocused,
                     selected = node.isSelected,
-                    checked = if (node.isCheckable) node.isChecked else null
+                    checked = if (node.isCheckable) node.isChecked else null,
+                    hint = hint.take(60)
                 )
             )
         }
@@ -622,10 +623,27 @@ class ScreenAgentService : AccessibilityService() {
         val snap = snapshot()
         if (snap.blocked) return false
         val nodes = snap.nodes
-        val match = nodes.firstOrNull { it.editable && it.text.lowercase().contains(wanted) }
-            ?: nodes.firstOrNull { it.clickable && it.text.lowercase().contains(wanted) }
+        val match = nodes.firstOrNull {
+            it.editable && (it.text.lowercase().contains(wanted) ||
+                it.hint.lowercase().contains(wanted))
+        }
+            ?: nodes.firstOrNull {
+                it.clickable && (it.text.lowercase().contains(wanted) ||
+                    it.hint.lowercase().contains(wanted))
+            }
             ?: return false
-        if (match.sensitive || Redactor.looksSecret(match.text, text)) return false
+        val fieldText = listOf(match.text, match.hint).joinToString(" ")
+        val screenHasOtp = nodes.any {
+            Redactor.looksOtpField(it.text) || Redactor.looksOtpField(it.hint)
+        }
+        // OTP entry into a local login box is allowed; password/PIN/card fields stay blocked.
+        val otpEntry = Redactor.looksOtpCode(text) &&
+            (Redactor.looksOtpField(fieldText) || screenHasOtp)
+        val secretBlocked = match.sensitive || Redactor.looksSecret(fieldText, text)
+        val sensitivePayload = Redactor.containsSensitiveData(text)
+        if (!otpEntry && (secretBlocked || (sensitivePayload && !Redactor.looksOtpCode(text)))) {
+            return false
+        }
         return typeInto(match.index, text)
     }
 

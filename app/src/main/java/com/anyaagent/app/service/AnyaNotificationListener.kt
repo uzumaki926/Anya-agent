@@ -217,13 +217,22 @@ class AnyaNotificationListener : NotificationListenerService() {
             val tm = getSystemService(android.telephony.TelephonyManager::class.java) ?: return
             phoneStateListener = object : android.telephony.PhoneStateListener() {
                 override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                    // Track the real call state even when the call assistant is off: the
+                    // live-call session uses this to answer a real call and go silent.
+                    when (state) {
+                        android.telephony.TelephonyManager.CALL_STATE_RINGING ->
+                            com.anyaagent.app.core.CallGuard.setRinging()
+                        android.telephony.TelephonyManager.CALL_STATE_OFFHOOK ->
+                            com.anyaagent.app.core.CallGuard.setOffhook()
+                        android.telephony.TelephonyManager.CALL_STATE_IDLE ->
+                            com.anyaagent.app.core.CallGuard.setIdle()
+                    }
                     if (!callAssistantOn()) {
-                        // Call assistant is off: do not touch audio, the ringtone, the mic or
-                        // RecentEvents from the telephony callback. Make sure state is clean.
-                        ringingNow = false
+                        // Call assistant is off: do not touch audio, the ringtone or RecentEvents
+                        // from the telephony callback. Still protect an active live-call session.
+                        ringingNow = state == android.telephony.TelephonyManager.CALL_STATE_RINGING
                         announcedFor = ""
                         callAnswered = false
-                        com.anyaagent.app.core.CallGuard.active = false
                         com.anyaagent.app.core.CallAudio.off(this@AnyaNotificationListener)
                         if (ringMuted) {
                             muteRing(false)
@@ -231,6 +240,17 @@ class AnyaNotificationListener : NotificationListenerService() {
                         }
                         stopAnnouncing()
                         com.anyaagent.app.service.AgentForegroundService.callStop(this@AnyaNotificationListener)
+                        if (state == android.telephony.TelephonyManager.CALL_STATE_OFFHOOK &&
+                            com.anyaagent.app.core.AppState.inCall.value
+                        ) {
+                            com.anyaagent.app.service.AgentForegroundService.onRealCallAnswered(
+                                this@AnyaNotificationListener
+                            )
+                        } else if (state == android.telephony.TelephonyManager.CALL_STATE_IDLE) {
+                            com.anyaagent.app.service.AgentForegroundService.onRealCallEnded(
+                                this@AnyaNotificationListener
+                            )
+                        }
                         return
                     }
                     when (state) {
@@ -240,7 +260,6 @@ class AnyaNotificationListener : NotificationListenerService() {
                             callAnswered = false
                             if (who != announcedFor) {
                                 announcedFor = who
-                                com.anyaagent.app.core.CallGuard.active = true
                                 if (audioTakeoverOn()) {
                                     com.anyaagent.app.core.CallAudio.on(this@AnyaNotificationListener)
                                     ringMuted = muteRing(true)
@@ -262,10 +281,16 @@ class AnyaNotificationListener : NotificationListenerService() {
                             }
                             stopAnnouncing()
                             com.anyaagent.app.service.AgentForegroundService.callStop(this@AnyaNotificationListener)
+                            // A real call answered during a live-call session: mute the call
+                            // mic at once and stop the agent from listening.
+                            if (com.anyaagent.app.core.AppState.inCall.value) {
+                                com.anyaagent.app.service.AgentForegroundService.onRealCallAnswered(
+                                    this@AnyaNotificationListener
+                                )
+                            }
                         }
                         android.telephony.TelephonyManager.CALL_STATE_IDLE -> {
                             ringingNow = false
-                            com.anyaagent.app.core.CallGuard.active = false
                             com.anyaagent.app.core.CallAudio.off(this@AnyaNotificationListener)
                             if (ringMuted) {
                                 muteRing(false)
@@ -273,6 +298,9 @@ class AnyaNotificationListener : NotificationListenerService() {
                             }
                             com.anyaagent.app.service.AgentForegroundService.callStop(this@AnyaNotificationListener)
                             stopAnnouncing()
+                            com.anyaagent.app.service.AgentForegroundService.onRealCallEnded(
+                                this@AnyaNotificationListener
+                            )
                             if (announcedFor.isNotEmpty()) {
                                 if (!callAnswered) RecentEvents.ringStopped()
                                 announcedFor = ""
@@ -342,7 +370,7 @@ class AnyaNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         stopAnnouncing()
-        com.anyaagent.app.core.CallGuard.active = false
+        com.anyaagent.app.core.CallGuard.setIdle()
         com.anyaagent.app.core.CallAudio.off(this)
         // Never leave the phone's ringtone muted if the listener is stopped mid-call.
         if (ringMuted) {
@@ -406,6 +434,10 @@ class AnyaNotificationListener : NotificationListenerService() {
             if (isRinging() && title.isNotBlank() && title != announcedFor) {
                 announcedFor = title
                 callAnswered = false
+                if (!com.anyaagent.app.core.CallGuard.inRealCall) {
+                    com.anyaagent.app.core.CallGuard.ringing = true
+                    com.anyaagent.app.core.CallGuard.active = true
+                }
                 RecentEvents.add(RecentEvents.Event("call", title, "", System.currentTimeMillis(), "ringing"))
                 announceCall(title)
             }
@@ -477,7 +509,10 @@ class AnyaNotificationListener : NotificationListenerService() {
         val caller = if (rawCaller.any { it.isDigit() } && rawCaller.count { it.isDigit() } >= 7) {
             com.anyaagent.app.agent.ContactResolver.resolveByNumber(this, rawCaller) ?: rawCaller
         } else rawCaller
-        com.anyaagent.app.core.CallGuard.active = true
+        if (!com.anyaagent.app.core.CallGuard.inRealCall) {
+            com.anyaagent.app.core.CallGuard.ringing = true
+            com.anyaagent.app.core.CallGuard.active = true
+        }
         if (audioTakeoverOn()) {
             com.anyaagent.app.core.CallAudio.on(this)
             ringMuted = muteRing(true)
@@ -494,7 +529,6 @@ class AnyaNotificationListener : NotificationListenerService() {
                         ringMuted = false
                     }
                     com.anyaagent.app.core.CallAudio.off(this@AnyaNotificationListener)
-                    com.anyaagent.app.core.CallGuard.active = false
                     return
                 }
                 if (!com.anyaagent.app.core.CallGuard.active) return

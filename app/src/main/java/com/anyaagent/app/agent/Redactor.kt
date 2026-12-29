@@ -106,6 +106,35 @@ object Redactor {
         """(?i)\b(?:pin\s*code|pincode|postal\s*code|post\s*code|zip\s*code|zipcode)\b|पिन\s*कोड|पिनकोड"""
     )
 
+    /** "PIN code 411001" is a postal code, not a secret; remove the whole phrase with its digits. */
+    private val PINCODE_WITH_NUMBER = Regex(
+        """(?i)(?:\b(?:pin\s*code|pincode|postal\s*code|post\s*code|zip\s*code|zipcode)\b|पिन\s*कोड|पिनकोड)\s*[-:#]?\s*\d{3,8}"""
+    )
+
+    /** A bare code/OTP row ("code is 482913", "482913 code") outside pincode wording. */
+    private val OTP_CODE_CONTEXT = Regex(
+        """(?i)(?:\b(?:code|otp)\b\D{0,12}\d{4,8}\b|\b\d{4,8}\b\D{0,12}\b(?:code|otp)\b)"""
+    )
+
+    private val OTP_FIELD_WORDS = listOf(
+        "otp", "one time password", "one-time password", "verification code", "verify code",
+        "enter code", "login code", "security code", "confirmation code",
+        "ओटीपी", "सत्यापन कोड"
+    )
+
+    /** Words that mean the field is a different secret, never an OTP login field. */
+    private val NON_OTP_FIELD_WORDS = listOf(
+        "password", "passcode", "passphrase", "pin", "upi pin", "mpin", "atm pin",
+        "cvv", "cvc", "card number", "credit card", "debit card", "aadhaar", "aadhar",
+        "ifsc", "पासवर्ड", "पिन", "सीवीवी", "आधार", "कार्ड नंबर"
+    )
+
+    /** Common chat/social packages where typing a bare code would be sharing it outwards. */
+    private val MESSAGING_PACKAGES = listOf(
+        "whatsapp", "telegram", "messenger", "whatsapp.w4b", "signal", "instagram",
+        "snapchat", "sms", "mms", "messaging", "chat"
+    )
+
     private fun normalize(input: String): String =
         input.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
 
@@ -129,8 +158,34 @@ object Redactor {
         if (input.isBlank()) return false
         if (API_KEY.containsMatchIn(input) || API_KEY_FIELD.containsMatchIn(input)) return true
         if (CARD.containsMatchIn(input) || AADHAAR.containsMatchIn(input)) return true
-        val cleaned = normalize(input).replace(PINCODE_CONTEXT, " ")
+        val raw = normalize(input)
+        val withoutPincode = raw.replace(PINCODE_WITH_NUMBER, " ")
+        // A message that is only a 4-8 digit code is OTP-shaped and must not be shared.
+        if (withoutPincode.trim().matches(Regex("\\d{4,8}"))) return true
+        if (OTP_CODE_CONTEXT.containsMatchIn(withoutPincode)) return true
+        val cleaned = withoutPincode.replace(PINCODE_CONTEXT, " ")
         return SECRET_WORDS.any { containsPhrase(cleaned, it) }
+    }
+
+    /** True when a field label/hint asks for an OTP/verification code (not password/PIN/card). */
+    fun looksOtpField(hint: String): Boolean {
+        val h = normalize(hint).replace(PINCODE_CONTEXT, " ")
+        if (h.isEmpty()) return false
+        if (NON_OTP_FIELD_WORDS.any { containsPhrase(h, it) }) return false
+        return OTP_FIELD_WORDS.any { containsPhrase(h, it) }
+    }
+
+    /** True when the text is a bare 4-8 digit OTP/code (spaces/dashes allowed). */
+    fun looksOtpCode(text: String): Boolean {
+        val compact = normalize(text).replace(Regex("[\\s-]"), "")
+        return compact.matches(Regex("\\d{4,8}"))
+    }
+
+    /** Chat/social apps where a bare OTP typed in a field would be sent to someone else. */
+    fun isMessagingPackage(packageName: String): Boolean {
+        val p = packageName.lowercase(Locale.ROOT)
+        if (p.isEmpty()) return false
+        return MESSAGING_PACKAGES.any { p.contains(it) }
     }
 
     /** True when the text around a field suggests a secret. */

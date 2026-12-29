@@ -62,6 +62,10 @@ class AgentForegroundService : Service() {
     private var lastTrustedAuthority: List<String> = emptyList()
     /** True while a hands-free listening session is running. */
     private var handsFree = false
+    /** Incremented on every start/stop/mute so stale callbacks and delayed starts are ignored. */
+    private var listenGen = 0
+    /** True when this service muted the phone mic after a real call was answered. */
+    private var realCallMutedAgent = false
     /** Other ways the recogniser heard the same sentence — sent to the planner. */
     private var voiceAlternatives: List<String> = emptyList()
     private lateinit var taskStore: TaskStore
@@ -96,6 +100,8 @@ class AgentForegroundService : Service() {
             ACTION_LIVE_START -> startLiveCall()
             ACTION_LIVE_END -> endLiveCall()
             ACTION_LIVE_MUTE -> toggleLiveMute()
+            ACTION_REAL_CALL_ANSWERED -> onRealCallAnswered()
+            ACTION_REAL_CALL_ENDED -> onRealCallEnded()
         }
         return START_STICKY
     }
@@ -104,11 +110,13 @@ class AgentForegroundService : Service() {
 
     override fun onDestroy() {
         running = false
-        AppState.endCall()
+        listenGen++
         callVoice?.destroy()
         callVoice = null
+        AppState.endCall()
         bluetooth.endSession()
         voice?.destroy()
+        voice = null
         speaker.shutdown()
         scope.cancel()
         super.onDestroy()
@@ -117,35 +125,61 @@ class AgentForegroundService : Service() {
     // ------------------------------------------------------------- listening
 
     private fun beginListening() {
+        // Never open the mic while a real call is connected: the other side must not hear.
+        if (com.anyaagent.app.core.CallGuard.inRealCall) {
+            listenGen++
+            handsFree = false
+            val old = voice
+            voice = null
+            old?.destroy()
+            AppState.setStatus(AnyaStatus.IDLE, "Real call active — mic muted")
+            updateNotification(getString(R.string.notification_title_idle))
+            return
+        }
         // Listening stays open while a task runs, so the user can correct it mid-way.
-        voice?.destroy()
-        voice = VoiceListener(
+        val gen = ++listenGen
+        handsFree = true
+        val old = voice
+        voice = null
+        old?.destroy()
+        val listener = VoiceListener(
             context = this,
-            onPartial = { text -> AppState.setStatus(AnyaStatus.LISTENING, text) },
+            onPartial = { text ->
+                if (gen == listenGen && handsFree && !AppState.callMuted.value) {
+                    AppState.setStatus(AnyaStatus.LISTENING, text)
+                }
+            },
             onFinal = { text, alternatives ->
-                voiceAlternatives = alternatives
-                AppState.setStatus(AnyaStatus.LISTENING, text)
-                if (isSleepPhrase(text)) {
-                    // "sleep" / "so jao" closes the mic at once.
-                    stopListeningOnly()
-                } else if (handsFree && !screenReady() && !AppState.inCall.value) {
-                    // Only the person holding the phone: a locked screen means the voice is
-                    // background noise (someone else talking, TV, pocket), so it is ignored.
-                    // An explicit live call is different — the user is deliberately talking.
-                    AppState.setStatus(AnyaStatus.LISTENING, "listening…")
-                } else {
-                    runTask(text)
+                // A stale/destroyed listener result must never start a task after mute/stop.
+                if (gen == listenGen && handsFree && !AppState.callMuted.value) {
+                    voiceAlternatives = alternatives
+                    AppState.setStatus(AnyaStatus.LISTENING, text)
+                    if (handleRealCallCommand(text)) {
+                        // handled above (answer/decline real call)
+                    } else if (isSleepPhrase(text)) {
+                        // "sleep" / "so jao" closes the mic at once.
+                        stopListeningOnly()
+                    } else if (handsFree && !screenReady() && !AppState.inCall.value) {
+                        // Only the person holding the phone: a locked screen means the voice is
+                        // background noise (someone else talking, TV, pocket), so it is ignored.
+                        // An explicit live call is different — the user is deliberately talking.
+                        AppState.setStatus(AnyaStatus.LISTENING, "listening…")
+                    } else {
+                        runTask(text)
+                    }
                 }
             },
             onError = { message ->
-                AppState.setStatus(AnyaStatus.IDLE, message)
-                if (message.contains("permission", true)) {
-                    AppState.addAnya("Mic permission chahiye. App khol ke allow karo.", error = true)
+                if (gen == listenGen) {
+                    AppState.setStatus(AnyaStatus.IDLE, message)
+                    if (message.contains("permission", true)) {
+                        AppState.addAnya("Mic permission chahiye. App khol ke allow karo.", error = true)
+                    }
                 }
             }
         )
-        handsFree = true
-        voice?.continuous = true
+        listener.continuous = true
+        voice = listener
         AppState.setStatus(AnyaStatus.LISTENING, "listening…")
         updateNotification(getString(R.string.notification_title_listening))
         scope.launch {
@@ -153,7 +187,13 @@ class AgentForegroundService : Service() {
             // Bluetooth mic is actually used instead of the phone microphone.
             bluetooth.beginSession()
             bluetooth.awaitSco()
-            voice?.start()
+            // Muted/stopped/replaced while Bluetooth was connecting: never start a stale mic.
+            if (gen != listenGen || !handsFree || AppState.callMuted.value || voice !== listener) {
+                listener.destroy()
+                if (voice === listener) voice = null
+                return@launch
+            }
+            listener.start()
         }
     }
 
@@ -162,7 +202,12 @@ class AgentForegroundService : Service() {
     /** Full-screen call-style live voice: continuous listening + natural replies. */
     private fun startLiveCall() {
         AppState.startCall()
-        beginListening()
+        if (com.anyaagent.app.core.CallGuard.inRealCall) {
+            AppState.setCallMuted(true)
+            AppState.setStatus(AnyaStatus.IDLE, "Real call active — mic muted")
+        } else {
+            beginListening()
+        }
         updateNotification(getString(R.string.notification_title_live))
     }
 
@@ -176,14 +221,105 @@ class AgentForegroundService : Service() {
         AppState.setCallMuted(muted)
         if (muted) {
             // Fully drop the recogniser so a pending last result cannot run a task while muted.
-            handsFree = false
-            voice?.destroy()
-            voice = null
-            AppState.setStatus(AnyaStatus.IDLE, "Muted")
+            cancelListening("Muted")
+        } else if (com.anyaagent.app.core.CallGuard.inRealCall ||
+            com.anyaagent.app.core.CallAudio.isMicMutedForCall()
+        ) {
+            // A real call is still connected: stay muted and silent.
+            AppState.setCallMuted(true)
+            AppState.setStatus(AnyaStatus.IDLE, "Real call active — mic muted")
         } else {
             beginListening()
         }
         updateNotification(getString(R.string.notification_title_live))
+    }
+
+    /** Stops any listener and invalidates pending callbacks/Bluetooth warm-up. */
+    private fun cancelListening(statusText: String) {
+        listenGen++
+        handsFree = false
+        val old = voice
+        voice = null
+        old?.destroy()
+        AppState.setStatus(AnyaStatus.IDLE, statusText)
+    }
+
+    /**
+     * Real incoming call answered during a live-call session: immediately mute the phone
+     * call mic (so the other person hears nothing), stop the agent listener and stop TTS.
+     */
+    private fun muteAndStopForRealCall() {
+        com.anyaagent.app.core.CallAudio.muteMic(this)
+        realCallMutedAgent = true
+        cancelListening("Real call — mic muted")
+        if (AppState.inCall.value) AppState.setCallMuted(true)
+        speaker.stop()
+        updateNotification(
+            getString(
+                if (AppState.inCall.value) R.string.notification_title_live
+                else R.string.notification_title_idle
+            )
+        )
+    }
+
+    private fun onRealCallAnswered() {
+        muteAndStopForRealCall()
+    }
+
+    private fun onRealCallEnded() {
+        com.anyaagent.app.core.CallAudio.restoreMic(this)
+        if (realCallMutedAgent) {
+            realCallMutedAgent = false
+            // Stay muted until the user explicitly taps Unmute; never auto-resume listening
+            // after a real call.
+            if (AppState.inCall.value) {
+                AppState.setCallMuted(true)
+                AppState.setStatus(AnyaStatus.IDLE, "Real call ended — tap Unmute")
+            }
+        }
+        updateNotification(
+            getString(
+                if (AppState.inCall.value) R.string.notification_title_live
+                else R.string.notification_title_idle
+            )
+        )
+    }
+
+    /**
+     * While a real call is ringing, a live-call phrase like "answer it"/"answer karo"
+     * routes here instead of becoming a normal task. On answer we mute the call mic and
+     * stop the agent listener immediately, before accepting the call.
+     */
+    private fun handleRealCallCommand(text: String): Boolean {
+        if (!com.anyaagent.app.core.CallGuard.ringing) return false
+        val wish = com.anyaagent.app.core.CallActions.commandFor(text) ?: return false
+        if (wish == "answer") {
+            muteAndStopForRealCall()
+        }
+        scope.launch {
+            val line = withContext(Dispatchers.IO) {
+                com.anyaagent.app.core.CallActions.handle(this@AgentForegroundService, text)
+            }
+            if (wish == "answer" && line != "Answering the call." &&
+                !com.anyaagent.app.core.CallGuard.inRealCall
+            ) {
+                // Answer failed and no real call is active: restore mic and allow Unmute.
+                com.anyaagent.app.core.CallAudio.restoreMic(this@AgentForegroundService)
+                realCallMutedAgent = false
+                if (AppState.inCall.value) {
+                    AppState.setCallMuted(false)
+                    AppState.setStatus(AnyaStatus.IDLE, "Call answer nahi hua")
+                }
+            }
+            if (line != null) {
+                AppState.addAnya(line)
+                // Do not play TTS into an active real call: keep the line silent.
+                if (!(wish == "answer" && line == "Answering the call.")) {
+                    speaker.speak(line)
+                }
+            }
+        }
+        return true
     }
 
     private fun isResumePhrase(text: String): Boolean {
@@ -350,9 +486,11 @@ class AgentForegroundService : Service() {
                         else R.string.notification_title_idle
                     )
                 )
-                // Hands-free: back to listening for the next sentence (unless call muted).
-                val muted = AppState.inCall.value && AppState.callMuted.value
-                if (handsFree && !muted) {
+                // Hands-free: back to listening for the next sentence (unless call muted
+                // or a real call is active).
+                val muted = (AppState.inCall.value && AppState.callMuted.value) ||
+                    com.anyaagent.app.core.CallGuard.inRealCall
+                if (handsFree && !muted && voice != null) {
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                     voice?.continuous = true
                     voice?.start()
@@ -413,11 +551,8 @@ class AgentForegroundService : Service() {
 
     /** Turns the microphone off but keeps the service alive for the next task. */
     private fun stopListeningOnly() {
-        handsFree = false
-        voice?.continuous = false
-        voice?.stop()
+        cancelListening("Mic off")
         AppState.endCall()
-        AppState.setStatus(AnyaStatus.IDLE, "Mic off")
         updateNotification(getString(R.string.notification_title_idle))
     }
 
@@ -523,14 +658,17 @@ class AgentForegroundService : Service() {
     }
 
     private fun stopEverything() {
+        listenGen++
         handsFree = false
-        voice?.continuous = false
+        val oldVoice = voice
+        voice = null
+        oldVoice?.continuous = false
         AppState.endCall()
         // Stopping only the microphone left the task running: the run coroutine has to die too.
         taskJob?.cancel()
         taskJob = null
         bluetooth.endSession()
-        voice?.stop()
+        oldVoice?.destroy()
         speaker.stop()
         AppState.setStatus(AnyaStatus.IDLE, "Stopped")
         AppState.clearPending()
@@ -648,6 +786,8 @@ class AgentForegroundService : Service() {
         const val ACTION_LIVE_START = "com.anyaagent.app.LIVE_START"
         const val ACTION_LIVE_END = "com.anyaagent.app.LIVE_END"
         const val ACTION_LIVE_MUTE = "com.anyaagent.app.LIVE_MUTE"
+        const val ACTION_REAL_CALL_ANSWERED = "com.anyaagent.app.REAL_CALL_ANSWERED"
+        const val ACTION_REAL_CALL_ENDED = "com.anyaagent.app.REAL_CALL_ENDED"
         const val FEEDBACK_ID = 2001
         const val EXTRA_TEXT = "text"
 
@@ -737,6 +877,30 @@ class AgentForegroundService : Service() {
             val intent = Intent(context, AgentForegroundService::class.java)
                 .setAction(ACTION_CALL_STOP)
             runCatching { context.startService(intent) }
+        }
+
+        /** A real call was answered while a live-call session is running. */
+        fun onRealCallAnswered(context: Context) {
+            if (!running) {
+                com.anyaagent.app.core.CallAudio.muteMic(context)
+                return
+            }
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_REAL_CALL_ANSWERED)
+            runCatching { context.startService(intent) }
+                .onFailure { startFgs(context, intent) }
+        }
+
+        /** The real call ended: restore the mic choice, keep the agent muted until Unmute. */
+        fun onRealCallEnded(context: Context) {
+            if (!running) {
+                com.anyaagent.app.core.CallAudio.restoreMic(context)
+                return
+            }
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_REAL_CALL_ENDED)
+            runCatching { context.startService(intent) }
+                .onFailure { startFgs(context, intent) }
         }
 
         fun stop(context: Context) {

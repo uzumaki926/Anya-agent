@@ -19,7 +19,9 @@ data class UiNode(
     val sensitive: Boolean,
     val focused: Boolean = false,
     val selected: Boolean = false,
-    val checked: Boolean? = null
+    val checked: Boolean? = null,
+    /** Field hint/label (kept even for sensitive fields so an OTP box is still recognisable). */
+    val hint: String = ""
 ) {
     val centerX: Int get() = bounds.centerX()
     val centerY: Int get() = bounds.centerY()
@@ -56,7 +58,12 @@ data class ScreenSnapshot(
         val lines = ArrayList<String>(limit)
         for (node in nodes) {
             if (lines.size >= limit) break
-            val label = node.text.trim().take(MAX_LABEL)
+            val rawLabel = if (node.sensitive && node.hint.isNotBlank()) {
+                "${node.text.trim()} (hint: ${node.hint.trim()})"
+            } else {
+                node.text.trim()
+            }
+            val label = rawLabel.take(MAX_LABEL)
             val important = node.editable || node.clickable || node.scrollable
             if (label.isEmpty() && !important) continue
             val pos = positionHint(node.bounds)

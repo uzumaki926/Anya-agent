@@ -126,15 +126,43 @@ sealed interface AgentAction {
             is TapLabel -> label
             else -> null
         }?.lowercase()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-        val screen = snapshot.nodes.joinToString(" ") { it.text }.lowercase()
-        val paymentScreen = PAYMENT_SCREEN.any { screen.contains(it) }
-        if (label.isNotEmpty() && MONEY.any { matchesPhrase(label, it) }) return "payment"
-        if (paymentScreen && (this is Tap || this is TapAt || this is LongPress ||
-                this is TapLabel || this is TapGrid || this is TapListItem)) {
+        if (label.isNotEmpty() && PaymentGuard.isPaymentLabel(label)) return "payment"
+        // A button whose text starts with "Order"/"Place order" is covered by the exact/phrase
+        // matcher above; "Order details" stays ordinary navigation.
+        if (PaymentGuard.isPaymentScreen(snapshot) && (this is Tap || this is TapAt ||
+                this is LongPress || this is TapLabel || this is TapGrid || this is TapListItem)) {
             return "payment"
         }
         return null
     }
+}
+
+/**
+ * Payment/order button and screen detection. Kept separate so the screen loop, the
+ * step gate and OTP-entry checks all agree on what a payment surface is.
+ */
+object PaymentGuard {
+    private val MONEY_EXACT = setOf(
+        "order", "place order", "place your order", "pay", "buy", "checkout", "purchase"
+    )
+    private val MONEY = listOf(
+        "pay", "pay now", "buy", "buy now", "order now", "place order", "place your order",
+        "purchase", "checkout", "transfer", "send money", "add money", "bhejo paisa",
+        "paisa bhejo", "proceed to pay", "proceed to payment", "continue to payment",
+        "confirm payment", "complete payment", "make payment", "submit order",
+        "payment karo", "order karo", "order kar do"
+    )
+    private val PAYMENT_SCREEN = listOf(
+        "pay now", "proceed to pay", "proceed to payment", "continue to payment",
+        "confirm payment", "complete payment", "make payment", "payment method",
+        "select payment", "choose payment", "checkout", "place order", "place your order",
+        "buy now", "send money", "add money", "upi pin", "enter upi", "scan & pay",
+        "scan and pay", "pay ₹", "pay rs", "amount to pay", "enter card details",
+        "card details", "add card", "net banking", "netbanking", "debit card", "credit card"
+    )
+
+    private fun normalize(text: String): String =
+        text.lowercase().replace(Regex("\\s+"), " ").trim()
 
     private fun matchesPhrase(haystack: String, phrase: String): Boolean {
         val joined = phrase.split(' ').filter { it.isNotBlank() }
@@ -142,17 +170,16 @@ sealed interface AgentAction {
         return Regex("(?<![\\p{L}\\p{N}])$joined(?![\\p{L}\\p{N}])").containsMatchIn(haystack)
     }
 
-    private companion object {
-        val MONEY = listOf(
-            "pay", "pay now", "buy", "buy now", "order now", "place order", "purchase",
-            "checkout", "transfer", "send money", "add money", "bhejo paisa",
-            "paisa bhejo", "proceed to pay", "confirm payment", "complete payment", "make payment"
-        )
-        val PAYMENT_SCREEN = listOf(
-            "pay now", "proceed to pay", "confirm payment", "complete payment", "make payment",
-            "checkout", "place order", "buy now", "send money", "add money", "upi pin",
-            "enter upi", "scan & pay", "scan and pay", "pay ₹", "pay rs", "amount to pay"
-        )
+    fun isPaymentLabel(raw: String): Boolean {
+        val label = normalize(raw)
+        if (label.isEmpty()) return false
+        if (label in MONEY_EXACT) return true
+        return MONEY.any { matchesPhrase(label, it) }
+    }
+
+    fun isPaymentScreen(snapshot: ScreenSnapshot): Boolean {
+        val screen = normalize(snapshot.nodes.joinToString(" ") { it.text })
+        return PAYMENT_SCREEN.any { screen.contains(it) }
     }
 }
 
