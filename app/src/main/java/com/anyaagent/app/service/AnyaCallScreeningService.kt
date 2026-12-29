@@ -6,8 +6,8 @@ import com.anyaagent.app.core.Prefs
 
 /**
  * Set Anya as the phone's call screening app (Settings → Call assistant). With that role
- * she sees the incoming number without READ_CALL_LOG and can announce the caller herself,
- * the same way Rox does.
+ * she sees the incoming number without READ_CALL_LOG and can announce the caller
+ * herself.
  *
  * This service must always pass the call through untouched; when the user has not enabled
  * Call assistant it does nothing at all (no event log, no CallGuard flag).

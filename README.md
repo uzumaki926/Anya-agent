@@ -1,4 +1,4 @@
-# AnyaAgent (v5.1)
+# AnyaAgent (v5.2)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -11,7 +11,7 @@ Thank you so much for downloading, installing, testing, and starring this reposi
 > - **Tested on only one phone (Redmi Note 9):** So far, the developer has only built and checked AnyaAgent on a **Redmi Note 9**. Settings guides exist for MIUI/HyperOS, Funtouch/OriginOS, ColorOS/OxygenOS/Realme UI, One UI, MagicOS, EMUI/HarmonyOS, Transsion, Nothing OS, Motorola, Flyme and ASUS, but AnyaAgent has **NOT** been device-tested on those brands or custom Android systems yet.
 > - **No guarantee & please stay cautious:** There is **no guarantee** that AnyaAgent will complete every task or work without mistakes. Wrong taps, stuck loops, missed buttons, failed actions, voice/Bluetooth issues, or unexpected behavior can happen.
 > - **Sensitive permissions:** AnyaAgent uses Android's **Accessibility Service (`Screen Control`)** to read your screen and perform real taps, swipes, scrolls, and typing. It also declares permissions for microphone, notifications & notification access, contacts, SMS read, call log read, making/answering calls, Bluetooth, floating overlay, and ignoring battery optimizations.
-> - **Note on automatic actions:** Payment steps require your tap on the approve button, but **messages, calls, app opens, and scrolling can run without asking first**. Always watch the screen carefully while Anya is running and use the notification **Stop** button whenever needed.
+> - **Note on automatic actions:** **Payments, UPI/banking and OTP/password/card secrets are hard-blocked**; ordinary requests such as messages, calls, app opens, links, sharing and scrolling run naturally without asking first. Always watch the screen carefully while Anya is running and use the notification **Stop** button whenever needed.
 
 ---
 
@@ -46,12 +46,12 @@ Please include these details in your email so the issue can be understood and fi
   - Call/message `report` (local call log & SMS summary) and `tasks` (list recent task tabs)
 - **Multi-provider AI failover (bring your own API key)** — the default path is one free key-based provider: **Google Gemini (AI Studio)**, **Groq**, **OpenRouter**, **DeepSeek**, or **Cloudflare Workers AI**, plus any custom OpenAI-compatible URL. Optional keyless trials (**Kilo AI Gateway**, **GrexLabs**) stay **off by default** until you explicitly opt in in Settings → Models. If one provider hits a rate limit or error, it attempts to fall back to the next.
 - **Optional web search answers (Tavily + keyless fallback)** — if you add a Tavily key in Settings → Search, Anya answers factual questions via Tavily. With no Tavily key (or if Tavily fails), it can use DuckDuckGo's keyless Instant Answer API. Answers are cached locally for 6 hours.
-- **Voice commands & voice options** — speech input uses Android's on-device recogniser on API 31+ when available and the system recogniser otherwise (your phone locale first, then Indian English/Hindi for Hinglish; requests offline recognition when possible). Replies use Android TTS by default or optional online TTS (VoiceRSS, Google Cloud TTS, ElevenLabs) with locale fallback, and Anya attempts Bluetooth SCO headset routing. The old ~350 MB sherpa-onnx offline/wake-word model was removed; there is no bundled wake word.
-- **Call assistant (off by default) & notification access** — uses Notification Listener & TelecomManager to read notifications locally. The **Call assistant** is off by default: calls are not announced, the ringtone is not muted and nothing listens for voice commands. Turning it on enables caller announcements and Answer/Decline buttons; voice answer and audio takeover need the separate **speaker/audio takeover** opt-in, and your audio/ring settings are restored when the call ends.
+- **Voice commands & voice options** — speech input uses Android's on-device recogniser on API 31+ when available and the system recogniser otherwise (your phone locale first, then Indian English/Hindi for Hinglish; requests offline recognition when possible). Replies use Android TTS by default or optional online TTS (VoiceRSS, Google Cloud TTS, ElevenLabs) with locale fallback, and Anya attempts Bluetooth SCO headset routing. The old ~350 MB sherpa-onnx offline/wake-word model was removed; there is no bundled wake word. **Live call** (phone button on Home) opens a call-style continuous voice session with spoken replies, transcript, Mute and End call.
+- **Call assistant (off by default) & notification access** — uses Notification Listener & TelecomManager to read notifications locally. The **Call assistant** is off by default: calls are not announced, the ringtone is not muted and nothing listens for voice commands. Turning it on enables caller announcements and Answer/Decline buttons; voice answer and audio takeover need the separate **speaker/audio takeover** opt-in, and your audio/ring settings are restored when the call ends. The separate **Live call** mode on Home is Anya talking with you, not a takeover of a real incoming call.
 - **Task tabs & recipe memory** — keeps the last 10 task tabs (running / done / not done) and stores successful task steps locally to reduce repeat AI calls.
 - **Floating overlay & Quick Settings tile** — shows a floating Anya bubble, status captions, a notification with Stop/Mic controls, and a Quick Settings tile.
 - **Dedicated Permissions screen** — quick shortcuts to Accessibility, Notification Access, App Permissions, Autostart / background settings (MIUI/HyperOS, Funtouch/OriginOS, ColorOS/OxygenOS/Realme UI, One UI, MagicOS, EMUI/HarmonyOS, Transsion, Nothing, Motorola, Flyme, ASUS + Android fallback), and Battery optimisation.
-- **On-device privacy protections** — blocks sensitive packages (UPI/banking apps, Amazon/Flipkart payment apps, authenticator/password managers, and Android system dialogs like Permission Controller / Package Installer / SystemUI), masks password fields and patterns that look like OTPs/cards/UPI IDs/emails/phones, encrypts API keys via Android Keystore (`AES-GCM`), disables Android backups (`allowBackup="false"`), uses HTTPS only (`usesCleartextTraffic="false"`), and offers a masked shareable debug dump.
+- **On-device privacy protections** — blocks sensitive packages (UPI/banking apps, wallets, authenticator/password managers, and system dialogs like Permission Controller / Package Installer / SystemUI; ordinary apps such as Settings, Amazon, Flipkart and Myntra stay usable), refuses payments/UPI/banking, masks password fields and OTP/password/card/secret outgoing text, masks patterns that look like OTPs/cards/UPI IDs/emails/phones, encrypts API keys via Android Keystore (`AES-GCM`), disables Android backups (`allowBackup="false"`), uses HTTPS only (`usesCleartextTraffic="false"`), and offers a masked shareable debug dump.
 
 ---
 
@@ -101,7 +101,7 @@ OEM battery/autostart guide pages exist for Xiaomi/Redmi/POCO (MIUI/HyperOS), vi
 
 ### Download APK (Testing Build)
 
-Built APKs (`versionName "5.1"` / `versionCode 7`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v5.1-apks`** artifact on each run (Actions tab → latest "Build APK" run). Unit tests run as a blocking step before the APK build, and artifact names follow the `versionName` in `app/build.gradle.kts`.
+Built APKs (`versionName "5.2"` / `versionCode 8`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v5.2-apks`** artifact on each run (Actions tab → latest "Build APK" run). Unit tests run as a blocking step before the APK build, and artifact names follow the `versionName` in `app/build.gradle.kts`.
 
 ### Build From Source
 
@@ -131,7 +131,7 @@ GitHub Actions (`.github/workflows/build.yml`) runs the unit tests as a blocking
 - **Not every app is readable:** Games, DRM video, some custom UIs, and blocked apps (banking/UPI/password managers/system dialogs) cannot be controlled by Anya.
 - **Android 8–10 limitations:** No Accessibility screenshot API, so vision/Set-of-Mark screenshots and OCR of canvas-only screens are unavailable; Android 8–10 uses the accessibility tree and gestures only.
 - **Free-tier API limits:** Long or multi-step tasks can exhaust daily/minute quotas quickly.
-- **Voice:** Speech recognition prefers the on-device recogniser on Android 12+ when the ROM provides one and falls back to the system recogniser; replies use Android TTS or an optional online TTS provider; Bluetooth routing and language support vary across devices. No bundled wake-word model is included.
+- **Voice:** Speech recognition prefers the on-device recogniser on Android 12+ when the ROM provides one and falls back to the system recogniser; replies use Android TTS or an optional online TTS provider; Bluetooth routing and language support vary across devices. No bundled wake-word model is included; use the mic button, floating bubble, Quick Settings tile or the call-style **Live call** screen.
 - **Optional Anya IME:** The `commitText` typing fallback only works after you explicitly select "AnyaAgent" as a keyboard in Android settings; the app never switches keyboards automatically.
 - **Model IDs change often:** Use **Models laao** in Settings to refresh the provider's current model list.
 

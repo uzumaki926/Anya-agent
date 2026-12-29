@@ -8,6 +8,7 @@ import com.anyaagent.app.core.SecureStore
 import com.anyaagent.app.llm.ModelRouter
 import com.anyaagent.app.ui.ActivityScreen
 import com.anyaagent.app.ui.HomeScreen
+import com.anyaagent.app.ui.LiveCallScreen
 import com.anyaagent.app.ui.OnboardingScreen
 import com.anyaagent.app.ui.PermissionsScreen
 import com.anyaagent.app.ui.PrivacyScreen
@@ -36,6 +37,17 @@ class ScreenRenderTest {
             }
         }
         composeRule.onNodeWithText("Anya").assertExists()
+    }
+
+    @Test
+    fun liveCallScreenRenders() {
+        composeRule.setContent {
+            AnyaTheme {
+                LiveCallScreen(onEnd = {}, onMute = {})
+            }
+        }
+        composeRule.onNodeWithText("Live call").assertExists()
+        composeRule.onNodeWithText("End call").assertExists()
     }
 
     @Test

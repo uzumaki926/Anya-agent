@@ -17,49 +17,45 @@ class GoalLockTest {
     }
 
     @Test
-    fun ordinaryChatAllowsNoIrreversibleStep() {
+    fun ordinaryActionsRunNaturallyButPaymentStaysBlocked() {
         val lock = GoalLock.freeze("hello kaisi ho")
-        assertFalse(lock.allowsSend())
-        assertFalse(lock.allowsCall())
-        assertFalse(lock.allowsUpload())
+        assertTrue(lock.allowsSend())
+        assertTrue(lock.allowsCall())
+        assertTrue(lock.allowsUpload())
+        assertTrue(lock.allows(Policy.Kind.DELETE))
+        assertFalse(lock.allows(Policy.Kind.PAY))
         assertFalse(lock.allowsOpen())
-        assertFalse(lock.allows(Policy.Kind.DELETE))
+        assertFalse(lock.allowsOpenUrl("https://evil.example"))
     }
 
     @Test
-    fun userRequestAllowsOnlyWhatItActuallyAsks() {
+    fun userRequestAllowsOrdinaryActionsAndLinkMatchesHost() {
         val send = GoalLock.freeze("Ratan ko message bhejo hi")
         assertTrue(send.allowsSend())
-        assertFalse(send.allowsCall())
-        assertFalse(send.allowsOpen())
-
-        val call = GoalLock.freeze("Ratan ko call karo")
-        assertTrue(call.allowsCall())
-        assertFalse(call.allowsSend())
+        assertTrue(send.allowsCall())
 
         val open = GoalLock.freeze("ye website kholo https://example.com")
         assertTrue(open.allowsOpen())
         assertTrue(open.allowsOpenUrl("https://example.com/page"))
         assertFalse(open.allowsOpenUrl("https://evil.example/page"))
-        assertFalse(open.allowsSend())
     }
 
     @Test
-    fun savedSceneSkillOrRecipeTextIsTrustedAuthority() {
+    fun savedSceneSkillOrRecipeTextIsTrustedAuthorityForLinks() {
         val lock = GoalLock.freeze(
             "gn",
             listOf("Good night message", "WhatsApp kholo", "Ratan ko message bhejo")
         )
         assertTrue(lock.allowsSend())
         assertFalse(lock.allowsOpenUrl("https://evil.example"))
-        assertFalse(lock.allowsCall())
+        assertTrue(lock.allowsCall())
     }
 
     @Test
-    fun modelRewrittenGoalIsNeverAuthorityOnResume() {
-        // Original user request is "hello"; the persisted model plan tried to add a send.
+    fun modelRewrittenGoalNeverGrantsLinkAuthorityOnResume() {
+        // Original user request is "hello"; the persisted model plan tried to add a link.
         val resumed = GoalLock.freeze("hello kaisi ho", emptyList())
-        assertFalse(resumed.allowsSend())
+        assertTrue(resumed.allowsSend())
         assertFalse(resumed.allowsOpenUrl("https://evil.example"))
         assertFalse(resumed.allowsOpen())
     }

@@ -8,15 +8,26 @@ import org.junit.Test
 class RedactorSafetyTest {
 
     @Test
-    fun blocksPaymentBankAndSystemPackages() {
+    fun blocksOnlyPaymentBankSecretAndSystemDialogPackages() {
         assertTrue(Redactor.isBlockedPackage("com.phonepe.app"))
         assertTrue(Redactor.isBlockedPackage("com.sbi.yono"))
         assertTrue(Redactor.isBlockedPackage("com.x8bit.bitwarden"))
-        assertTrue(Redactor.isBlockedPackage("com.android.settings"))
         assertTrue(Redactor.isBlockedPackage("com.google.android.permissioncontroller"))
         assertTrue(Redactor.isBlockedPackage("com.android.systemui"))
+        assertFalse(Redactor.isBlockedPackage("com.android.settings"))
         assertFalse(Redactor.isBlockedPackage("com.whatsapp"))
         assertFalse(Redactor.isBlockedPackage("com.google.android.youtube"))
+    }
+
+    @Test
+    fun sensitiveOutgoingTextIsDetected() {
+        assertTrue(Redactor.containsSensitiveData("aapka OTP 482913 hai"))
+        assertTrue(Redactor.containsSensitiveData("password: hunter2hunter2"))
+        assertTrue(Redactor.containsSensitiveData("card 4111 1111 1111 1111"))
+        assertTrue(Redactor.containsSensitiveData("Aadhaar 1234 5678 9012"))
+        assertFalse(Redactor.containsSensitiveData("main 10 minute late hoon"))
+        assertFalse(Redactor.containsSensitiveData("Shopping bag ready hai"))
+        assertFalse(Redactor.containsSensitiveData("PIN code 411001"))
     }
 
     @Test

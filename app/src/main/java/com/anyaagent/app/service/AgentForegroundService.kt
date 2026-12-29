@@ -93,6 +93,9 @@ class AgentForegroundService : Service() {
             ACTION_FB_NO -> answerFeedback(false)
             ACTION_CALL_LISTEN -> if (callAssistantAllowed()) callListenFor() else callStopListening()
             ACTION_CALL_STOP -> callStopListening()
+            ACTION_LIVE_START -> startLiveCall()
+            ACTION_LIVE_END -> endLiveCall()
+            ACTION_LIVE_MUTE -> toggleLiveMute()
         }
         return START_STICKY
     }
@@ -101,6 +104,7 @@ class AgentForegroundService : Service() {
 
     override fun onDestroy() {
         running = false
+        AppState.endCall()
         callVoice?.destroy()
         callVoice = null
         bluetooth.endSession()
@@ -124,9 +128,10 @@ class AgentForegroundService : Service() {
                 if (isSleepPhrase(text)) {
                     // "sleep" / "so jao" closes the mic at once.
                     stopListeningOnly()
-                } else if (handsFree && !screenReady()) {
+                } else if (handsFree && !screenReady() && !AppState.inCall.value) {
                     // Only the person holding the phone: a locked screen means the voice is
                     // background noise (someone else talking, TV, pocket), so it is ignored.
+                    // An explicit live call is different — the user is deliberately talking.
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                 } else {
                     runTask(text)
@@ -150,6 +155,35 @@ class AgentForegroundService : Service() {
             bluetooth.awaitSco()
             voice?.start()
         }
+    }
+
+    // --------------------------------------------------------------- live call
+
+    /** Full-screen call-style live voice: continuous listening + natural replies. */
+    private fun startLiveCall() {
+        AppState.startCall()
+        beginListening()
+        updateNotification(getString(R.string.notification_title_live))
+    }
+
+    private fun endLiveCall() {
+        AppState.endCall()
+        stopEverything()
+    }
+
+    private fun toggleLiveMute() {
+        val muted = !AppState.callMuted.value
+        AppState.setCallMuted(muted)
+        if (muted) {
+            // Fully drop the recogniser so a pending last result cannot run a task while muted.
+            handsFree = false
+            voice?.destroy()
+            voice = null
+            AppState.setStatus(AnyaStatus.IDLE, "Muted")
+        } else {
+            beginListening()
+        }
+        updateNotification(getString(R.string.notification_title_live))
     }
 
     private fun isResumePhrase(text: String): Boolean {
@@ -310,12 +344,20 @@ class AgentForegroundService : Service() {
             } finally {
                 busy = false
                 bluetooth.endSession()
-                updateNotification(getString(R.string.notification_title_idle))
-                // Hands-free: back to listening for the next sentence.
-                if (handsFree) {
+                updateNotification(
+                    getString(
+                        if (AppState.inCall.value) R.string.notification_title_live
+                        else R.string.notification_title_idle
+                    )
+                )
+                // Hands-free: back to listening for the next sentence (unless call muted).
+                val muted = AppState.inCall.value && AppState.callMuted.value
+                if (handsFree && !muted) {
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                     voice?.continuous = true
                     voice?.start()
+                } else if (handsFree && muted) {
+                    AppState.setStatus(AnyaStatus.IDLE, "Muted")
                 } else {
                     // Task khatam: purani state (IDLE) par wapas, agla task taiyar.
                     AppState.setStatus(AnyaStatus.IDLE, "")
@@ -374,6 +416,7 @@ class AgentForegroundService : Service() {
         handsFree = false
         voice?.continuous = false
         voice?.stop()
+        AppState.endCall()
         AppState.setStatus(AnyaStatus.IDLE, "Mic off")
         updateNotification(getString(R.string.notification_title_idle))
     }
@@ -469,7 +512,12 @@ class AgentForegroundService : Service() {
             } finally {
                 busy = false
                 bluetooth.endSession()
-                updateNotification(getString(R.string.notification_title_idle))
+                updateNotification(
+                    getString(
+                        if (AppState.inCall.value) R.string.notification_title_live
+                        else R.string.notification_title_idle
+                    )
+                )
             }
         }
     }
@@ -477,6 +525,7 @@ class AgentForegroundService : Service() {
     private fun stopEverything() {
         handsFree = false
         voice?.continuous = false
+        AppState.endCall()
         // Stopping only the microphone left the task running: the run coroutine has to die too.
         taskJob?.cancel()
         taskJob = null
@@ -542,7 +591,7 @@ class AgentForegroundService : Service() {
             Intent(this, AgentForegroundService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return NotificationCompat.Builder(this, AnyaApp.CHANNEL_SERVICE)
+        val builder = NotificationCompat.Builder(this, AnyaApp.CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_anya_face)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
@@ -558,6 +607,19 @@ class AgentForegroundService : Service() {
                     android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
                 )
             )
+        if (AppState.inCall.value) {
+            builder.addAction(
+                0,
+                "End call",
+                android.app.PendingIntent.getService(
+                    this,
+                    6,
+                    Intent(this, AgentForegroundService::class.java).setAction(ACTION_LIVE_END),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+        }
+        return builder
             .setOngoing(true)
             .setSilent(true)
             .build()
@@ -583,6 +645,9 @@ class AgentForegroundService : Service() {
         const val ACTION_FB_NO = "com.anyaagent.app.FB_NO"
         const val ACTION_CALL_LISTEN = "com.anyaagent.app.CALL_LISTEN"
         const val ACTION_CALL_STOP = "com.anyaagent.app.CALL_STOP"
+        const val ACTION_LIVE_START = "com.anyaagent.app.LIVE_START"
+        const val ACTION_LIVE_END = "com.anyaagent.app.LIVE_END"
+        const val ACTION_LIVE_MUTE = "com.anyaagent.app.LIVE_MUTE"
         const val FEEDBACK_ID = 2001
         const val EXTRA_TEXT = "text"
 
@@ -616,6 +681,30 @@ class AgentForegroundService : Service() {
             val intent = Intent(context, AgentForegroundService::class.java)
                 .setAction(ACTION_LISTEN)
             return startFgs(context, intent)
+        }
+
+        /** Starts the call-style live voice session (continuous listening + spoken replies). */
+        fun startLiveCall(context: Context): Boolean {
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_LIVE_START)
+            return startFgs(context, intent)
+        }
+
+        fun endLiveCall(context: Context) {
+            if (!running) {
+                AppState.endCall()
+                return
+            }
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_LIVE_END)
+            runCatching { context.startService(intent) }.onFailure { startFgs(context, intent) }
+        }
+
+        fun toggleCallMute(context: Context) {
+            if (!running) return
+            val intent = Intent(context, AgentForegroundService::class.java)
+                .setAction(ACTION_LIVE_MUTE)
+            runCatching { context.startService(intent) }.onFailure { startFgs(context, intent) }
         }
 
         fun run(context: Context, text: String) {

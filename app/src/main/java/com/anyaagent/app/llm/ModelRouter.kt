@@ -229,7 +229,7 @@ class ModelRouter(
             "transcribe", "whisper", "guard", "moderation", "rerank", "reward"
         )
 
-        /** Fast chat models first — the same idea as Rox's quick replies. */
+        /** Fast chat models first for quick replies. */
         private val FAST_MODEL_HINTS = listOf("flash", "mini", "lite", "fast", "instant", "small", "nano")
     }
 }

@@ -40,7 +40,7 @@ object Conversation {
         AppState.messages.value.lastOrNull { it.fromUser && it.text.isNotBlank() }?.text.orEmpty()
 
     /**
-     * The getrox tool's answer: one short block with the conversation so far, the result
+     * The get_context tool's answer: one short block with the conversation so far, the result
      * list that is on screen and the remembered facts. Kept small on purpose — it goes
      * into the prompt.
      */

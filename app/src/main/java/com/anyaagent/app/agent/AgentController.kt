@@ -565,12 +565,22 @@ class AgentController(
                 return finish(refused, null, steps)
             }
 
-            // A step that cannot be taken back needs the user's own sentence to justify it.
-            // The check reads the task, never the model's JSON, so the model cannot approve
-            // itself. A step the request never asked for is blocked, not questioned.
+            // Only payment is a hard block. Messages, calls, sharing, opening apps and
+            // other ordinary requests run naturally without an extra authority gate.
             val stepKind = Policy.kindOf(Policy.labelOf(action, snapshot))
-            if (stepKind != null && !goalLock.allows(stepKind)) {
-                val refused = "Ye step (${action.describe()}) aapne nahi maanga tha, isliye main ise nahi karungi."
+            if (Policy.isHardBlocked(stepKind)) {
+                val refused = "Payment wala step main nahi karungi (${action.describe()}). Paisa aap khud bhejiye."
+                speak(refused)
+                return finish(refused, null, steps)
+            }
+            val outgoingText = when (action) {
+                is AgentAction.WaSend -> action.text
+                is AgentAction.SmsSend -> action.text
+                is AgentAction.WaReply -> action.text
+                else -> null
+            }
+            if (outgoingText != null && Redactor.containsSensitiveData(outgoingText)) {
+                val refused = "OTP, password ya card jaisa sensitive text main nahi bhejungi. Aap khud bhejiye."
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -587,11 +597,6 @@ class AgentController(
                 is AgentAction.TypeLabel -> action.text
                 is AgentAction.TypeAndSubmitLabel -> action.text
                 else -> null
-            }
-            if (typedText != null && Policy.isDestructiveCommand(typedText)) {
-                val refused = "Ye command delete ya control chheenta hai — aapke bina nahi chalaungi."
-                speak(refused)
-                return finish(refused, null, steps)
             }
             if (typedText != null) {
                 // Skytaps-style hard block: a secret field is never typed into, whatever
@@ -714,7 +719,7 @@ class AgentController(
                 }
                 AgentAction.GetContext -> {
                     val ctx = Conversation.contextBlock(userNote = memory.summaryForPrompt(360))
-                    steps += "getrox: $ctx"
+                    steps += "get_context: $ctx"
                     continue
                 }
                 AgentAction.ReadScreen, is AgentAction.SmsRead, is AgentAction.WaRead,
@@ -1221,7 +1226,9 @@ class AgentController(
     }
 
     private fun speak(text: String) {
-        if (!prefs.speakReplies || text.isBlank()) return
+        // A live call is voice-first: replies are always spoken there, even if the
+        // normal "Speak replies aloud" switch is off.
+        if ((!prefs.speakReplies && !AppState.inCall.value) || text.isBlank()) return
         AppState.setStatus(AnyaStatus.SPEAKING, text)
         speaker?.speak(text)
     }
@@ -1242,11 +1249,11 @@ class AgentController(
         return RunResult(text, pending, steps, finished, runActions.toList())
     }
 
-    /** Questions Anya must always ask: she cannot guess a secret or make a bank login. */
+    /** Questions Anya must always ask: she cannot guess a secret or make a payment. */
     private fun isHardBlocker(question: String): Boolean {
         if (Redactor.looksSecret(question, "")) return true
         return Regex(
-            "\\b(login|log in|sign in|sign up|bank|banking|payment|upi|verification code|card number)\\b",
+            "\\b(bank|banking|payment|upi|verification code|card number|password|passcode)\\b",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(question)
     }

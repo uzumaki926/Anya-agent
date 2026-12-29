@@ -1,6 +1,6 @@
 # AnyaAgent — Privacy Policy
 
-Last updated: 28 December 2026
+Last updated: 29 December 2026
 
 AnyaAgent ("the app", "we") is an Android on-phone assistant.
 This policy explains what data the app touches, why, and where it goes.
@@ -32,7 +32,8 @@ reports back when the task is done — and says why when it is not.
 - **Voice** — Anya has no bundled wake-word or offline speech model. Voice input uses
   Android's own system speech recogniser (which may send audio to Google's speech
   service under Google's privacy policy) and replies use Android's system text-to-speech
-  engine or an online voice provider you choose.
+  engine or an online voice provider you choose. **Live call** keeps this recogniser and
+  voice active continuously until you tap Mute or End call.
 - **Debug dump** — only created when an error happens or when you tap "Share debug file".
   It contains the error, the prompt, the screen text (phone numbers, emails, card numbers
   and API keys are masked) and is shared only when you choose to share it.
@@ -96,8 +97,9 @@ function. You can revoke any of them in Android Settings at any time.
 - API keys are stored encrypted in the Android Keystore.
 - All network traffic uses HTTPS; cleartext traffic is disabled.
 - App data is not included in Android backups (`allowBackup=false`).
-- Money: a payment step is never done without your tap on the approve button. Messages,
-  calls, app opens and scrolling run without asking.
+- Money and secrets: payment steps, UPI/banking actions, password/OTP/PIN/CVV fields and
+  OTP/password/card-like outgoing message text are refused. Messages, calls, app opens,
+  links named in your request, sharing and scrolling run without asking.
 
 ## 6. Deleting your data
 
@@ -128,8 +130,13 @@ If this policy changes, the "Last updated" date above changes with it.
 - **Phone with no lock.** If your phone has no PIN, pattern or password, Anya may wake the
   screen, open the app, type the message, send it, close the app and note it in the report.
   With a secure lock this is not possible and Anya does not try.
-- **Money is never sent.** Anya refuses every payment step, in every app, for everyone. You
-  pay yourself.
+- **Money and secrets are never touched.** Anya refuses every payment/UPI/banking step, in
+  every app, for everyone, and never types or sends OTP, password, PIN, CVV or card secrets.
+  You pay and enter secrets yourself.
+- **Live call.** Tapping the phone button on Home opens a call-style session: Anya keeps
+  listening for your voice, answers out loud, shows the latest transcript, and stops when
+  you tap Mute or End call. Only payments/UPI/banking and OTP/password/card secrets are
+  refused.
 - **Calls (Call assistant off by default).** With Call assistant off, Anya does not touch
   calls: it does not announce them, does not mute the ringtone, does not listen, and does
   not read the telephony callback. The `report` command still reads your call log locally.

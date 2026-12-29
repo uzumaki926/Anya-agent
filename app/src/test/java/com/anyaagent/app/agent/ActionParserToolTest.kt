@@ -4,16 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The tool names the model is told about (same names Rox uses) must parse to an action. */
+/** The tool names the model is told about must parse to an action. */
 class ActionParserToolTest {
 
     private fun action(json: String): AgentAction = ActionParser.parse(json).action
 
     @Test
-    fun roxStyleToolNamesParse() {
+    fun toolNamesParse() {
         assertEquals(AgentAction.ReadScreen, action("""{"say":"x","actions":[{"op":"read_screen"}]}"""))
         assertEquals(AgentAction.LookAtScreen, action("""{"say":"x","actions":[{"op":"look_at_screen"}]}"""))
-        assertEquals(AgentAction.GetContext, action("""{"say":"x","actions":[{"op":"getrox"}]}"""))
+        assertEquals(AgentAction.GetContext, action("""{"say":"x","actions":[{"op":"get_context"}]}"""))
         assertEquals(AgentAction.Tap(3), action("""{"say":"x","actions":[{"op":"taptool","id":3}]}"""))
         assertEquals(
             AgentAction.TypeText(2, "hi"),

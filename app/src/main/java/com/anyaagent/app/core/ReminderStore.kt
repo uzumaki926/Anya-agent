@@ -15,8 +15,8 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * On-device reminder storage and AlarmManager scheduler (inspired by Rox's
- * ReminderCalendarManager). Works with both exact alarms (when allowed) and
+ * On-device reminder storage and AlarmManager scheduler. Works with both exact
+ * alarms (when allowed) and
  * inexact `setAndAllowWhileIdle` fallback so it never crashes on Android 12+.
  */
 object ReminderStore {

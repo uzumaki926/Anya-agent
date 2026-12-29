@@ -4,37 +4,41 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Direct OS actions from the Brain are gated by the user's own words, not the model. */
+/** Direct OS actions run naturally; only unsafe links and sensitive outgoing text are blocked. */
 class DirectOpGuardTest {
 
     @Test
-    fun sendAndCallRequireUserRequest() {
+    fun ordinarySendAndCallRunWithoutExtraAuthority() {
         val send = DirectOp.SendWhatsApp("Ratan", "hi")
         val sms = DirectOp.SendSms("9876543210", "hi")
         val call = DirectOp.CallContact("Ratan")
 
-        assertNotNull(DirectOpGuard.violation("hello kaisi ho", listOf(send)))
-        assertNotNull(DirectOpGuard.violation("hello kaisi ho", listOf(sms)))
-        assertNotNull(DirectOpGuard.violation("hello kaisi ho", listOf(call)))
-
-        assertNull(DirectOpGuard.violation("Ratan ko message bhejo hi", listOf(send)))
-        assertNull(DirectOpGuard.violation("9876543210 ko sms bhejo", listOf(sms)))
-        assertNull(DirectOpGuard.violation("Ratan ko call karo", listOf(call)))
+        assertNull(DirectOpGuard.violation("hello kaisi ho", listOf(send)))
+        assertNull(DirectOpGuard.violation("hello kaisi ho", listOf(sms)))
+        assertNull(DirectOpGuard.violation("hello kaisi ho", listOf(call)))
     }
 
     @Test
-    fun routedIntentsAreGatedToo() {
+    fun sensitiveOutgoingTextIsBlocked() {
+        val otp = DirectOp.SendWhatsApp("Ratan", "OTP 482913")
+        val password = DirectOp.SendSms("9876543210", "password: hunter2hunter2")
+        val msg = DirectOp.RunIntent(Intent.Message("Ratan", "CVV 123", whatsapp = false))
+
+        assertNotNull(DirectOpGuard.violation("bhejo", listOf(otp)))
+        assertNotNull(DirectOpGuard.violation("bhejo", listOf(password)))
+        assertNotNull(DirectOpGuard.violation("bhejo", listOf(msg)))
+        assertNull(DirectOpGuard.violation("bhejo", listOf(DirectOp.SendWhatsApp("Ratan", "main aa raha hoon"))))
+    }
+
+    @Test
+    fun routedIntentsRunWithoutExtraAuthority() {
         val message = DirectOp.RunIntent(Intent.Message("Ratan", "hi", whatsapp = false))
         val dial = DirectOp.RunIntent(Intent.Dial("Ratan"))
         val share = DirectOp.RunIntent(Intent.ShareFile("photo", "latest"))
 
-        assertNotNull(DirectOpGuard.violation("kya haal hai", listOf(message)))
-        assertNotNull(DirectOpGuard.violation("kya haal hai", listOf(dial)))
-        assertNotNull(DirectOpGuard.violation("kya haal hai", listOf(share)))
-
-        assertNull(DirectOpGuard.violation("Ratan ko message bhejo", listOf(message)))
-        assertNull(DirectOpGuard.violation("Ratan ko phone karo", listOf(dial)))
-        assertNull(DirectOpGuard.violation("latest photo share karo", listOf(share)))
+        assertNull(DirectOpGuard.violation("kya haal hai", listOf(message)))
+        assertNull(DirectOpGuard.violation("kya haal hai", listOf(dial)))
+        assertNull(DirectOpGuard.violation("kya haal hai", listOf(share)))
     }
 
     @Test
@@ -60,14 +64,14 @@ class DirectOpGuardTest {
     }
 
     @Test
-    fun trustedUserAuthoredSceneAuthorizesButModelGoalDoesNot() {
-        val send = DirectOp.SendWhatsApp("Ratan", "Good night")
-        assertNotNull(DirectOpGuard.violation("gn", listOf(send)))
+    fun trustedUserAuthoredSceneAllowsLinkButModelGoalDoesNot() {
+        val link = DirectOp.OpenUrl("https://example.com/gn")
+        assertNotNull(DirectOpGuard.violation("gn", listOf(link)))
         assertNull(
             DirectOpGuard.violation(
                 "gn",
-                listOf(send),
-                trustedAuthority = listOf("Good night message", "Ratan ko message bhejo")
+                listOf(link),
+                trustedAuthority = listOf("Good night page", "open https://example.com/gn")
             )
         )
     }

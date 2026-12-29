@@ -1,8 +1,8 @@
 package com.anyaagent.app.agent
 
 /**
- * The tool list the model is told about — one short line per tool, the same names Rox
- * uses plus Andee-style grid & submit tools.
+ * The tool list the model is told about — one short line per tool, with common aliases
+ * and grid & submit helpers.
  */
 object Tools {
 
@@ -58,7 +58,7 @@ object Tools {
             "open a web search: {\"op\":\"web_search\",\"query\":\"...\"}"
         ),
         Tool(
-            "getrox", listOf("get_context", "getcontext", "context", "memory"),
+            "get_context", listOf("getcontext", "context", "memory"),
             "get the context: last conversation turns, the last result list, the remembered facts"
         )
     )

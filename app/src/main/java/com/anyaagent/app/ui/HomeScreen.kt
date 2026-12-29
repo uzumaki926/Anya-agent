@@ -52,7 +52,8 @@ fun HomeScreen(
     onSend: (String) -> Unit,
     onListen: () -> Unit,
     onConfirm: () -> Unit,
-    onCancelPending: () -> Unit
+    onCancelPending: () -> Unit,
+    onLiveCall: () -> Unit = {}
 ) {
     val status by AppState.status.collectAsStateWithLifecycle()
     val caption by AppState.caption.collectAsStateWithLifecycle()
@@ -277,6 +278,21 @@ fun HomeScreen(
                     ),
                     contentDescription = "Speak",
                     tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.width(LocalSpacing.current.xs))
+            IconButton(
+                onClick = onLiveCall,
+                modifier = Modifier
+                    .size(Dimens.touchTarget)
+                    .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraLarge)
+            ) {
+                Icon(
+                    painter = androidx.compose.ui.res.painterResource(
+                        com.anyaagent.app.R.drawable.ic_call
+                    ),
+                    contentDescription = "Live call",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
             Spacer(Modifier.width(LocalSpacing.current.xs))

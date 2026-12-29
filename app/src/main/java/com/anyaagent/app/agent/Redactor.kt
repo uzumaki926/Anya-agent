@@ -21,9 +21,6 @@ object Redactor {
         "com.bharatpe.app",
         "com.cred",
         "in.org.npci.upiapp",
-        "com.amazon.mShop.android.shopping",        // Amazon (payment flows)
-        "com.flipkart.android",
-        "com.myntra.android",
         // Banks
         "com.sbi.lotusintouch",
         "com.sbi.SBIFreedomPlus",
@@ -56,15 +53,14 @@ object Redactor {
         "com.x8bit.bitwarden",
         "com.trusona.authenticator",
         "com.duo.android",
-        // System surfaces an agent must never drive: permission prompts, installers,
-        // the system UI and phone settings. Same rule Skytaps applies.
+        // System surfaces an agent must never drive: permission prompts, installers and
+        // the system UI. Phone Settings is a normal app (direct open_settings intents
+        // also exist), so it stays available for ordinary tasks.
         "com.android.systemui",
         "com.google.android.permissioncontroller",
         "com.android.permissioncontroller",
         "com.android.packageinstaller",
-        "com.google.android.packageinstaller",
-        "com.android.settings",
-        "com.android.providers.settings"
+        "com.google.android.packageinstaller"
     )
 
     /** Provider keys sometimes come back inside an error body; never let one reach a file. */
@@ -124,6 +120,18 @@ object Redactor {
     }
 
     fun isBlockedPackage(packageName: String): Boolean = packageName in BLOCKED_PACKAGES
+
+    /**
+     * True when text carries a secret that must never be sent out or typed elsewhere:
+     * OTP/password/PIN/CVV/card/Aadhaar/API-key-like data. Ordinary message text passes.
+     */
+    fun containsSensitiveData(input: String): Boolean {
+        if (input.isBlank()) return false
+        if (API_KEY.containsMatchIn(input) || API_KEY_FIELD.containsMatchIn(input)) return true
+        if (CARD.containsMatchIn(input) || AADHAAR.containsMatchIn(input)) return true
+        val cleaned = normalize(input).replace(PINCODE_CONTEXT, " ")
+        return SECRET_WORDS.any { containsPhrase(cleaned, it) }
+    }
 
     /** True when the text around a field suggests a secret. */
     fun looksSecret(hint: String, text: String): Boolean {

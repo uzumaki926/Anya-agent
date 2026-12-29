@@ -33,6 +33,12 @@ class RedactorTest {
     }
 
     @Test
+    fun sensitiveDataDetectorKeepsOrdinaryChatOpen() {
+        assertFalse(Redactor.containsSensitiveData("kal milte hain"))
+        assertTrue(Redactor.containsSensitiveData("mera OTP 482913 hai"))
+    }
+
+    @Test
     fun masksOtpWhenTheContextSaysSecret() {
         assertEquals("OTP ••••", Redactor.mask("OTP 482913", "enter otp"))
     }

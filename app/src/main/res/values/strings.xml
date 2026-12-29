@@ -8,5 +8,6 @@
     <string name="notification_title_idle">Anya is ready</string>
     <string name="notification_title_listening">Anya is listening</string>
     <string name="notification_title_working">Anya is working</string>
+    <string name="notification_title_live">Anya live call</string>
     <string name="notification_stop">Stop</string>
 </resources>

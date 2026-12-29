@@ -45,9 +45,10 @@ plus Anya's own source tree in this repository.
   without a model call.
 - **Per-app layout tips** — WhatsApp, YouTube, Instagram, Telegram, Gmail, Chrome,
   Maps, Settings, Spotify and Play Store get short layout hints for the current app.
-- **Privacy by design** — banking/UPI/wallet/password apps blocked, password fields
-  masked, OTP/card/email/phone numbers redacted before any network call, screenshots
-  optional and never written to disk, API keys in Android Keystore, no analytics/ads.
+- **Privacy by design** — banking/UPI/wallet/password apps blocked, payments refused,
+  password/OTP fields and sensitive outgoing text blocked, OTP/card/email/phone numbers
+  redacted before any network call, screenshots optional and never written to disk, API
+  keys in Android Keystore, no analytics/ads.
 - **Hinglish and Devanagari native** — fixed commands ("7 baje ka alarm lagao",
   "torch on karo", "neeche scroll karo") are handled on-device with zero tokens.
 - **Phone-native features for Indian users** — WhatsApp send/reply, SMS/call actions,
@@ -59,7 +60,8 @@ plus Anya's own source tree in this repository.
 1. **Offline wake word + offline STT/TTS** — intentionally absent. The 350 MB
    sherpa-onnx bundle understood only English and was removed at the user's request.
    Anya uses Android's `SpeechRecognizer` (online) and Android TTS; removing the bundle
-   keeps the APK far smaller and it works with any Android voice engine.
+   keeps the APK far smaller and it works with any Android voice engine. The call-style
+   **Live call** screen gives continuous listening and spoken replies without a wake word.
 2. **Trigger-based routines** (time / place / notification / calendar) — recipes and
    skills exist, but nothing auto-starts a task at a scheduled time or place.
 3. **Screen mirroring / remote control from a computer** — not implemented.

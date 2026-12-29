@@ -44,7 +44,7 @@ fun PrivacyScreen(
     ) {
         AnyaTopBar(
             title = "Privacy Policy",
-            subtitle = "AnyaAgent · last updated 28 December 2026",
+            subtitle = "AnyaAgent · last updated 29 December 2026",
             onBack = onBack
         )
         Spacer(Modifier.height(LocalSpacing.current.sm))

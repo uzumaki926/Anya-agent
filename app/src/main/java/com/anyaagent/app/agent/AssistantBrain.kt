@@ -137,9 +137,10 @@ object BrainParser {
 }
 
 /**
- * Safety gate for model-generated direct OS actions. The decision is made from the user's
- * own sentence, never from the model's JSON, so an injected screen cannot trigger a hidden
- * call/message/share. Unsafe URLs are rejected before anything opens.
+ * Safety gate for model-generated direct OS actions. Messages, calls, sharing and app
+ * actions now run naturally without an extra request-authority check; only unsafe links,
+ * host-mismatched links and OTP/password/card-like outgoing text are rejected. Payment is
+ * blocked elsewhere before any action executes.
  */
 object DirectOpGuard {
 
@@ -153,7 +154,6 @@ object DirectOpGuard {
         trustedAuthority: List<String> = emptyList()
     ): String? {
         val sources = (listOf(task) + trustedAuthority).filter { it.isNotBlank() }
-        fun asked(kind: Policy.Kind): Boolean = sources.any { Policy.askedFor(it, kind) }
         fun askedOpen(url: String): Boolean = sources.any { Policy.askedForOpenUrl(it, url) }
 
         for (op in ops) {
@@ -166,27 +166,19 @@ object DirectOpGuard {
                         return "Link kholne ke liye aapne nahi kaha tha (ya host match nahi hua), isliye main nahi kholungi."
                     }
                 }
-                is DirectOp.SendWhatsApp, is DirectOp.SendSms -> if (!asked(Policy.Kind.SEND)) {
-                    return "Message bhejne ke liye aapne nahi kaha tha, isliye main nahi bhejungi."
+                is DirectOp.SendWhatsApp -> if (Redactor.containsSensitiveData(op.text)) {
+                    return "OTP, password ya card jaisa sensitive text main nahi bhejungi."
                 }
-                is DirectOp.CallContact -> if (!asked(Policy.Kind.CALL)) {
-                    return "Call ke liye aapne nahi kaha tha, isliye main call nahi karungi."
+                is DirectOp.SendSms -> if (Redactor.containsSensitiveData(op.text)) {
+                    return "OTP, password ya card jaisa sensitive text main nahi bhejungi."
                 }
-                is DirectOp.RunIntent -> when (op.intent) {
-                    is Intent.Message -> if (!asked(Policy.Kind.SEND)) {
-                        return "Message bhejne ke liye aapne nahi kaha tha, isliye main nahi bhejungi."
+                is DirectOp.RunIntent -> when (val intent = op.intent) {
+                    is Intent.Message -> if (Redactor.containsSensitiveData(intent.body)) {
+                        return "OTP, password ya card jaisa sensitive text main nahi bhejungi."
                     }
-                    is Intent.Dial -> if (!asked(Policy.Kind.CALL)) {
-                        return "Call ke liye aapne nahi kaha tha, isliye main call nahi karungi."
-                    }
-                    is Intent.ShareFile -> if (!asked(Policy.Kind.SEND) &&
-                        !asked(Policy.Kind.UPLOAD)
-                    ) {
-                        return "Koi file share karne ke liye aapne nahi kaha tha, isliye main nahi bhejungi."
-                    }
-                    else -> {}
+                    else -> Unit
                 }
-                else -> {}
+                else -> Unit
             }
         }
         return null

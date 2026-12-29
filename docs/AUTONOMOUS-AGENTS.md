@@ -28,7 +28,7 @@ instructions).
 
 | Module | Role |
 | --- | --- |
-| `core/GoalLock.kt` | Freezes the user's request before untrusted content is read; only this can justify send/call/upload/delete/open_url. |
+| `core/GoalLock.kt` | Freezes the user's request before untrusted content is read; keeps link-opening authority for the user's own words and host. Ordinary actions run naturally; payment is always refused. |
 | `agent/LoopGuard.kt` | Rolling `(screen, action)` fingerprint: warns on repeat #2, stops before repeat #3; reset on user correction. |
 | `agent/CompletionVerifier.kt` | Rejects a model `done` claim unless the action succeeded and produced an observable screen change (or was a `wait`). |
 | `agent/PromptInjectionScanner.kt` | Flags instruction-hijack phrasing in screen/earlier context and adds an explicit warning to the prompt. |
@@ -37,7 +37,7 @@ instructions).
 | `core/Backup.kt` | Imported backups validate provider IDs/order/TTS choice, sanitize memory, clamp limits and bound recipe fields. |
 | `core/DebugDump.kt` | Debug dumps moved from external to internal app storage; redaction still applied before writing. |
 | `core/ListenTrigger.kt` | Exported launcher can only start listening when the Quick Settings tile supplies the per-process random token. |
-| `core/Policy.kt` | Adds `Kind.OPEN` ("open link/website") to the user-request policy, gating model-proposed `open_url` against injected phishing links. |
+| `core/Policy.kt` | Adds `Kind.OPEN` ("open link/website") to the user-request policy, gating model-proposed `open_url` against injected phishing links; `isHardBlocked` keeps only payment as a hard block. |
 
 ## Tests
 

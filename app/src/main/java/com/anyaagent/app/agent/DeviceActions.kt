@@ -343,7 +343,7 @@ object DeviceActions {
     }.getOrNull()
 
     private fun webSearch(context: Context, query: String): String {
-        // Rox ka tareeka: pehle Google app ka WEB_SEARCH intent (search seedha search app me
+        // Search: pehle Google app ka WEB_SEARCH intent (search seedha search app me
         // khulta hai); na mile to browser me google search URL.
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return "Kya search karna hai?"

@@ -43,6 +43,7 @@ import com.anyaagent.app.service.AgentForegroundService
 import com.anyaagent.app.service.OverlayService
 import com.anyaagent.app.service.ScreenAgentService
 import com.anyaagent.app.ui.HomeScreen
+import com.anyaagent.app.ui.LiveCallScreen
 import com.anyaagent.app.ui.OnboardingScreen
 import com.anyaagent.app.ui.PermissionsScreen
 import com.anyaagent.app.ui.PrivacyScreen
@@ -150,9 +151,11 @@ class MainActivity : ComponentActivity() {
 
         // The phone's own Back button: leave a sub-screen, or stop a running task.
         val liveStatus by com.anyaagent.app.core.AppState.status.collectAsState()
+        val inCall by com.anyaagent.app.core.AppState.inCall.collectAsState()
         androidx.activity.compose.BackHandler {
             when {
                 gate != "app" -> Unit
+                inCall -> AgentForegroundService.endLiveCall(context)
                 sub != null -> sub = null
                 tab != "home" -> tab = "home"
                 liveStatus != AnyaStatus.IDLE -> AgentForegroundService.stop(context)
@@ -238,6 +241,18 @@ class MainActivity : ComponentActivity() {
                 keylessConsent = prefs.keylessConsent,
                 onKeylessConsent = { prefs.keylessConsent = it }
             )
+        } else if (inCall) {
+            LiveCallScreen(
+                onEnd = { AgentForegroundService.endLiveCall(context) },
+                onMute = { AgentForegroundService.toggleCallMute(context) },
+                onSendText = { text -> handleSend(context, text) },
+                onConfirm = { AgentForegroundService.confirm(context) },
+                onCancelPending = {
+                    AppState.clearPending()
+                    AppState.setStatus(AnyaStatus.IDLE)
+                    AppState.addAnya("Theek hai, ruk gayi.")
+                }
+            )
         } else {
             AppShell(
                 tab = tab,
@@ -261,6 +276,13 @@ class MainActivity : ComponentActivity() {
                     AppState.clearPending()
                     AppState.setStatus(AnyaStatus.IDLE)
                     AppState.addAnya("Theek hai, ruk gayi.")
+                },
+                onLiveCall = {
+                    if (micGranted) {
+                        AgentForegroundService.startLiveCall(context)
+                    } else {
+                        askMic()
+                    }
                 }
             )
         }
@@ -284,6 +306,7 @@ class MainActivity : ComponentActivity() {
         onListen: () -> Unit,
         onConfirm: () -> Unit,
         onCancelPending: () -> Unit,
+        onLiveCall: () -> Unit,
     ) {
         val animationsOn = animationsEnabled(LocalContext.current)
         val tabs = listOf(
@@ -316,7 +339,8 @@ class MainActivity : ComponentActivity() {
                         onSend = onSend,
                         onListen = onListen,
                         onConfirm = onConfirm,
-                        onCancelPending = onCancelPending
+                        onCancelPending = onCancelPending,
+                        onLiveCall = onLiveCall
                     )
                 }
             }

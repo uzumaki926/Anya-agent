@@ -435,7 +435,7 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     /**
-     * Rox-style verified text entry:
+     * Verified text entry:
      *  1. Try ACTION_SET_TEXT and verify the node actually contains the text.
      *  2. If that fails (common on WebViews/Compose/Instagram), tap to focus and paste via
      *     ClipboardManager, then restore the user's previous clipboard.
@@ -547,7 +547,7 @@ class ScreenAgentService : AccessibilityService() {
     /** 1-indexed list item tap (generalized from YouTube/search/chat lists). */
     fun tapListItem(index: Int, kind: String = ""): Boolean {
         if (index < 1) return false
-        // Prefer Rox-style result rows when present, otherwise clickable rows in the middle area.
+        // Prefer result rows when present, otherwise clickable rows in the middle area.
         if (tapResult(index - 1)) return true
         val nodes = runCatching { snapshot().nodes }.getOrDefault(emptyList())
         val (_, h) = displaySize()
@@ -672,7 +672,7 @@ class ScreenAgentService : AccessibilityService() {
      * Taps the Nth search result (0 = first). Rows are found by the "views / ago" meta line
      * that YouTube and Google results carry, sorted by their position on screen.
      */
-    /** Rox ka screenWaitForText: text screen par aane tak ruko. */
+    /** Text screen par aane tak ruko. */
     suspend fun waitForText(text: String, timeoutMs: Long = 4000L): Boolean {
         val needle = text.trim().lowercase()
         if (needle.isEmpty()) return false
@@ -684,7 +684,7 @@ class ScreenAgentService : AccessibilityService() {
         return false
     }
 
-    /** Rox ka screenScrollToText: scroll karte jao jab tak text na mile. */
+    /** Scroll karte jao jab tak text na mile. */
     suspend fun scrollToText(text: String, maxScrolls: Int = 4): Boolean {
         val needle = text.trim().lowercase()
         if (needle.isEmpty()) return false
@@ -806,7 +806,7 @@ class ScreenAgentService : AccessibilityService() {
         return false
     }
 
-    /** Rox-style safe Search/Go button tap (explicitly excludes Pay/Send/Buy/Upgrade). */
+    /** Safe Search/Go button tap (explicitly excludes Pay/Send/Buy/Upgrade). */
     private fun tapSearchOrGoButton(): Boolean {
         val root = rootInActiveWindow ?: return false
         val forbidden = listOf("send", "post", "submit", "pay", "confirm", "buy", "checkout", "upgrade", "premium")

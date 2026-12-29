@@ -58,6 +58,36 @@ object AppState {
     private val _feedback = MutableStateFlow<FeedbackPrompt?>(null)
     val feedback: StateFlow<FeedbackPrompt?> = _feedback
 
+    /** True while the full-screen call-style live voice session is active. */
+    private val _inCall = MutableStateFlow(false)
+    val inCall: StateFlow<Boolean> = _inCall
+
+    /** Epoch millis when the live voice call started, for the call timer. */
+    private val _callStartedAt = MutableStateFlow(0L)
+    val callStartedAt: StateFlow<Long> = _callStartedAt
+
+    /** True while the live call microphone is muted. */
+    private val _callMuted = MutableStateFlow(false)
+    val callMuted: StateFlow<Boolean> = _callMuted
+
+    fun startCall() {
+        if (!_inCall.value) {
+            _callStartedAt.value = System.currentTimeMillis()
+        }
+        _inCall.value = true
+        _callMuted.value = false
+    }
+
+    fun endCall() {
+        _inCall.value = false
+        _callStartedAt.value = 0L
+        _callMuted.value = false
+    }
+
+    fun setCallMuted(muted: Boolean) {
+        _callMuted.value = muted
+    }
+
     fun setFeedback(prompt: FeedbackPrompt?) {
         _feedback.value = prompt
     }

@@ -29,16 +29,16 @@ sealed interface AgentAction {
     /** look_at_screen: take a screenshot on purpose and look at it on the next step. */
     data object LookAtScreen : AgentAction
 
-    /** getrox: the conversation context (last turns, last result list, remembered facts). */
+    /** get_context: the conversation context (last turns, last result list, remembered facts). */
     data object GetContext : AgentAction
 
-    /** wait_for_text: ruko jab tak ye text screen par na aa jaye (Rox: screenWaitForText). */
+    /** wait_for_text: ruko jab tak ye text screen par na aa jaye (screenWaitForText). */
     data class WaitForText(val text: String, val timeoutMs: Int = 4000) : AgentAction
 
-    /** scroll_to_text: scroll karte jao jab tak ye text na mil jaye (Rox: screenScrollToText). */
+    /** scroll_to_text: scroll karte jao jab tak ye text na mil jaye (screenScrollToText). */
     data class ScrollToText(val text: String, val maxScrolls: Int = 4) : AgentAction
 
-    /** web_search: internet par search kholo (Rox ka performSearch). */
+    /** web_search: internet par search kholo (web search intent). */
     data class WebSearch(val query: String) : AgentAction
     data class SmsRead(val filter: String) : AgentAction
     data class SmsSend(val to: String, val text: String) : AgentAction
@@ -144,8 +144,8 @@ sealed interface AgentAction {
 
     private companion object {
         val MONEY = listOf(
-            "pay", "pay now", "buy", "buy now", "order", "place order", "purchase",
-            "checkout", "transfer", "send money", "add money", "book now", "bhejo paisa",
+            "pay", "pay now", "buy", "buy now", "order now", "place order", "purchase",
+            "checkout", "transfer", "send money", "add money", "bhejo paisa",
             "paisa bhejo", "proceed to pay", "confirm payment", "complete payment", "make payment"
         )
         val PAYMENT_SCREEN = listOf(
@@ -314,7 +314,7 @@ object ActionParser {
             "enter", "ime_enter" -> AgentAction.Enter
             "read_screen", "read", "readscreentool", "read_screen_tool" -> AgentAction.ReadScreen
             "look_at_screen", "lookatscreen", "lookatscreentool", "screenshot", "look" -> AgentAction.LookAtScreen
-            "getrox", "get_context", "getcontext", "context", "memory" -> AgentAction.GetContext
+            "get_context", "getcontext", "context", "memory" -> AgentAction.GetContext
             "wait_for_text", "waitfortext", "wait_text" -> {
                 val text = json.optString("text").trim()
                 if (text.isEmpty()) bad("empty text")

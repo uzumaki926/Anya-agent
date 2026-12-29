@@ -3,10 +3,10 @@ package com.anyaagent.app.core
 import java.util.Locale
 
 /**
- * What a step would do that cannot be taken back, and whether the user's own request asked
- * for it. The rule the desktop agents use (Jiwa's policy.js, Freefall's safety gate):
- * send / pay / delete / upload / grant / run need the user's request to justify them —
- * a step the request never asked for is blocked, not merely questioned.
+ * What a step would do that cannot be taken back. Only payment stays a hard block:
+ * ordinary requests — messaging, calling, opening apps/links, sharing, deleting,
+ * media and device controls — run naturally without extra confirmation. Payment,
+ * UPI/banking, OTP/password/card secrets and unsafe links keep their dedicated guards.
  *
  * The decision is made from the user's own sentence, never from the model's output: a model
  * cannot grant itself permission with a "confirmed" flag in its JSON.
@@ -204,6 +204,9 @@ object Policy {
         if (l.isEmpty()) return null
         return ORDER.firstOrNull { k -> WORDS[k].orEmpty().any { containsPhrase(l, it) } }
     }
+
+    /** Only payment is a hard block; other kinds are handled naturally. */
+    fun isHardBlocked(kind: Kind?): Boolean = kind == Kind.PAY
 
     /** True when the user's own request asked for this kind of step. */
     fun askedFor(task: String, kind: Kind): Boolean {

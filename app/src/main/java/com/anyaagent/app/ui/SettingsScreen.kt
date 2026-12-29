@@ -350,7 +350,8 @@ fun SettingsScreen(
         SectionHeader("Voice")
         Text(
             "Wake word (\"Hey Anya\") was removed together with the 350 MB sherpa-onnx model. " +
-                "Speak with the mic button, the floating bubble or the Quick Settings tile.",
+                "Speak with the mic button, the floating bubble or the Quick Settings tile. " +
+                "Live call (phone button on Home) opens a call-style session with continuous listening, spoken replies, Mute and End call.",
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -777,7 +778,7 @@ private fun ProviderCard(
             }
 
             // Advanced: model id, model list. Normal use needs only the key — Anya picks
-            // a model herself (like Rox: key daalo, kaam shuru).
+            // a model herself (key daalo, kaam shuru).
             var advanced by remember(info.id) { mutableStateOf(false) }
             TextButton(onClick = { advanced = !advanced }) {
                 Text(if (advanced) "Advanced band karo" else "Advanced (model chuno)")
