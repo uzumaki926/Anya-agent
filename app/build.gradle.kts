@@ -1,5 +1,6 @@
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -7,6 +8,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+
+// Keep the Gemini key out of source. Put GEMINI_API_KEY=... in local.properties
+// (gitignored) or provide the env variable in CI before building.
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val rawGeminiKey = localProps.getProperty("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
+    ?: ""
+val geminiApiKey = rawGeminiKey.trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+    .replace("\n", "\\n")
 
 android {
     namespace = "com.anyaagent.app"
@@ -21,8 +36,12 @@ android {
         versionCode = 12
         versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
+        // Chat + automation key: optionally supplied at build time; runtime Settings keys
+        // still work as a fallback when this is blank.
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
         // Phone builds ship arm64 + 32-bit ARM only; dropping x86/x86_64 removes ~23 MB
-        // of unused ML Kit OCR native libraries from the APK.
+        // of unused ML Kit OCR native libraries from the APK. For the absolute smallest
+        // APK use listOf("arm64-v8a") only (32-bit phones would stop installing).
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

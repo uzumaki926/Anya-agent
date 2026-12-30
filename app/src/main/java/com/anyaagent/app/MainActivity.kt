@@ -60,9 +60,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import com.anyaagent.app.agent.CommandRouter
+import com.anyaagent.app.ai.SmartChatEngine
+import com.anyaagent.app.ai.VoiceChatController
 import com.anyaagent.app.core.AppState
 import com.anyaagent.app.core.AnyaStatus
+import com.anyaagent.app.core.Nlu
 import com.anyaagent.app.llm.ModelRouter
+import kotlinx.coroutines.launch
 import com.anyaagent.app.service.AgentForegroundService
 import com.anyaagent.app.service.OverlayService
 import com.anyaagent.app.service.ScreenAgentService
@@ -78,6 +84,9 @@ class MainActivity : ComponentActivity() {
 
     private var startListeningOnLaunch = false
     private var listenRequestRejected = false
+    private var voiceChat: VoiceChatController? = null
+    private var chatEngine: SmartChatEngine? = null
+    private var chatEngineKey: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -291,21 +300,26 @@ class MainActivity : ComponentActivity() {
                 prefs = prefs,
                 secure = secure,
                 router = router,
-                onSend = { text -> handleSend(context, text) },
+                onSend = { text ->
+                    voiceChat?.stopAll()
+                    handleSend(context, text)
+                },
                 onListen = {
                     if (micGranted) {
-                        AgentForegroundService.listen(context)
+                        startVoiceChat()
                     } else {
                         askMic()
                     }
                 },
                 onConfirm = { AgentForegroundService.confirm(context) },
                 onCancelPending = {
+                    voiceChat?.stopAll()
                     AppState.clearPending()
                     AppState.setStatus(AnyaStatus.IDLE)
                     AppState.addAnya("Okay, stopped.")
                 },
                 onLiveCall = {
+                    voiceChat?.stopAll()
                     if (micGranted) {
                         AgentForegroundService.startLiveCall(context)
                     } else {
@@ -536,6 +550,91 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1
             )
         }
+    }
+
+    private fun resolveGeminiKey(): String =
+        BuildConfig.GEMINI_API_KEY.ifBlank {
+            AnyaApp.secure.get("gemini").orEmpty()
+        }
+
+    private fun smartChatEngine(key: String): SmartChatEngine {
+        val current = chatEngine
+        if (current != null && chatEngineKey == key) return current
+        return SmartChatEngine(key).also {
+            chatEngine = it
+            chatEngineKey = key
+        }
+    }
+
+    private fun startVoiceChat() {
+        if (isDestroyed) return
+        val controller = voiceChat ?: VoiceChatController(
+            context = this,
+            onListening = {
+                if (!isDestroyed) AppState.setStatus(AnyaStatus.LISTENING, "Listening…")
+            },
+            onPartialText = { partial ->
+                if (!isDestroyed) AppState.setStatus(AnyaStatus.LISTENING, partial)
+            },
+            onUserText = { text ->
+                if (!isDestroyed) onVoiceUtterance(text)
+            },
+            onThinking = {
+                if (!isDestroyed) AppState.setStatus(AnyaStatus.THINKING, "Thinking…")
+            },
+            onAiReply = { reply ->
+                if (!isDestroyed) {
+                    AppState.addAnya(reply)
+                    AppState.setStatus(AnyaStatus.SPEAKING, "Replying…")
+                }
+            },
+            onError = { message ->
+                if (!isDestroyed) AppState.setStatus(AnyaStatus.ERROR, message)
+            }
+        ).also { voiceChat = it }
+
+        controller.setHandsFree(true)
+        controller.startListening()
+    }
+
+    private fun onVoiceUtterance(text: String) {
+        val cleaned = Nlu.cleanSpokenFumbles(text).ifBlank { text }
+        val route = CommandRouter.route(Nlu.normalize(cleaned))
+        val localCommand = route != null &&
+            route.confidence >= CommandRouter.THRESHOLD &&
+            route.intent !is com.anyaagent.app.agent.Intent.Chat &&
+            route.intent !is com.anyaagent.app.agent.Intent.AskInfo
+        val key = resolveGeminiKey()
+
+        if (AppState.pending.value != null || localCommand || key.isBlank()) {
+            // Clear commands, pending confirmations and no-key phones keep the full agent;
+            // free-form chat on a configured Gemini key takes the lightweight chat path.
+            voiceChat?.stopAll()
+            handleSend(this, text)
+            return
+        }
+
+        AppState.addUser(text)
+        AppState.setStatus(AnyaStatus.THINKING, "Thinking…")
+        val engine = smartChatEngine(key)
+        lifecycleScope.launch {
+            val reply = engine.ask(text)
+            if (isDestroyed) return@launch
+            val controller = voiceChat
+            if (controller != null) {
+                controller.speak(reply)
+            } else {
+                AppState.addAnya(reply)
+                AppState.setStatus(AnyaStatus.IDLE, "")
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        voiceChat?.release()
+        voiceChat = null
+        chatEngine?.clearHistory()
+        super.onDestroy()
     }
 
     private fun handleSend(context: android.content.Context, text: String) {
