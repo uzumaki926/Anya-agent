@@ -232,16 +232,19 @@ object PhoneTools {
         props: Map<String, JSONObject>,
         required: List<String> = emptyList()
     ): JSONObject {
-        val properties = JSONObject()
-        props.forEach { (key, value) -> properties.put(key, value) }
-        val parameters = JSONObject()
-            .put("type", "OBJECT")
-            .put("properties", properties)
-        if (required.isNotEmpty()) parameters.put("required", JSONArray(required))
-        return JSONObject()
+        val tool = JSONObject()
             .put("name", name)
             .put("description", description)
-            .put("parameters", parameters)
+        if (props.isNotEmpty()) {
+            val properties = JSONObject()
+            props.forEach { (key, value) -> properties.put(key, value) }
+            val parameters = JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", properties)
+            if (required.isNotEmpty()) parameters.put("required", JSONArray(required))
+            tool.put("parameters", parameters)
+        }
+        return tool
     }
 
     private fun string(description: String): JSONObject =
