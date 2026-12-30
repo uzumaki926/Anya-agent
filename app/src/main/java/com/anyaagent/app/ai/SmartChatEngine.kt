@@ -15,91 +15,155 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Small, direct Gemini chat client for natural voice conversation.
+ * Small, direct Gemini voice-chat client.
  *
- * Unlike the agent brain it does not ask for JSON or tools: it returns spoken-style
- * plain text and keeps the last few turns for simple follow-ups. Function calling
- * will be added later in the marked place.
+ * It keeps the last few turns, asks for spoken-style plain text, and can call the
+ * phone tools declared in [PhoneTools]. Tool results go back to Gemini, which then
+ * gives one short final confirmation.
  */
-class SmartChatEngine(private val apiKey: String) {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+class SmartChatEngine(
+    private val apiKey: String,
+    private val toolExecutor: (suspend (String, JSONObject) -> String)? = null,
+    private val client: OkHttpClient = defaultHttpClient(),
+    private val baseUrl: String = BASE
+) {
 
     /** Rolling context: role ("user"/"model") to text, capped to the last 10 messages. */
     private val history = mutableListOf<Pair<String, String>>()
     private val askLock = Mutex()
 
     private val systemPrompt =
-        "Tum ek smart, natural voice assistant ho jo Android phone par bol kar baat karta hai. " +
+        "Tum Anya ho, ek smart natural voice assistant jo Android phone par bol kar baat karti hai. " +
             "Rules: (1) User ki baat Android SpeechRecognizer se aa rahi hai, isliye chhoti " +
             "spelling/word galtiyan (jaise 'call subah' = 'kal subah') context se khud samajh lo. " +
-            "(2) Hindi, English aur Hinglish teenon ko easily samjho. (3) Kabhi bhi markdown " +
-            "(*, #, -, backticks), emojis, ya lambi bullet lists mat likho — sirf seedhe bolne wale " +
-            "sentences do. (4) Jawab short aur crisp rakho (1 se 3 lines), jab tak user detail na maange."
+            "(2) Hindi, English aur Hinglish teenon ko easily samjho. " +
+            "(3) Jab user phone par kuch karne ko kahe to pehle sahi tool call karo; tool call kiye " +
+            "bina 'ho gaya' mat kaho. Tool ka result aane par chhota natural confirmation do. " +
+            "(4) Agar user sirf baat kare, sawal pooche ya idea maange to bina tool ke jawab do. " +
+            "(5) Kabhi bhi markdown (*, #, -, backticks), emojis, ya lambi bullet lists mat likho — " +
+            "sirf seedhe bolne wale sentences do. (6) Jawab short aur crisp rakho (1 se 3 lines), " +
+            "jab tak user detail na maange."
 
     val hasKey: Boolean get() = apiKey.isNotBlank()
 
-    suspend fun ask(userText: String): String = withContext(Dispatchers.IO) {
-        askLock.withLock {
-            val text = userText.trim()
-            if (text.isEmpty()) return@withLock "Boliye, main sun rahi hoon."
-            if (apiKey.isBlank()) {
-                return@withLock "Gemini API key set nahi hai. Settings me Gemini key add karo."
-            }
+    suspend fun ask(userText: String, useTools: Boolean = true): String = withContext(Dispatchers.IO) {
+        askLock.withLock { askLocked(userText, useTools) }
+    }
 
-            val contents = JSONArray()
-            history.forEach { (role, message) ->
-                contents.put(messageJson(role, message))
-            }
-            contents.put(messageJson("user", text))
+    private suspend fun askLocked(rawText: String, useTools: Boolean): String {
+        val text = rawText.trim().take(MAX_USER_CHARS)
+        if (text.isEmpty()) return "Boliye, main sun rahi hoon."
+        if (apiKey.isBlank()) {
+            return "Gemini API key set nahi hai. Settings me Gemini key add karo."
+        }
 
-            val payload = JSONObject()
-                .put(
-                    "system_instruction",
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", systemPrompt))
-                    )
-                )
-                .put("contents", contents)
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("temperature", 0.7)
-                        .put("maxOutputTokens", 400)
-                )
-            // TODO (Next step): Add "tools" JSONArray here for Function Calling (alarm, open app, etc.)
+        val contents = JSONArray()
+        history.forEach { (role, message) ->
+            contents.put(messageJson(role, message))
+        }
+        contents.put(messageJson("user", text))
 
-            val request = Request.Builder()
-                .url("$BASE/models/${ProviderConfigs.gemini.defaultModel}:generateContent")
-                .header("x-goog-api-key", apiKey)
-                .post(payload.toString().toRequestBody(JSON))
-                .build()
+        val wantsTools = useTools && toolExecutor != null
+        try {
+            var toolRounds = 0
+            while (true) {
+                val body = requestOnce(contents, wantsTools)
+                val turn = parseModelTurn(body)
+                    ?: return "Jawab khali aaya. Phir se puchiye."
 
-            try {
-                client.newCall(request).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@withLock spokenError(response.code)
-                    }
-                    val reply = parseReply(body)
-                    if (reply.isBlank()) {
-                        return@withLock "Jawab khali aaya. Phir se puchiye."
-                    }
-                    history += "user" to text
-                    history += "model" to reply
+                if (turn.calls.isEmpty()) {
+                    val reply = turn.text.ifBlank { "Jawab khali aaya. Phir se puchiye." }
+                    // History is resent on every turn, so keep each stored line short.
+                    history += "user" to text.take(MAX_HISTORY_CHARS)
+                    history += "model" to reply.take(MAX_HISTORY_CHARS)
                     while (history.size > MAX_HISTORY) history.removeAt(0)
-                    reply
+                    return reply
                 }
-            } catch (e: IOException) {
-                "Internet connection check karo, phir se bolo."
-            } catch (e: Exception) {
-                "Kuch galat ho gaya. Phir se bolo."
+
+                if (toolRounds >= MAX_TOOL_ROUNDS || toolExecutor == null || !wantsTools) {
+                    return "Kaam poora confirm nahi ho paya. Phir se bolo."
+                }
+                toolRounds++
+
+                // Echo the model's own function-call turn back exactly (including any
+                // thoughtSignature) before sending the tool results.
+                val modelContent = JSONObject(turn.content.toString())
+                if (modelContent.optString("role").isBlank()) modelContent.put("role", "model")
+                contents.put(modelContent)
+
+                val responseParts = JSONArray()
+                for (call in turn.calls) {
+                    val result = runCatching { toolExecutor.invoke(call.name, call.args) }
+                        .getOrElse { "Tool fail hua: ${it.message ?: "unknown error"}" }
+                    responseParts.put(
+                        JSONObject().put(
+                            "functionResponse",
+                            JSONObject()
+                                .put("name", call.name)
+                                .put(
+                                    "response",
+                                    JSONObject().put("result", result.take(MAX_TOOL_RESULT_CHARS))
+                                )
+                        )
+                    )
+                }
+                contents.put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", responseParts)
+                )
             }
+        } catch (e: HttpStatusException) {
+            return spokenError(e.code)
+        } catch (e: IOException) {
+            return "Internet connection check karo, phir se bolo."
+        } catch (e: Exception) {
+            return "Kuch galat ho gaya. Phir se bolo."
+        }
+    }
+
+    private fun requestOnce(contents: JSONArray, wantsTools: Boolean): String {
+        val payload = JSONObject()
+            .put(
+                "system_instruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", systemPrompt))
+                )
+            )
+            .put("contents", contents)
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("temperature", 0.7)
+                    .put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+            )
+        if (wantsTools) {
+            payload.put(
+                "tools",
+                JSONArray().put(
+                    JSONObject().put("functionDeclarations", PhoneTools.declarations)
+                )
+            )
+            payload.put(
+                "toolConfig",
+                JSONObject().put(
+                    "functionCallingConfig",
+                    JSONObject().put("mode", "AUTO")
+                )
+            )
+        }
+
+        val request = Request.Builder()
+            .url("$baseUrl/models/${ProviderConfigs.gemini.defaultModel}:generateContent")
+            .header("x-goog-api-key", apiKey)
+            .post(payload.toString().toRequestBody(JSON))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            return body
         }
     }
 
@@ -115,36 +179,69 @@ class SmartChatEngine(private val apiKey: String) {
             .put("role", role)
             .put("parts", JSONArray().put(JSONObject().put("text", text)))
 
-    private fun parseReply(body: String): String {
+    private data class ToolCall(val name: String, val args: JSONObject)
+
+    private data class ModelTurn(
+        val text: String,
+        val calls: List<ToolCall>,
+        val content: JSONObject
+    )
+
+    private fun parseModelTurn(body: String): ModelTurn? {
         val root = JSONObject(body)
-        val candidates = root.optJSONArray("candidates") ?: return ""
-        if (candidates.length() == 0) return ""
-        val parts = candidates.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?: return ""
-        val raw = buildString {
-            for (i in 0 until parts.length()) {
-                append(parts.optJSONObject(i)?.optString("text").orEmpty())
+        val candidates = root.optJSONArray("candidates") ?: return null
+        if (candidates.length() == 0) return null
+        val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return null
+        val parts = content.optJSONArray("parts") ?: return null
+        val text = StringBuilder()
+        val calls = mutableListOf<ToolCall>()
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val call = part.optJSONObject("functionCall")
+            if (call != null) {
+                val name = call.optString("name").trim()
+                if (name.isNotEmpty()) {
+                    calls += ToolCall(name, call.optJSONObject("args") ?: JSONObject())
+                }
+            } else {
+                text.append(part.optString("text").orEmpty())
             }
         }
-        return raw
-            .replace(Regex("[*#_`]"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        return ModelTurn(stripMarkdown(text.toString()), calls, content)
     }
 
+    private fun stripMarkdown(raw: String): String =
+        raw.replace(Regex("[*#_`]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
     private fun spokenError(code: Int): String = when {
-        code == 401 || code == 403 || code == 400 ->
+        code == 400 -> "Request me problem aayi. Phir se bolo."
+        code == 401 || code == 403 ->
             "API key galat lag rahi hai. Settings me Gemini key check karo."
         code == 429 -> "Gemini ki limit abhi khatam ho gayi hai. Thodi der baad phir bolo."
         code in 500..599 -> "Gemini server abhi busy hai. Thodi der baad try karo."
         else -> "Gemini se jawab nahi mila. Phir se bolo."
     }
 
+    private class HttpStatusException(val code: Int) : IOException("HTTP $code")
+
     companion object {
         private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
         private const val MAX_HISTORY = 10
+        // Keep spoken replies short and token cost predictable on free-tier keys.
+        private const val MAX_OUTPUT_TOKENS = 200
+        private const val MAX_USER_CHARS = 400
+        private const val MAX_HISTORY_CHARS = 240
+        private const val MAX_TOOL_ROUNDS = 3
+        private const val MAX_TOOL_RESULT_CHARS = 600
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }
+
+private fun defaultHttpClient(): OkHttpClient =
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()

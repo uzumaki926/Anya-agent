@@ -1,0 +1,264 @@
+package com.anyaagent.app.ai
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Gemini function declarations for actions Anya can already perform on the phone.
+ *
+ * Kept short on purpose: every declaration is resent on each request, so descriptions
+ * stay one line and only action-like utterances ask for tools at all.
+ */
+object PhoneTools {
+
+    val declarations: JSONArray by lazy {
+        JSONArray()
+            .put(
+                tool(
+                    "open_app",
+                    "Open an installed app by name.",
+                    mapOf("name" to string("App name, e.g. WhatsApp or Instagram")),
+                    listOf("name")
+                )
+            )
+            .put(
+                tool(
+                    "set_alarm",
+                    "Set an alarm at a 24-hour time.",
+                    mapOf(
+                        "hour" to integer("Hour 0-23"),
+                        "minute" to integer("Minute 0-59")
+                    ),
+                    listOf("hour", "minute")
+                )
+            )
+            .put(
+                tool(
+                    "set_timer",
+                    "Set a countdown timer in seconds.",
+                    mapOf("seconds" to integer("Duration in seconds")),
+                    listOf("seconds")
+                )
+            )
+            .put(
+                tool(
+                    "set_reminder",
+                    "Add a reminder with a natural time like '7:30 am' or 'kal subah 8 baje'.",
+                    mapOf(
+                        "text" to string("What to remember"),
+                        "time" to string("When to remind"),
+                        "repeat" to enum("Repeat", "none", "daily", "weekly")
+                    ),
+                    listOf("text", "time")
+                )
+            )
+            .put(
+                tool(
+                    "list_reminders",
+                    "List the saved reminders.",
+                    emptyMap()
+                )
+            )
+            .put(
+                tool(
+                    "cancel_reminder",
+                    "Cancel reminders matching a word, or all reminders.",
+                    mapOf("query" to string("Reminder text to match, or all")),
+                    listOf("query")
+                )
+            )
+            .put(tool("torch", "Toggle the phone flashlight.", emptyMap()))
+            .put(
+                tool(
+                    "volume",
+                    "Raise or lower media volume.",
+                    mapOf("direction" to enum("Direction", "up", "down")),
+                    listOf("direction")
+                )
+            )
+            .put(
+                tool(
+                    "media",
+                    "Control music or video playback.",
+                    mapOf("action" to enum("Action", "play", "pause", "next", "previous")),
+                    listOf("action")
+                )
+            )
+            .put(
+                tool(
+                    "call",
+                    "Call a contact name or phone number.",
+                    mapOf("to" to string("Contact name or phone number")),
+                    listOf("to")
+                )
+            )
+            .put(
+                tool(
+                    "send_whatsapp",
+                    "Send a WhatsApp message to a contact or number.",
+                    mapOf(
+                        "to" to string("Contact name or phone number"),
+                        "text" to string("Message text")
+                    ),
+                    listOf("to", "text")
+                )
+            )
+            .put(
+                tool(
+                    "send_sms",
+                    "Open or send an SMS to a contact or number.",
+                    mapOf(
+                        "to" to string("Contact name or phone number"),
+                        "text" to string("Message text")
+                    ),
+                    listOf("to", "text")
+                )
+            )
+            .put(
+                tool(
+                    "read_sms",
+                    "Read the latest or unread SMS messages.",
+                    mapOf("filter" to enum("Filter", "latest", "unread"))
+                )
+            )
+            .put(
+                tool(
+                    "read_whatsapp",
+                    "Read recent WhatsApp/message notifications.",
+                    mapOf("filter" to enum("Filter", "latest", "unread"))
+                )
+            )
+            .put(
+                tool(
+                    "open_settings",
+                    "Open a phone settings page.",
+                    mapOf(
+                        "section" to enum(
+                            "Settings section",
+                            "main", "wifi", "bluetooth", "display", "sound",
+                            "battery", "storage", "apps"
+                        )
+                    ),
+                    listOf("section")
+                )
+            )
+            .put(
+                tool(
+                    "wifi",
+                    "Open the Wi-Fi panel (Android does not allow apps to toggle it silently).",
+                    mapOf("on" to boolean("Want Wi-Fi on or off")),
+                    listOf("on")
+                )
+            )
+            .put(
+                tool(
+                    "bluetooth",
+                    "Open Bluetooth settings (Android does not allow silent toggling).",
+                    mapOf("on" to boolean("Want Bluetooth on or off")),
+                    listOf("on")
+                )
+            )
+            .put(
+                tool(
+                    "web_search",
+                    "Search the web in the browser/Google app.",
+                    mapOf("query" to string("Search query")),
+                    listOf("query")
+                )
+            )
+            .put(
+                tool(
+                    "youtube_search",
+                    "Search YouTube for a song or video.",
+                    mapOf("query" to string("Search query")),
+                    listOf("query")
+                )
+            )
+            .put(
+                tool(
+                    "navigate",
+                    "Open directions to a place in Maps.",
+                    mapOf("place" to string("Place or address")),
+                    listOf("place")
+                )
+            )
+            .put(
+                tool(
+                    "read_screen",
+                    "Read the text currently shown on screen (needs Screen Control).",
+                    emptyMap()
+                )
+            )
+            .put(
+                tool(
+                    "screen_action",
+                    "Navigate the current screen: back, home, recents, scroll_up, scroll_down.",
+                    mapOf(
+                        "action" to enum("Action", "back", "home", "recents", "scroll_up", "scroll_down")
+                    ),
+                    listOf("action")
+                )
+            )
+            .put(
+                tool(
+                    "screenshot",
+                    "Take a screenshot and save it to Gallery.",
+                    emptyMap()
+                )
+            )
+    }
+
+    /** Cheap gate so plain chat does not pay for the tool declarations on every turn. */
+    fun looksLikeAction(raw: String): Boolean {
+        val text = raw.lowercase().trim()
+        if (text.length < 3) return false
+        val cues = listOf(
+            "alarm", "timer", "reminder", "yaad dil", "utha", "jaga",
+            "khol", "open", "launch", "chalu", "band kar", "band karo",
+            "bhej", "send", "message", "msg", "whatsapp", "sms", "call", "phone",
+            "torch", "flash", "volume", "awaz", "sound", "play", "bajao", "pause", "roko",
+            "wifi", "wi-fi", "bluetooth", "setting", "set kar", "laga",
+            "search", "dhoond", "khoj", "google", "youtube",
+            "navigate", "maps", "rasta", "direction",
+            "screenshot", "screen", "photo", "share",
+            "scroll", "back", "wapas", "home", "recents", "recording", "record"
+        )
+        return cues.any { text.contains(it) }
+    }
+
+    private fun tool(
+        name: String,
+        description: String,
+        props: Map<String, JSONObject>,
+        required: List<String> = emptyList()
+    ): JSONObject {
+        val properties = JSONObject()
+        props.forEach { (key, value) -> properties.put(key, value) }
+        val parameters = JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", properties)
+        if (required.isNotEmpty()) parameters.put("required", JSONArray(required))
+        return JSONObject()
+            .put("name", name)
+            .put("description", description)
+            .put("parameters", parameters)
+    }
+
+    private fun string(description: String): JSONObject =
+        JSONObject().put("type", "STRING").put("description", description)
+
+    private fun integer(description: String): JSONObject =
+        JSONObject().put("type", "INTEGER").put("description", description)
+
+    private fun boolean(description: String): JSONObject =
+        JSONObject().put("type", "BOOLEAN").put("description", description)
+
+    private fun enum(description: String, vararg values: String): JSONObject {
+        val array = JSONArray()
+        values.forEach { array.put(it) }
+        return JSONObject()
+            .put("type", "STRING")
+            .put("description", description)
+            .put("enum", array)
+    }
+}

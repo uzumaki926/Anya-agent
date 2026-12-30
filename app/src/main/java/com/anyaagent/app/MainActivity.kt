@@ -62,6 +62,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.anyaagent.app.agent.CommandRouter
+import com.anyaagent.app.ai.PhoneToolExecutor
+import com.anyaagent.app.ai.PhoneTools
 import com.anyaagent.app.ai.SmartChatEngine
 import com.anyaagent.app.ai.VoiceChatController
 import com.anyaagent.app.core.AppState
@@ -87,6 +89,7 @@ class MainActivity : ComponentActivity() {
     private var voiceChat: VoiceChatController? = null
     private var chatEngine: SmartChatEngine? = null
     private var chatEngineKey: String = ""
+    private var phoneTools: PhoneToolExecutor? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -560,7 +563,11 @@ class MainActivity : ComponentActivity() {
     private fun smartChatEngine(key: String): SmartChatEngine {
         val current = chatEngine
         if (current != null && chatEngineKey == key) return current
-        return SmartChatEngine(key).also {
+        val tools = phoneTools ?: PhoneToolExecutor(this).also { phoneTools = it }
+        return SmartChatEngine(
+            apiKey = key,
+            toolExecutor = { name, args -> tools.execute(name, args) }
+        ).also {
             chatEngine = it
             chatEngineKey = key
         }
@@ -617,8 +624,9 @@ class MainActivity : ComponentActivity() {
         AppState.addUser(text)
         AppState.setStatus(AnyaStatus.THINKING, "Thinking…")
         val engine = smartChatEngine(key)
+        val useTools = PhoneTools.looksLikeAction(cleaned)
         lifecycleScope.launch {
-            val reply = engine.ask(text)
+            val reply = engine.ask(text, useTools = useTools)
             if (isDestroyed) return@launch
             val controller = voiceChat
             if (controller != null) {
@@ -634,6 +642,8 @@ class MainActivity : ComponentActivity() {
         voiceChat?.release()
         voiceChat = null
         chatEngine?.clearHistory()
+        chatEngine = null
+        phoneTools = null
         super.onDestroy()
     }
 

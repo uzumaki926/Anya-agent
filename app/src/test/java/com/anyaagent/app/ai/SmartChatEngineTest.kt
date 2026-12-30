@@ -1,6 +1,15 @@
 package com.anyaagent.app.ai
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,5 +20,150 @@ class SmartChatEngineTest {
         val engine = SmartChatEngine("")
         val reply = engine.ask("hello")
         assertTrue(reply.contains("API key", ignoreCase = true))
+    }
+
+    @Test
+    fun functionCallRunsToolAndSendsResultBack() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) { index ->
+            if (index == 0) {
+                """
+                {"candidates":[{"content":{"role":"model","parts":[
+                  {"functionCall":{"name":"set_alarm","args":{"hour":7,"minute":30}}}
+                ]}}]}
+                """.trimIndent()
+            } else {
+                """
+                {"candidates":[{"content":{"role":"model","parts":[
+                  {"text":"Alarm 7:30 par set kar diya."}
+                ]}}]}
+                """.trimIndent()
+            }
+        }
+        var calledName = ""
+        var calledArgs: JSONObject? = null
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            toolExecutor = { name, args ->
+                calledName = name
+                calledArgs = args
+                "Alarm 7:30 is set."
+            },
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        val reply = engine.ask("alarm laga do 7:30", useTools = true)
+
+        assertEquals("Alarm 7:30 par set kar diya.", reply)
+        assertEquals("set_alarm", calledName)
+        assertEquals(7, calledArgs!!.getInt("hour"))
+        assertEquals(2, requests.size)
+
+        val first = requests[0]
+        assertTrue(first.has("tools"))
+        val declarations = first.getJSONArray("tools")
+            .getJSONObject(0)
+            .getJSONArray("functionDeclarations")
+        assertTrue(declarations.length() > 10)
+        assertEquals(
+            "AUTO",
+            first.getJSONObject("toolConfig")
+                .getJSONObject("functionCallingConfig")
+                .getString("mode")
+        )
+
+        val contents = requests[1].getJSONArray("contents")
+        val modelTurn = contents.getJSONObject(contents.length() - 2)
+        assertEquals("model", modelTurn.getString("role"))
+        assertTrue(
+            modelTurn.getJSONArray("parts").getJSONObject(0).has("functionCall")
+        )
+        val last = contents.getJSONObject(contents.length() - 1)
+        assertEquals("user", last.getString("role"))
+        val functionResponse = last.getJSONArray("parts")
+            .getJSONObject(0)
+            .getJSONObject("functionResponse")
+        assertEquals("set_alarm", functionResponse.getString("name"))
+        assertEquals(
+            "Alarm 7:30 is set.",
+            functionResponse.getJSONObject("response").getString("result")
+        )
+    }
+
+    @Test
+    fun plainChatDoesNotSendToolsWhenNotActionLike() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) {
+            """
+            {"candidates":[{"content":{"role":"model","parts":[
+              {"text":"Main theek hoon, tum batao."}
+            ]}}]}
+            """.trimIndent()
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            toolExecutor = { _, _ -> error("tool should not run for plain chat") },
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        val reply = engine.ask("kaise ho", useTools = false)
+
+        assertEquals("Main theek hoon, tum batao.", reply)
+        assertEquals(1, requests.size)
+        assertFalse(requests[0].has("tools"))
+        assertFalse(requests[0].has("toolConfig"))
+    }
+
+    @Test
+    fun repeatedToolCallsStopAtRoundLimit() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) {
+            """
+            {"candidates":[{"content":{"role":"model","parts":[
+              {"functionCall":{"name":"torch","args":{}}}
+            ]}}]}
+            """.trimIndent()
+        }
+        var toolCalls = 0
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            toolExecutor = { _, _ ->
+                toolCalls++
+                "Torch toggled."
+            },
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        val reply = engine.ask("torch chalao", useTools = true)
+
+        assertEquals(3, toolCalls)
+        assertEquals(4, requests.size)
+        assertTrue(reply.contains("poora confirm nahi", ignoreCase = true))
+    }
+
+    private fun fakeClient(
+        requests: MutableList<JSONObject>,
+        responseJson: (Int) -> String
+    ): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val buffer = Buffer()
+            request.body?.writeTo(buffer)
+            requests += JSONObject(buffer.readUtf8())
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(responseJson(requests.size - 1).toResponseBody("application/json".toMediaType()))
+                .build()
+        }
+        .build()
+
+    companion object {
+        private const val BASE_URL = "https://example.test/v1beta"
     }
 }
