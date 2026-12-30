@@ -25,7 +25,7 @@ import com.anyaagent.app.ui.theme.AnyaMint
 @Composable
 fun AnyaBackdrop(
     modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit
+    content: @Composable BoxScope.() -> Unit = {}
 ) {
     Box(modifier = modifier.background(AnyaInk)) {
         Canvas(modifier = Modifier.matchParentSize()) {
