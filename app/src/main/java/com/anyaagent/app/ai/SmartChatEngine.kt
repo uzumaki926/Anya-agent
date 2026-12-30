@@ -38,7 +38,9 @@ class SmartChatEngine(
             "spelling/word galtiyan (jaise 'call subah' = 'kal subah') context se khud samajh lo. " +
             "(2) Hindi, English aur Hinglish teenon ko easily samjho. " +
             "(3) Jab user phone par kuch karne ko kahe to pehle sahi tool call karo; tool call kiye " +
-            "bina 'ho gaya' mat kaho. Tool ka result aane par chhota natural confirmation do. " +
+            "bina 'ho gaya' mat kaho. Ek simple kaam ke liye direct tool chuno; multi-step screen " +
+            "task (kisi app me search/tap/type/message) ke liye run_automation_task call karo. " +
+            "Tool ka result aane par chhota natural confirmation do. " +
             "(4) Agar user sirf baat kare, sawal pooche ya idea maange to bina tool ke jawab do. " +
             "(5) Kabhi bhi markdown (*, #, -, backticks), emojis, ya lambi bullet lists mat likho — " +
             "sirf seedhe bolne wale sentences do. (6) Jawab short aur crisp rakho (1 se 3 lines), " +
@@ -94,8 +96,13 @@ class SmartChatEngine(
 
                 val responseParts = JSONArray()
                 for (call in turn.calls) {
-                    val result = runCatching { executor.invoke(call.name, call.args) }
-                        .getOrElse { "Tool fail hua: ${it.message ?: "unknown error"}" }
+                    val result = try {
+                        executor.invoke(call.name, call.args)
+                    } catch (e: ToolHandoff) {
+                        throw e
+                    } catch (e: Exception) {
+                        "Tool fail hua: ${e.message ?: "unknown error"}"
+                    }
                     responseParts.put(
                         JSONObject().put(
                             "functionResponse",
@@ -114,6 +121,8 @@ class SmartChatEngine(
                         .put("parts", responseParts)
                 )
             }
+        } catch (e: ToolHandoff) {
+            throw e
         } catch (e: HttpStatusException) {
             return spokenError(e.code)
         } catch (e: IOException) {

@@ -67,6 +67,10 @@ class SmartChatEngineTest {
             .getJSONArray("functionDeclarations")
         assertTrue(declarations.length() > 10)
         assertEquals(
+            "run_automation_task",
+            declarations.getJSONObject(0).getString("name")
+        )
+        assertEquals(
             "AUTO",
             first.getJSONObject("toolConfig")
                 .getJSONObject("functionCallingConfig")
@@ -89,6 +93,39 @@ class SmartChatEngineTest {
             "Alarm 7:30 is set.",
             functionResponse.getJSONObject("response").getString("result")
         )
+    }
+
+    @Test
+    fun longTaskToolHandsOffToScreenAgentWithoutAnotherRequest() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) {
+            """
+            {"candidates":[{"content":{"role":"model","parts":[
+              {"functionCall":{"name":"run_automation_task","args":{
+                "goal":"Instagram par Riya ko message bhejo ki main aa raha hoon"
+              }}}
+            ]}}]}
+            """.trimIndent()
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            toolExecutor = { _, args -> throw ToolHandoff(args.getString("goal")) },
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        var handoff: ToolHandoff? = null
+        try {
+            engine.ask("Instagram par Riya ko message bhejo", useTools = true)
+        } catch (e: ToolHandoff) {
+            handoff = e
+        }
+
+        assertEquals(
+            "Instagram par Riya ko message bhejo ki main aa raha hoon",
+            handoff?.goal
+        )
+        assertEquals(1, requests.size)
     }
 
     @Test

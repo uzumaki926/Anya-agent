@@ -65,6 +65,7 @@ import com.anyaagent.app.agent.CommandRouter
 import com.anyaagent.app.ai.PhoneToolExecutor
 import com.anyaagent.app.ai.PhoneTools
 import com.anyaagent.app.ai.SmartChatEngine
+import com.anyaagent.app.ai.ToolHandoff
 import com.anyaagent.app.ai.VoiceChatController
 import com.anyaagent.app.core.AppState
 import com.anyaagent.app.core.AnyaStatus
@@ -626,7 +627,16 @@ class MainActivity : ComponentActivity() {
         val engine = smartChatEngine(key)
         val useTools = PhoneTools.looksLikeAction(cleaned)
         lifecycleScope.launch {
-            val reply = engine.ask(text, useTools = useTools)
+            val reply = try {
+                engine.ask(text, useTools = useTools)
+            } catch (e: ToolHandoff) {
+                if (isDestroyed) return@launch
+                // Long multi-screen task: stop the small chat loop and let the existing
+                // screen agent (accessibility + vision + checkpoints) handle it.
+                voiceChat?.stopAll()
+                AgentForegroundService.run(this@MainActivity, e.goal, echoUser = false)
+                return@launch
+            }
             if (isDestroyed) return@launch
             val controller = voiceChat
             if (controller != null) {

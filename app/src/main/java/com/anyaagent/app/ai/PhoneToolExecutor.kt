@@ -16,12 +16,21 @@ import org.json.JSONObject
  * Runs the Gemini function calls using the same Android actions as the existing
  * agent, so chat and automation share permissions, safety checks and spoken lines.
  */
+/** Signals MainActivity to stop chat and hand a long goal to the full screen agent. */
+class ToolHandoff(val goal: String) : Exception("handoff")
+
 class PhoneToolExecutor(context: Context) {
 
     private val appContext = context.applicationContext
 
     suspend fun execute(name: String, args: JSONObject): String = try {
         when (name) {
+            "run_automation_task" -> {
+                val goal = text(args, "goal")
+                if (goal.isBlank()) "Task ka goal missing tha."
+                else throw ToolHandoff(goal.take(800))
+            }
+
             "open_app" -> {
                 val app = text(args, "name")
                 if (app.isBlank()) "App ka naam nahi mila."
@@ -170,6 +179,8 @@ class PhoneToolExecutor(context: Context) {
 
             else -> "Ye tool available nahi hai: $name"
         }
+    } catch (e: ToolHandoff) {
+        throw e
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

@@ -15,6 +15,15 @@ object PhoneTools {
         JSONArray()
             .put(
                 tool(
+                    "run_automation_task",
+                    "Use for multi-step phone tasks that need screens, taps, typing or several apps " +
+                        "(e.g. message someone on Instagram, fill a form, order food). Pass the full goal.",
+                    mapOf("goal" to string("Complete task in the user's language")),
+                    listOf("goal")
+                )
+            )
+            .put(
+                tool(
                     "open_app",
                     "Open an installed app by name.",
                     mapOf("name" to string("App name, e.g. WhatsApp or Instagram")),
@@ -221,7 +230,9 @@ object PhoneTools {
             "search", "dhoond", "khoj", "google", "youtube",
             "navigate", "maps", "rasta", "direction",
             "screenshot", "screen", "photo", "share",
-            "scroll", "back", "wapas", "home", "recents", "recording", "record"
+            "scroll", "back", "wapas", "home", "recents", "recording", "record",
+            "order", "book", "install", "download", "upload", "comment", "follow",
+            "subscribe", "like", "checkout", "buy", "form", "fill", "bhar", "likh"
         )
         return cues.any { text.contains(it) }
     }

@@ -115,7 +115,9 @@ class AgentForegroundService : Service() {
         when (intent?.action) {
             ACTION_LISTEN -> beginListening()
             ACTION_STOP -> stopEverything()
-            ACTION_RUN -> intent.getStringExtra(EXTRA_TEXT)?.let { runTask(it) }
+            ACTION_RUN -> intent.getStringExtra(EXTRA_TEXT)?.let {
+                runTask(it, echoUser = intent.getBooleanExtra(EXTRA_ECHO_USER, true))
+            }
             ACTION_CONFIRM -> confirmPending()
             ACTION_MIC_OFF -> stopListeningOnly()
             ACTION_FB_YES -> answerFeedback(true)
@@ -409,7 +411,7 @@ class AgentForegroundService : Service() {
         }
     }
 
-    private fun runTask(text: String) {
+    private fun runTask(text: String, echoUser: Boolean = true) {
         wakeScreenIfUnlocked()
         val alts = voiceAlternatives
         voiceAlternatives = emptyList()
@@ -422,7 +424,7 @@ class AgentForegroundService : Service() {
         if (busy) {
             // A friendly line while working is answered, not treated as a new instruction.
             if (com.anyaagent.app.agent.CommandRouter.isChitChat(text)) {
-                AppState.addUser(text)
+                if (echoUser) AppState.addUser(text)
                 scope.launch {
                     val canned = com.anyaagent.app.agent.DeviceActions.run(
                         this@AgentForegroundService,
@@ -445,7 +447,7 @@ class AgentForegroundService : Service() {
                 return
             }
             if (text.isNotBlank()) controller.pendingCorrection = text
-            AppState.addUser(text)
+            if (echoUser) AppState.addUser(text)
             AppState.addAnya("Noted — I will apply that from the next step.")
             return
         }
@@ -453,7 +455,7 @@ class AgentForegroundService : Service() {
         busy = true
         taskJob = scope.launch {
             try {
-                AppState.addUser(text)
+                if (echoUser) AppState.addUser(text)
                 AppState.setStatus(AnyaStatus.THINKING, "thinking…")
                 updateNotification(getString(R.string.notification_title_working))
 
@@ -926,6 +928,7 @@ class AgentForegroundService : Service() {
         const val ACTION_REAL_CALL_ENDED = "com.anyaagent.app.REAL_CALL_ENDED"
         const val FEEDBACK_ID = 2001
         const val EXTRA_TEXT = "text"
+        const val EXTRA_ECHO_USER = "echo_user"
 
         /** True while the foreground service is alive — a running one can be told to start a task. */
         @Volatile
@@ -983,10 +986,11 @@ class AgentForegroundService : Service() {
             runCatching { context.startService(intent) }.onFailure { startFgs(context, intent) }
         }
 
-        fun run(context: Context, text: String) {
+        fun run(context: Context, text: String, echoUser: Boolean = true) {
             val intent = Intent(context, AgentForegroundService::class.java)
                 .setAction(ACTION_RUN)
                 .putExtra(EXTRA_TEXT, text)
+                .putExtra(EXTRA_ECHO_USER, echoUser)
             startFgs(context, intent)
         }
 
