@@ -1,4 +1,4 @@
-# AnyaAgent (v5.2)
+# AnyaAgent (v5.4)
 
 Thank you so much for downloading, installing, testing, and starring this repository! ⭐ Your support and honest feedback help improve AnyaAgent.
 
@@ -101,7 +101,7 @@ OEM battery/autostart guide pages exist for Xiaomi/Redmi/POCO (MIUI/HyperOS), vi
 
 ### Download APK (Testing Build)
 
-Built APKs (`versionName "5.2"` / `versionCode 8`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v5.2-apks`** artifact on each run (Actions tab → latest "Build APK" run). Unit tests run as a blocking step before the APK build, and artifact names follow the `versionName` in `app/build.gradle.kts`.
+Built APKs (`versionName "5.4"` / `versionCode 10`) are produced by GitHub Actions (`.github/workflows/build.yml`) and uploaded as the **`AnyaAgent-v5.4-apks`** artifact on each run (Actions tab → latest "Build APK" run). Unit tests run as a blocking step before the APK build, and artifact names follow the `versionName` in `app/build.gradle.kts`.
 
 ### Build From Source
 

@@ -18,8 +18,8 @@ android {
         // older devices fall back to the accessibility tree and typed gestures.
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "5.3"
+        versionCode = 10
+        versionName = "5.4"
         vectorDrawables { useSupportLibrary = true }
         // No app-specific native libraries since sherpa-onnx was removed, so no ABI
         // restriction is needed; the AndroidX graphics-path helper ships per-ABI.
