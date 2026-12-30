@@ -1,6 +1,7 @@
 package com.anyaagent.app.ai
 
 import com.anyaagent.app.llm.ProviderConfigs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,8 +61,10 @@ class SmartChatEngine(
         }
 
         val contents = JSONArray()
-        history.forEach { (role, message) ->
-            contents.put(messageJson(role, message))
+        synchronized(history) {
+            history.forEach { (role, message) ->
+                contents.put(messageJson(role, message))
+            }
         }
         contents.put(messageJson("user", text))
 
@@ -77,9 +80,11 @@ class SmartChatEngine(
                 if (turn.calls.isEmpty()) {
                     val reply = turn.text.ifBlank { "Jawab khali aaya. Phir se puchiye." }
                     // History is resent on every turn, so keep each stored line short.
-                    history += "user" to text.take(MAX_HISTORY_CHARS)
-                    history += "model" to reply.take(MAX_HISTORY_CHARS)
-                    while (history.size > MAX_HISTORY) history.removeAt(0)
+                    synchronized(history) {
+                        history += "user" to text.take(MAX_HISTORY_CHARS)
+                        history += "model" to reply.take(MAX_HISTORY_CHARS)
+                        while (history.size > MAX_HISTORY) history.removeAt(0)
+                    }
                     return reply
                 }
 
@@ -100,20 +105,20 @@ class SmartChatEngine(
                         executor.invoke(call.name, call.args)
                     } catch (e: ToolHandoff) {
                         throw e
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         "Tool fail hua: ${e.message ?: "unknown error"}"
                     }
-                    responseParts.put(
-                        JSONObject().put(
-                            "functionResponse",
-                            JSONObject()
-                                .put("name", call.name)
-                                .put(
-                                    "response",
-                                    JSONObject().put("result", result.take(MAX_TOOL_RESULT_CHARS))
-                                )
+                    val functionResponse = JSONObject()
+                        .put("name", call.name)
+                        .put(
+                            "response",
+                            JSONObject().put("result", result.take(MAX_TOOL_RESULT_CHARS))
                         )
-                    )
+                    // Gemini 3 sends a call id for parallel/match-back responses.
+                    call.id?.let { functionResponse.put("id", it) }
+                    responseParts.put(JSONObject().put("functionResponse", functionResponse))
                 }
                 contents.put(
                     JSONObject()
@@ -122,6 +127,8 @@ class SmartChatEngine(
                 )
             }
         } catch (e: ToolHandoff) {
+            throw e
+        } catch (e: CancellationException) {
             throw e
         } catch (e: HttpStatusException) {
             return spokenError(e.code)
@@ -189,7 +196,7 @@ class SmartChatEngine(
             .put("role", role)
             .put("parts", JSONArray().put(JSONObject().put("text", text)))
 
-    private data class ToolCall(val name: String, val args: JSONObject)
+    private data class ToolCall(val name: String, val args: JSONObject, val id: String? = null)
 
     private data class ModelTurn(
         val text: String,
@@ -211,9 +218,14 @@ class SmartChatEngine(
             if (call != null) {
                 val name = call.optString("name").trim()
                 if (name.isNotEmpty()) {
-                    calls += ToolCall(name, call.optJSONObject("args") ?: JSONObject())
+                    calls += ToolCall(
+                        name = name,
+                        args = call.optJSONObject("args") ?: JSONObject(),
+                        id = call.optString("id").takeIf { it.isNotBlank() }
+                    )
                 }
-            } else {
+            } else if (!part.optBoolean("thought", false)) {
+                // Thinking summaries are internal; never speak them.
                 text.append(part.optString("text").orEmpty())
             }
         }
@@ -221,7 +233,14 @@ class SmartChatEngine(
     }
 
     private fun stripMarkdown(raw: String): String =
-        raw.replace(Regex("[*#_`]"), "")
+        raw.replace("```", "")
+            .replace(Regex("(?m)^\\s*#{1,6}\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-*•]\\s+"), "")
+            .replace(Regex("(?<!\\w)\\*\\*(.+?)\\*\\*(?!\\w)"), "$1")
+            .replace(Regex("(?<!\\w)__(.+?)__(?!\\w)"), "$1")
+            .replace(Regex("(?<!\\w)\\*([^*\\n]+)\\*(?!\\w)"), "$1")
+            .replace(Regex("(?<!\\w)_([^_\\n]+)_(?!\\w)"), "$1")
+            .replace(Regex("`([^`\\n]+)`"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()
 

@@ -12,13 +12,13 @@ import com.anyaagent.app.service.ScreenAgentService
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
+/** Signals MainActivity to stop chat and hand a long goal to the full screen agent. */
+class ToolHandoff(val goal: String) : Exception("handoff")
+
 /**
  * Runs the Gemini function calls using the same Android actions as the existing
  * agent, so chat and automation share permissions, safety checks and spoken lines.
  */
-/** Signals MainActivity to stop chat and hand a long goal to the full screen agent. */
-class ToolHandoff(val goal: String) : Exception("handoff")
-
 class PhoneToolExecutor(context: Context) {
 
     private val appContext = context.applicationContext

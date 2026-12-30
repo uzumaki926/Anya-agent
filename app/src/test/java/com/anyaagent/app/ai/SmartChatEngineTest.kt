@@ -181,6 +181,113 @@ class SmartChatEngineTest {
         assertTrue(reply.contains("poora confirm nahi", ignoreCase = true))
     }
 
+    @Test
+    fun functionCallIdIsEchoedInResponse() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) { index ->
+            if (index == 0) {
+                """
+                {"candidates":[{"content":{"role":"model","parts":[
+                  {"functionCall":{"id":"call_123","name":"torch","args":{}}}
+                ]}}]}
+                """.trimIndent()
+            } else {
+                """
+                {"candidates":[{"content":{"role":"model","parts":[
+                  {"text":"Torch on kar di."}
+                ]}}]}
+                """.trimIndent()
+            }
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            toolExecutor = { _, _ -> "Torch on." },
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        val reply = engine.ask("torch on karo", useTools = true)
+
+        assertEquals("Torch on kar di.", reply)
+        val contents = requests[1].getJSONArray("contents")
+        val last = contents.getJSONObject(contents.length() - 1)
+        val functionResponse = last.getJSONArray("parts")
+            .getJSONObject(0)
+            .getJSONObject("functionResponse")
+        assertEquals("call_123", functionResponse.getString("id"))
+    }
+
+    @Test
+    fun cancellationFromToolIsNotSwallowed() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) {
+            """
+            {"candidates":[{"content":{"role":"model","parts":[
+              {"functionCall":{"name":"torch","args":{}}}
+            ]}}]}
+            """.trimIndent()
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            toolExecutor = { _, _ -> throw kotlinx.coroutines.CancellationException("cancelled") },
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        var cancelled = false
+        try {
+            engine.ask("torch chalao", useTools = true)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            cancelled = true
+        }
+
+        assertTrue(cancelled)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun thoughtPartsAreNotSpoken() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) {
+            """
+            {"candidates":[{"content":{"role":"model","parts":[
+              {"thought":true,"text":"User wants a short reply."},
+              {"text":"Theek hai, main yahin hoon."}
+            ]}}]}
+            """.trimIndent()
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        val reply = engine.ask("kahan ho", useTools = false)
+
+        assertEquals("Theek hai, main yahin hoon.", reply)
+    }
+
+    @Test
+    fun spokenReplyKeepsSymbolsInsideWords() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val client = fakeClient(requests) {
+            """
+            {"candidates":[{"content":{"role":"model","parts":[
+              {"text":"C# me 5*3 = 15 hota hai."}
+            ]}}]}
+            """.trimIndent()
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            client = client,
+            baseUrl = BASE_URL
+        )
+
+        val reply = engine.ask("C# me 5*3 kitna hoga", useTools = false)
+
+        assertEquals("C# me 5*3 = 15 hota hai.", reply)
+    }
+
     private fun fakeClient(
         requests: MutableList<JSONObject>,
         responseJson: (Int) -> String
