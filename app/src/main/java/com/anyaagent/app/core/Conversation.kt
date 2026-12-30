@@ -35,6 +35,23 @@ object Conversation {
         }
     }
 
+    /**
+     * History only when the sentence actually points back at an earlier turn.
+     *
+     * Sending six turns with every command was a big hidden token cost on free keys; a
+     * fresh self-contained command ("torch on", "Riya ko message bhejo") does not need them.
+     * Back-references ("iska", "phir se"), continuations ("aur volume badhao") and
+     * one-word replies ("haan") still get the thread.
+     */
+    fun turnsFor(rawUtterance: String, limit: Int = KEEP): List<LlmTurn> {
+        val text = rawUtterance.trim()
+        if (text.isEmpty()) return emptyList()
+        val normalized = Nlu.normalize(text)
+        val oneWord = normalized.split(" ").count { it.isNotBlank() } <= 1
+        val needsHistory = Nlu.refersBack(text) || Nlu.isContinuation(text) || oneWord
+        return if (needsHistory) turns(limit) else emptyList()
+    }
+
     /** Older conversation lines outside the active [KEEP] window, compressed into one brief line. */
     fun earlierSummary(limit: Int = KEEP): String {
         val all = AppState.messages.value

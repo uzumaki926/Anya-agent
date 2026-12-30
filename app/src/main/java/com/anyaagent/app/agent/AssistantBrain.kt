@@ -229,7 +229,9 @@ object AssistantBrain {
         val reply = runCatching {
             router.chat(
                 system = Prompts.withUserMemory(Prompts.BRAIN, userMemory),
-                turns = Conversation.turns() + LlmTurn(fromUser = true, text = prompt),
+                // History goes only when the sentence refers back / continues / is a one-word
+                // reply, so normal commands stay on a small token budget.
+                turns = Conversation.turnsFor(rawUtterance) + LlmTurn(fromUser = true, text = prompt),
                 image = null
             ).text
         }.getOrNull() ?: return null

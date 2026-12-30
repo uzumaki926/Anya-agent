@@ -177,20 +177,43 @@ class AgentForegroundService : Service() {
             onFinal = { text, alternatives ->
                 // A stale/destroyed listener result must never start a task after mute/stop.
                 if (gen == listenGen && handsFree && !AppState.callMuted.value) {
-                    voiceAlternatives = alternatives
-                    AppState.setStatus(AnyaStatus.LISTENING, text)
-                    if (handleRealCallCommand(text)) {
-                        // handled above (answer/decline real call)
-                    } else if (isSleepPhrase(text)) {
-                        // "sleep" / "so jao" closes the mic at once.
-                        stopListeningOnly()
-                    } else if (handsFree && !screenReady() && !AppState.inCall.value) {
-                        // Only the person holding the phone: a locked screen means the voice is
-                        // background noise (someone else talking, TV, pocket), so it is ignored.
-                        // An explicit live call is different — the user is deliberately talking.
+                    // Echo guard + barge-in: while Anya is speaking, her own TTS coming back
+                    // through the mic is ignored; any real user sentence stops the speech
+                    // and is handled immediately instead of waiting for the reply to end.
+                    val echo = speaker.isSpeaking &&
+                        com.anyaagent.app.voice.VoiceTurnRules.looksLikeEcho(text, speaker.currentText)
+                    if (echo) {
                         AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                     } else {
-                        runTask(text)
+                        if (speaker.isSpeaking) speaker.stop()
+                        voiceAlternatives = alternatives
+                        AppState.setStatus(AnyaStatus.LISTENING, text)
+                        if (handleRealCallCommand(text)) {
+                            // handled above (answer/decline real call)
+                        } else if (isSleepPhrase(text)) {
+                            // "sleep" / "so jao" closes the mic at once.
+                            stopListeningOnly()
+                        } else if (busy && screenReady() &&
+                            com.anyaagent.app.voice.VoiceTurnRules.isStopCommand(text)
+                        ) {
+                            // Barge-in stop from the person holding the phone. A background voice
+                            // behind a locked screen still cannot cancel a task.
+                            AppState.addUser(text)
+                            taskJob?.cancel()
+                            taskJob = null
+                            busy = false
+                            speaker.stop()
+                            AppState.clearPending()
+                            AppState.setStatus(AnyaStatus.IDLE, "Stopped")
+                            AppState.addAnya("Ruk gayi.")
+                        } else if (handsFree && !screenReady() && !AppState.inCall.value) {
+                            // Only the person holding the phone: a locked screen means the voice is
+                            // background noise (someone else talking, TV, pocket), so it is ignored.
+                            // An explicit live call is different — the user is deliberately talking.
+                            AppState.setStatus(AnyaStatus.LISTENING, "listening…")
+                        } else {
+                            runTask(text)
+                        }
                     }
                 }
             },
@@ -518,7 +541,8 @@ class AgentForegroundService : Service() {
                 if (handsFree && !muted && voice != null) {
                     AppState.setStatus(AnyaStatus.LISTENING, "listening…")
                     voice?.continuous = true
-                    voice?.start()
+                    // Continue the same open mic session: do not cancel/restart an utterance.
+                    voice?.ensureListening()
                 } else if (handsFree && muted) {
                     AppState.setStatus(AnyaStatus.IDLE, "Muted")
                 } else {
@@ -609,7 +633,13 @@ class AgentForegroundService : Service() {
             onFinal = { said, _ ->
                 if (!callAssistantAllowed()) {
                     callStopListening()
+                } else if (speaker.isSpeaking &&
+                    com.anyaagent.app.voice.VoiceTurnRules.looksLikeEcho(said, speaker.currentText)
+                ) {
+                    // Ignore Anya's own announcement echoed back into the call mic.
                 } else {
+                    // Barge-in on the announcement: the user's call command wins.
+                    if (speaker.isSpeaking) speaker.stop()
                     // Verification waits briefly for the real call state; keep that off
                     // the main thread so the service never blocks during a call.
                     scope.launch {
@@ -628,6 +658,9 @@ class AgentForegroundService : Service() {
             },
             onError = { }
         )
+        // Keep listening while it rings so a first misunderstood fragment does not end the
+        // call-answer session; the session is closed on answer/decline/idle.
+        callVoice?.continuous = true
         callVoice?.start()
     }
 

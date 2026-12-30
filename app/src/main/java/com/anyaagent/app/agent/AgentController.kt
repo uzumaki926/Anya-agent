@@ -1011,7 +1011,7 @@ class AgentController(
             val line = canned ?: runCatching {
                 router.chat(
                     system = Prompts.withUserMemory(Prompts.CHAT, memory.summaryForPrompt()),
-                    turns = Conversation.turns() + LlmTurn(fromUser = true, text = intent.text),
+                    turns = Conversation.turnsFor(intent.text) + LlmTurn(fromUser = true, text = intent.text),
                     image = null
                 ).text.trim()
             }.getOrNull().orEmpty()

@@ -273,6 +273,8 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(Modifier.height(LocalSpacing.current.sm))
+            CallAssistantChecklist(refreshKey = refreshTick, onChanged = { refresh++ })
         }
 
         GroupDivider()
@@ -851,6 +853,121 @@ private fun ProviderCard(
             }
         }
     }
+}
+
+/**
+ * Call assistant setup checklist. Every missing Android piece (role, notification access,
+ * permission, battery) is shown with the exact button that opens its settings page.
+ */
+@Composable
+private fun CallAssistantChecklist(refreshKey: Int, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { tick++; onChanged() }
+    val roleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { tick++; onChanged() }
+
+    val checks = remember(refreshKey, tick) {
+        com.anyaagent.app.core.CallAssistantDiagnostics.checks(ctx)
+    }
+    val sdk = android.os.Build.VERSION.SDK_INT
+    val roleManager = remember {
+        if (sdk >= android.os.Build.VERSION_CODES.Q) {
+            runCatching { ctx.getSystemService(android.app.role.RoleManager::class.java) }.getOrNull()
+        } else null
+    }
+    val requiredPerms = buildList {
+        add(android.Manifest.permission.READ_PHONE_STATE)
+        add(android.Manifest.permission.ANSWER_PHONE_CALLS)
+        add(android.Manifest.permission.READ_CONTACTS)
+        add(android.Manifest.permission.READ_CALL_LOG)
+        if (sdk >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            add(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }.toTypedArray()
+
+    fun openSettings(action: String) {
+        runCatching {
+            ctx.startActivity(
+                android.content.Intent(action).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun applyFix(fix: com.anyaagent.app.core.CallAssistantDiagnostics.Fix) {
+        when (fix) {
+            com.anyaagent.app.core.CallAssistantDiagnostics.Fix.NONE -> Unit
+            com.anyaagent.app.core.CallAssistantDiagnostics.Fix.SCREENING_ROLE -> {
+                if (roleManager != null) {
+                    runCatching {
+                        roleLauncher.launch(
+                            roleManager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING)
+                        )
+                    }
+                }
+            }
+            com.anyaagent.app.core.CallAssistantDiagnostics.Fix.NOTIFICATION_ACCESS ->
+                openSettings(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            com.anyaagent.app.core.CallAssistantDiagnostics.Fix.PERMISSIONS ->
+                permLauncher.launch(requiredPerms)
+            com.anyaagent.app.core.CallAssistantDiagnostics.Fix.BATTERY ->
+                openSettings(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        }
+    }
+
+    val ready = checks.count { it.ok }
+    Text(
+        text = "Setup checklist · $ready/${checks.size} ready",
+        style = MaterialTheme.typography.titleSmall,
+        color = AnyaText,
+        modifier = Modifier.padding(top = LocalSpacing.current.xs, bottom = LocalSpacing.current.xs)
+    )
+    checks.forEach { check ->
+        GlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            shape = RoundedCornerShape(14.dp),
+            fillColor = AnyaSurface,
+            borderColor = if (check.ok) AnyaMint.copy(alpha = 0.32f) else AnyaLine
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "${if (check.ok) "✓" else "•"} ${check.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AnyaText
+                    )
+                    Text(
+                        text = check.detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AnyaTextMuted
+                    )
+                }
+                if (!check.ok && check.fix != com.anyaagent.app.core.CallAssistantDiagnostics.Fix.NONE) {
+                    GlassTextButton(
+                        onClick = { applyFix(check.fix) },
+                        label = { Text("Open") }
+                    )
+                }
+            }
+        }
+    }
+    Text(
+        text = "Announcement needs: Call assistant on + Call screening role + Notification access + Phone state. " +
+            "Contacts/call log make the name nicer; battery off keeps the watcher alive on lock screen.",
+        style = MaterialTheme.typography.labelSmall,
+        color = AnyaTextMuted,
+        modifier = Modifier.padding(top = LocalSpacing.current.xs)
+    )
 }
 
 @Composable

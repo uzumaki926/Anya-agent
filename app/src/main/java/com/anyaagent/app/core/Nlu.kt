@@ -22,18 +22,26 @@ object Nlu {
         RegexOption.IGNORE_CASE
     )
 
-    /** Spellings people actually type, mapped to the word the router knows. */
+    /** Spellings people actually type/say, mapped to the word the router knows. */
     private val SPELLINGS = listOf(
         "khol do" to "kholo", "kholna" to "kholo", "open karo" to "kholo",
         "chala do" to "chalao", "baja do" to "bajao", "band kar do" to "band karo",
         "kar do" to "karo", "de do" to "do", "bhej do" to "bhejo",
         "dikha do" to "dikhao", "bata do" to "batao", "laga do" to "lagao",
-        "bandh karo" to "band karo", "khole" to "kholo", "chalu karo" to "chalu karo"
+        "bandh karo" to "band karo", "khole" to "kholo", "chalu karo" to "chalu karo",
+        "chalu kar do" to "chalu karo", "on kar do" to "on karo", "off kar do" to "off karo",
+        // Common English/Hinglish ASR splits and spellings for app names.
+        "what's app" to "whatsapp", "whats app" to "whatsapp", "what'sapp" to "whatsapp",
+        "you tube" to "youtube", "you-tube" to "youtube", "insta gram" to "instagram",
+        "flash light" to "flashlight", "wi fi" to "wifi", "blue tooth" to "bluetooth",
+        "कर दो" to "karo", "खोल दो" to "kholo", "भेज दो" to "bhejo"
     )
 
     private val BACK_REFERENCES = listOf(
         "iska", "iski", "iske", "isko", "uska", "uski", "uske", "usko", "inka", "unki",
-        "wahi", "wahi wala", "vahi", "yehi", "ye wala", "wo wala", "phir se", "fir se",
+        "usi", "isi", "us number", "is number", "usi number", "isi number",
+        "wahi", "wahi wala", "vahi", "yehi", "ye wala", "wo wala", "yeh wala", "woh wala",
+        "phir se", "fir se",
         "dobara", "aur bhi", "aur zyada", "isko bhi", "waha", "wahan", "upar wala",
         "neeche wala", "pehla wala", "agla", "pichla", "same", "again", "that one",
         "this one", "it", "that", "those", "them"

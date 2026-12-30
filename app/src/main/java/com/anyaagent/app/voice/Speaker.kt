@@ -46,6 +46,18 @@ class Speaker(context: Context) {
     private var onlineJob: Job? = null
     private val generation = AtomicLong(0)
 
+    /** True while any TTS reply (phone engine or online) is playing. Used for barge-in. */
+    @Volatile
+    var isSpeaking: Boolean = false
+        private set
+
+    /** The reply currently being spoken, for echo suppression in the mic transcript. */
+    @Volatile
+    var currentText: String = ""
+        private set
+
+    private var lastUtteranceId: String = ""
+
     private val audioManager: AudioManager? by lazy {
         runCatching { appContext.getSystemService(AudioManager::class.java) }.getOrNull()
     }
@@ -64,6 +76,8 @@ class Speaker(context: Context) {
                     if (status != TextToSpeech.SUCCESS) {
                         ready = false
                         initFailed = true
+                        isSpeaking = false
+                        currentText = ""
                         runCatching { tts?.shutdown() }
                         tts = null
                         MainLatch.log("TTS init failed: $status")
@@ -77,21 +91,44 @@ class Speaker(context: Context) {
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) = Unit
                         override fun onDone(utteranceId: String?) {
-                            runOnMain { abandonFocus() }
+                            runOnMain {
+                                if (utteranceId == lastUtteranceId) {
+                                    isSpeaking = false
+                                    currentText = ""
+                                }
+                                abandonFocus()
+                            }
                         }
                         @Deprecated("kept for older Android")
                         override fun onError(utteranceId: String?) {
-                            runOnMain { abandonFocus() }
+                            runOnMain {
+                                if (utteranceId == lastUtteranceId) {
+                                    isSpeaking = false
+                                    currentText = ""
+                                }
+                                abandonFocus()
+                            }
                         }
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            runOnMain { abandonFocus() }
+                            runOnMain {
+                                if (utteranceId == lastUtteranceId) {
+                                    isSpeaking = false
+                                    currentText = ""
+                                }
+                                abandonFocus()
+                            }
                         }
                     })
                     val pending = pendingText
+                    val pendingId = lastUtteranceId.ifBlank { "anya-${generation.get()}" }
                     pendingText = null
                     if (!pending.isNullOrBlank()) {
                         requestFocus()
-                        engine.speak(pending, TextToSpeech.QUEUE_FLUSH, null, "anya")
+                        val queued = engine.speak(pending, TextToSpeech.QUEUE_FLUSH, null, pendingId)
+                        if (queued == TextToSpeech.ERROR) {
+                            isSpeaking = false
+                            currentText = ""
+                        }
                     }
                 }
             }
@@ -170,6 +207,9 @@ class Speaker(context: Context) {
         if (clean.isEmpty() || shutdownDone) return
 
         val gen = generation.incrementAndGet()
+        isSpeaking = true
+        currentText = clean
+        lastUtteranceId = "anya-$gen"
         val provider = AnyaApp.prefs.ttsProvider
         if (provider != "system") {
             val key = AnyaApp.secure.get("tts_$provider").orEmpty()
@@ -179,19 +219,20 @@ class Speaker(context: Context) {
                     val bytes = OnlineTts.fetch(provider, key, clean)
                     if (generation.get() != gen) return@launch
                     if (bytes != null && playMp3(bytes, gen, clean)) return@launch
-                    if (generation.get() == gen) speakSystem(clean)
+                    if (generation.get() == gen) speakSystem(clean, gen)
                 }
                 return
             }
         }
         onlineJob?.cancel()
         onlineJob = null
-        speakSystem(clean)
+        speakSystem(clean, gen)
     }
 
-    private fun speakSystem(clean: String) {
+    private fun speakSystem(clean: String, gen: Long = generation.get()) {
         runOnMain {
             if (shutdownDone) return@runOnMain
+            if (generation.get() != gen) return@runOnMain
             if (!ready) {
                 // A failed engine gets one fresh attempt on the next line instead of staying
                 // silent until the app restarts.
@@ -209,7 +250,11 @@ class Speaker(context: Context) {
             }
             stopPlayerLocked()
             requestFocus()
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "anya")
+            val queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "anya-$gen")
+            if (queued == TextToSpeech.ERROR) {
+                isSpeaking = false
+                if (currentText == clean) currentText = ""
+            }
         }
     }
 
@@ -237,6 +282,10 @@ class Speaker(context: Context) {
                     runOnMain {
                         if (player === it) player = null
                         runCatching { it.release() }
+                        if (generation.get() == gen) {
+                            isSpeaking = false
+                            currentText = ""
+                        }
                         abandonFocus()
                     }
                     runCatching { file.delete() }
@@ -246,7 +295,7 @@ class Speaker(context: Context) {
                         if (player === p) player = null
                         runCatching { p.release() }
                         abandonFocus()
-                        if (generation.get() == gen) speakSystem(fallback)
+                        if (generation.get() == gen) speakSystem(fallback, gen)
                     }
                     runCatching { file.delete() }
                     true
@@ -272,6 +321,9 @@ class Speaker(context: Context) {
     @Synchronized
     fun stop() {
         generation.incrementAndGet()
+        isSpeaking = false
+        currentText = ""
+        lastUtteranceId = ""
         onlineJob?.cancel()
         onlineJob = null
         runOnMain {
@@ -286,6 +338,9 @@ class Speaker(context: Context) {
     fun shutdown() {
         shutdownDone = true
         generation.incrementAndGet()
+        isSpeaking = false
+        currentText = ""
+        lastUtteranceId = ""
         onlineJob?.cancel()
         onlineJob = null
         runOnMain {

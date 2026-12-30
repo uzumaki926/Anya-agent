@@ -25,7 +25,16 @@ class NluTest {
         assertTrue(Nlu.refersBack("iska matlab kya hai"))
         assertTrue(Nlu.refersBack("wahi wala lagao"))
         assertTrue(Nlu.refersBack("phir se bolo"))
+        assertTrue(Nlu.refersBack("usi number par bhejo"))
+        assertTrue(Nlu.refersBack("wo wala kholo"))
         assertFalse(Nlu.refersBack("torch on karo"))
+    }
+
+    @Test
+    fun commonAsrSplitsAreRewritten() {
+        assertEquals("whatsapp kholo", Nlu.normalize("what's app kholo"))
+        assertEquals("youtube chalao", Nlu.normalize("you tube chalao"))
+        assertEquals("wifi chalu karo", Nlu.normalize("wi fi chalu karo"))
     }
 
     @Test

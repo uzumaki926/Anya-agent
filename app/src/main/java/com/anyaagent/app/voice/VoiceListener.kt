@@ -49,6 +49,15 @@ class VoiceListener(
     /** Consecutive failures; after three the hands-free loop stops instead of spinning. */
     private var errorStreak = 0
 
+    /**
+     * Turn buffer: a fragment that clearly stopped mid-sentence ("Riya ko WhatsApp par…")
+     * is held for a short moment and joined with the next fragment instead of being run as
+     * a half command. Timed flush means a user who simply stops talking is still answered.
+     */
+    private var pendingTurn: String = ""
+    private var pendingAlternatives: List<String> = emptyList()
+    private var turnFlush: Runnable? = null
+
     /** Preferred language first, then the other Indian language for Hinglish accuracy. */
     private val languages: List<String> = buildLanguages()
 
@@ -68,16 +77,20 @@ class VoiceListener(
         restartRunnable = null
     }
 
-    private fun restartSoon() {
+    /**
+     * Real error recovery: bind a fresh recogniser after a short backoff. Silence
+     * (NO_MATCH / SPEECH_TIMEOUT) is NOT an error and must never consume this budget.
+     */
+    private fun restartSoon(delayOverrideMs: Long? = null) {
         if (destroyed) return
         errorStreak++
-        if (errorStreak >= 3) {
+        if (errorStreak >= 4) {
             continuous = false
             onError("Voice input stopped after repeated errors.")
             return
         }
         cancelRestart()
-        val delay = 350L * errorStreak
+        val delay = delayOverrideMs ?: (350L * errorStreak)
         val runnable = Runnable {
             restartRunnable = null
             if (continuous && !listening && !destroyed) {
@@ -86,17 +99,54 @@ class VoiceListener(
             }
         }
         restartRunnable = runnable
-        main.postDelayed(runnable, delay)
+        if (delay <= 0L) main.post(runnable) else main.postDelayed(runnable, delay)
+    }
+
+    /** A normal result/silence: restart at once and keep the turn buffer alive. */
+    private fun restartQuietly(delayMs: Long = 40L) {
+        if (destroyed) return
+        errorStreak = 0
+        recoverTries = 0
+        cancelRestart()
+        val runnable = Runnable {
+            restartRunnable = null
+            if (continuous && !listening && !destroyed) {
+                languageAttempt = 0
+                startWith(languages.first())
+            }
+        }
+        restartRunnable = runnable
+        if (delayMs <= 0L) main.post(runnable) else main.postDelayed(runnable, delayMs)
     }
 
     fun start() {
         main.post {
             if (destroyed) return@post
             cancelRestart()
+            cancelTurnFlush()
+            pendingTurn = ""
+            pendingAlternatives = emptyList()
             languageAttempt = 0
             recoverTries = 0
             errorStreak = 0
             startWith(languages.first())
+        }
+    }
+
+    /**
+     * Continues an already-open hands-free session without cancelling the utterance that
+     * is in progress. Used after a task ends: the mic was never closed, so no new
+     * permission prompt or listen-restart happens.
+     */
+    fun ensureListening() {
+        main.post {
+            if (destroyed) return@post
+            if (!listening && restartRunnable == null) {
+                cancelRestart()
+                languageAttempt = 0
+                errorStreak = 0
+                startWith(languages.first())
+            }
         }
     }
 
@@ -138,10 +188,78 @@ class VoiceListener(
         }
     }
 
+    private fun cancelTurnFlush() {
+        turnFlush?.let { main.removeCallbacks(it) }
+        turnFlush = null
+    }
+
+    private fun scheduleTurnFlush() {
+        cancelTurnFlush()
+        val runnable = Runnable {
+            turnFlush = null
+            if (destroyed) return@Runnable
+            val text = pendingTurn
+            if (text.isNotBlank()) {
+                val alts = pendingAlternatives
+                pendingTurn = ""
+                pendingAlternatives = emptyList()
+                onFinal(text, alts)
+            }
+        }
+        turnFlush = runnable
+        main.postDelayed(runnable, TURN_HOLD_MS)
+    }
+
+    /**
+     * Turn assembly: merge a fragment that ended on a connector with whatever follows,
+     * drop an abandoned dangling fragment when a fresh command starts, and emit complete
+     * sentences immediately (no extra delay for ordinary commands).
+     */
+    private fun handleFinal(text: String, candidates: List<String>) {
+        cancelTurnFlush()
+        var combined = text.trim()
+        var alternatives = candidates
+        if (combined.isEmpty()) return
+
+        if (pendingTurn.isNotBlank()) {
+            val pendingIncomplete = VoiceTurnRules.isIncomplete(pendingTurn)
+            val continues = VoiceTurnRules.startsLikeContinuation(combined) ||
+                (pendingIncomplete && !VoiceTurnRules.startsLikeNewCommand(combined))
+            if (continues) {
+                combined = VoiceTurnRules.merge(pendingTurn, combined)
+                alternatives = (pendingAlternatives + alternatives).distinct().take(4)
+                pendingTurn = ""
+                pendingAlternatives = emptyList()
+            } else if (pendingIncomplete) {
+                // User abandoned a half sentence and started a new command: drop the fragment.
+                pendingTurn = ""
+                pendingAlternatives = emptyList()
+            } else {
+                val old = pendingTurn
+                val oldAlts = pendingAlternatives
+                pendingTurn = ""
+                pendingAlternatives = emptyList()
+                onFinal(old, oldAlts)
+            }
+        }
+
+        if (VoiceTurnRules.isIncomplete(combined)) {
+            pendingTurn = combined
+            pendingAlternatives = alternatives
+            onPartial("$combined…")
+            scheduleTurnFlush()
+            return
+        }
+        onFinal(combined, alternatives)
+    }
+
     fun stop() {
         main.post {
             listening = false
             cancelRestart()
+            cancelTurnFlush()
+            pendingTurn = ""
+            pendingAlternatives = emptyList()
             runCatching { recognizer?.stopListening() }
         }
     }
@@ -151,6 +269,9 @@ class VoiceListener(
             destroyed = true
             listening = false
             cancelRestart()
+            cancelTurnFlush()
+            pendingTurn = ""
+            pendingAlternatives = emptyList()
             runCatching { recognizer?.cancel() }
             runCatching { recognizer?.destroy() }
             recognizer = null
@@ -199,10 +320,22 @@ class VoiceListener(
                     }
                     val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    if (retryable && languageAttempt < languages.lastIndex) {
-                        // Same words, other language: this is the cheapest accuracy win there is.
-                        languageAttempt++
-                        startWith(languages[languageAttempt])
+                    if (retryable) {
+                        if (languageAttempt < languages.lastIndex) {
+                            // Same words, other language: this is the cheapest accuracy win there is.
+                            languageAttempt++
+                            startWith(languages[languageAttempt])
+                            return
+                        }
+                        // Silence is normal in a continuous session. Never count it as an error
+                        // or the hands-free loop used to stop after three quiet moments.
+                        if (continuous) {
+                            errorStreak = 0
+                            languageAttempt = 0
+                            restartQuietly(120L)
+                        } else {
+                            onError(errorText(error))
+                        }
                         return
                     }
                     onError(errorText(error))
@@ -220,11 +353,12 @@ class VoiceListener(
                         .filter { it.isNotBlank() }
                     val text = candidates.maxByOrNull { score(it) }.orEmpty()
                     if (text.isBlank()) {
-                        onError("Heard nothing.")
-                        if (continuous) restartSoon()
+                        if (!continuous) onError("Heard nothing.")
+                        if (continuous) restartQuietly(80L)
                     } else {
-                        onFinal(text, candidates.take(3))
-                        if (continuous) restartSoon()
+                        languageAttempt = 0
+                        handleFinal(text, candidates.take(3))
+                        if (continuous) restartQuietly(40L)
                     }
                 }
 
@@ -270,6 +404,9 @@ class VoiceListener(
     }
 
     private companion object {
+        /** How long an incomplete fragment waits for the rest of the sentence. */
+        const val TURN_HOLD_MS = 1800L
+
         val COMMAND_WORDS = listOf(
             "kholo", "khol", "chalao", "chala", "bhejo", "bhej", "search", "dhoondo",
             "dhundo", "band", "volume", "alarm", "timer", "torch", "wifi", "bluetooth",
