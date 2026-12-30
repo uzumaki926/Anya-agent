@@ -18,12 +18,15 @@ object Backoff {
     }
 
     /**
-     * Runs [block], retrying only on server errors. A rate-limit (429) hit is never
-     * retried on the same model: that would send a duplicate request and burn free-tier
-     * quota faster. The router moves to the next provider instead.
+     * Runs [block], retrying server errors. A provider 429 is retried once only when the
+     * caller has no other provider to fail over to ([retryRateLimit]); the delay follows
+     * the provider's per-minute pacing so a transient limit can clear. The router's own
+     * daily quota check runs before this, so an exhausted local daily cap is never retried.
      */
     suspend fun <T> withRetry(
         attempts: Int = 2,
+        retryRateLimit: Boolean = false,
+        rateLimitBaseMs: Long = 6_000,
         block: suspend (attempt: Int) -> T
     ): T {
         var lastError: LlmException? = null
@@ -32,8 +35,14 @@ object Backoff {
                 return block(attempt)
             } catch (e: LlmException) {
                 lastError = e
-                if (e.failure != LlmFailure.SERVER || attempt == attempts - 1) throw e
-                delay(delayMs(attempt))
+                val lastAttempt = attempt == attempts - 1
+                val retryServer = e.failure == LlmFailure.SERVER && !lastAttempt
+                val retryRate = retryRateLimit && e.failure == LlmFailure.RATE_LIMIT && !lastAttempt
+                if (!retryServer && !retryRate) throw e
+                delay(
+                    if (retryRate) delayMs(attempt, baseMs = rateLimitBaseMs)
+                    else delayMs(attempt)
+                )
             }
         }
         throw lastError ?: LlmException(LlmFailure.SERVER, "Retry fail ho gaya")

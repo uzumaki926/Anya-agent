@@ -191,11 +191,11 @@ class Prefs(context: Context) {
 
     companion object {
         /**
-         * Rounds (not taps) per goal. A free key often allows only ~20 requests per day,
-         * so 10 rounds with batched actions still finish a task while leaving quota for
-         * later ones; "aage badho" resumes from the checkpoint when more is needed.
+         * Rounds (not taps) per goal. Kept at 20 so multi-step tasks still finish in one
+         * go; token savings come from smaller prompts/history and the per-task token
+         * budget, which stops a stuck loop before the free daily quota is gone.
          */
-        const val DEFAULT_MAX_STEPS = 10
+        const val DEFAULT_MAX_STEPS = 20
         const val DEFAULT_TOKEN_BUDGET = 30_000
         const val DEFAULT_TIME_LIMIT_SECONDS = 180
 

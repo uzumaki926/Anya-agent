@@ -103,7 +103,24 @@ class ModelRouter(
                 }
 
                 try {
-                    val reply = Backoff.withRetry(attempts = 2) {
+                    // A single-provider setup has nowhere to fail over to, so one
+                    // transient 429 is retried after the provider's per-minute gap.
+                    val now = System.currentTimeMillis()
+                    val hasAlternate = orderedProviders().any { p ->
+                        p.id != provider.id && prefs.enabled(p.id) && p.hasKey() &&
+                            (cooldownUntil[p.id] ?: 0L) <= now
+                    }
+                    val rpm = ProviderConfigs.byId(provider.id)?.limits?.rpm ?: 0
+                    val rateLimitBaseMs = if (rpm > 0) {
+                        (60_000L / rpm).coerceIn(2_000L, 15_000L)
+                    } else {
+                        6_000L
+                    }
+                    val reply = Backoff.withRetry(
+                        attempts = 2,
+                        retryRateLimit = !hasAlternate,
+                        rateLimitBaseMs = rateLimitBaseMs
+                    ) {
                         provider.chat(model, system, turns, image)
                     }
                     prefs.bumpRequestCount(provider.id, today())

@@ -452,7 +452,7 @@ class AgentController(
                     } else {
                         null
                     }
-                    val wantVision = forceVision || (needVision && visionShots < MAX_VISION_SHOTS)
+                    val wantVision = (forceVision || needVision) && visionShots < MAX_VISION_SHOTS
                     val image = if (prefs.visionEnabled && !blockCapture && wantVision && ocr.isNullOrBlank()) {
                         withContext(Dispatchers.IO) {
                             service.screenshotBase64(
@@ -466,7 +466,8 @@ class AgentController(
                     }
                     if (forceVision) {
                         forceVision = false
-                        steps += "look_at_screen: screenshot attached"
+                        steps += if (image != null) "look_at_screen: screenshot attached"
+                        else "look_at_screen: screen text only (screenshot off or limit reached)"
                     }
                     val recipe = recipes.find(planGoal) ?: recipes.find(task)
                     val hint = when {
