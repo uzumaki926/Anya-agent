@@ -181,8 +181,8 @@ class SmartChatEngineTest {
 
         val reply = engine.ask("torch chalao", useTools = true)
 
-        assertEquals(2, toolCalls)
-        assertEquals(3, requests.size)
+        assertEquals(3, toolCalls)
+        assertEquals(4, requests.size)
         assertTrue(reply.contains("poora confirm nahi", ignoreCase = true))
     }
 

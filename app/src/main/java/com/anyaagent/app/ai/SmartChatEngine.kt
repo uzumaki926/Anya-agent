@@ -267,10 +267,10 @@ class SmartChatEngine(
         private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
         private const val MAX_HISTORY = 10
         // Keep spoken replies short and token cost predictable on free-tier keys.
-        private const val MAX_OUTPUT_TOKENS = 350
+        private const val MAX_OUTPUT_TOKENS = 200
         private const val MAX_USER_CHARS = 400
         private const val MAX_HISTORY_CHARS = 240
-        private const val MAX_TOOL_ROUNDS = 2
+        private const val MAX_TOOL_ROUNDS = 3
         private const val MAX_TOOL_RESULT_CHARS = 600
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
