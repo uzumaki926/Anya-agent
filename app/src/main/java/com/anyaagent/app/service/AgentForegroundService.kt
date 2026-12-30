@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import com.anyaagent.app.AnyaApp
 import com.anyaagent.app.MainActivity
@@ -30,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -70,6 +73,9 @@ class AgentForegroundService : Service() {
     private var voiceAlternatives: List<String> = emptyList()
     private lateinit var taskStore: TaskStore
 
+    /** Id of the notification currently posted by startForeground (normal vs live call). */
+    private var activeNotificationId = NOTIFICATION_ID
+
     override fun onCreate() {
         running = true
         super.onCreate()
@@ -84,6 +90,25 @@ class AgentForegroundService : Service() {
             taskStore = taskStore
         )
         startAsForeground(notification(getString(R.string.notification_title_idle)))
+
+        // Keep the call-style notification live while a session is active: status text
+        // (Listening / Thinking / Speaking / Muted) follows AppState, and the timer runs
+        // from callStartedAt through the system chronometer.
+        scope.launch {
+            combine(
+                AppState.inCall,
+                AppState.status,
+                AppState.callMuted
+            ) { inCall, status, muted -> Triple(inCall, status, muted) }
+                .distinctUntilChanged()
+                .collect { (inCall, _, _) ->
+                    if (inCall) {
+                        runCatching {
+                            updateNotification(getString(R.string.notification_title_live))
+                        }
+                    }
+                }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -683,7 +708,12 @@ class AgentForegroundService : Service() {
 
     // ---------------------------------------------------------- notification
 
-    private fun startAsForeground(notification: Notification) {
+    @Synchronized
+    private fun startAsForeground(
+        notification: Notification,
+        id: Int = NOTIFICATION_ID,
+        quiet: Boolean = false
+    ): Boolean {
         val micAllowed = androidx.core.content.ContextCompat.checkSelfPermission(
             this, android.Manifest.permission.RECORD_AUDIO
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -705,15 +735,21 @@ class AgentForegroundService : Service() {
         }
         for (type in candidates) {
             val ok = runCatching {
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+                ServiceCompat.startForeground(this, id, notification, type)
             }.isSuccess
-            if (ok) return
+            if (ok) {
+                activeNotificationId = id
+                return true
+            }
         }
-        AppState.addAnya(
-            "Android blocked the background assistant service. Open Anya or tap the " +
-                "floating bubble once, then try again.",
-            error = true
-        )
+        if (!quiet) {
+            AppState.addAnya(
+                "Android blocked the background assistant service. Open Anya or tap the " +
+                    "floating bubble once, then try again.",
+                error = true
+            )
+        }
+        return false
     }
 
     private fun notification(text: String): Notification {
@@ -723,13 +759,18 @@ class AgentForegroundService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        // Live voice session: ROX-style ongoing call notification (title, status text,
+        // running timer, Mute and red Hang up) so it stays usable from the shade while
+        // the app is in the background.
+        if (AppState.inCall.value) return liveCallNotification(open)
+
         val stop = PendingIntent.getService(
             this,
             1,
             Intent(this, AgentForegroundService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val builder = NotificationCompat.Builder(this, AnyaApp.CHANNEL_SERVICE)
+        return NotificationCompat.Builder(this, AnyaApp.CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_anya_face)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
@@ -738,41 +779,103 @@ class AgentForegroundService : Service() {
             .addAction(
                 0,
                 "Mic off",
-                android.app.PendingIntent.getService(
+                PendingIntent.getService(
                     this,
                     5,
                     Intent(this, AgentForegroundService::class.java).setAction(ACTION_MIC_OFF),
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
             )
-        if (AppState.inCall.value) {
-            builder.addAction(
-                0,
-                "End call",
-                android.app.PendingIntent.getService(
-                    this,
-                    6,
-                    Intent(this, AgentForegroundService::class.java).setAction(ACTION_LIVE_END),
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
-                )
-            )
-        }
-        return builder
             .setOngoing(true)
             .setSilent(true)
             .build()
     }
 
+    private fun liveCallNotification(open: PendingIntent): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val hangUp = PendingIntent.getService(
+            this,
+            6,
+            Intent(this, AgentForegroundService::class.java).setAction(ACTION_LIVE_END),
+            flags
+        )
+        val mute = PendingIntent.getService(
+            this,
+            7,
+            Intent(this, AgentForegroundService::class.java).setAction(ACTION_LIVE_MUTE),
+            flags
+        )
+        val muted = AppState.callMuted.value
+        val status = callStatusText()
+        val person = Person.Builder()
+            .setName(getString(R.string.app_name))
+            .setImportant(true)
+            .build()
+        val builder = NotificationCompat.Builder(this, AnyaApp.CHANNEL_CALL)
+            .setSmallIcon(R.drawable.ic_anya_face)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(status)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setUsesChronometer(true)
+            .setWhen(AppState.callStartedAt.value.takeIf { it > 0L } ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .addPerson(person)
+            .addAction(0, if (muted) "Unmute" else "Mute", mute)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, hangUp))
+        } else {
+            builder.addAction(0, "Hang up", hangUp)
+        }
+        return builder.build()
+    }
+
+    /** Short status line under the call title (matches the on-screen live-call states). */
+    private fun callStatusText(): String {
+        if (AppState.callMuted.value) return "Muted"
+        return when (AppState.status.value) {
+            AnyaStatus.LISTENING -> "Listening"
+            AnyaStatus.THINKING -> "Thinking…"
+            AnyaStatus.ACTING -> "Working…"
+            AnyaStatus.SPEAKING -> "Speaking…"
+            AnyaStatus.ERROR -> "Error"
+            AnyaStatus.IDLE -> "Connected"
+        }
+    }
+
+    @Synchronized
     private fun updateNotification(text: String) {
         runCatching {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE)
                 as android.app.NotificationManager
-            manager.notify(NOTIFICATION_ID, notification(text))
+            val inCall = AppState.inCall.value
+            val targetId = if (inCall) CALL_NOTIFICATION_ID else NOTIFICATION_ID
+            val notif = notification(text)
+            if (targetId != activeNotificationId) {
+                // Moving between the normal channel and the call channel needs the
+                // foreground notification id to change as well (Android keeps a
+                // notification's channel fixed for its id).
+                if (startAsForeground(notif, targetId, quiet = true)) {
+                    val old = if (targetId == CALL_NOTIFICATION_ID) NOTIFICATION_ID else CALL_NOTIFICATION_ID
+                    runCatching { manager.cancel(old) }
+                } else {
+                    manager.notify(targetId, notif)
+                }
+            } else {
+                manager.notify(targetId, notif)
+            }
         }
     }
 
     companion object {
         private const val NOTIFICATION_ID = 42
+        private const val CALL_NOTIFICATION_ID = 43
 
         const val ACTION_LISTEN = "com.anyaagent.app.LISTEN"
         const val ACTION_STOP = "com.anyaagent.app.STOP"

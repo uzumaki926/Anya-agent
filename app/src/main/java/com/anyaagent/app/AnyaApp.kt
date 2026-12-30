@@ -37,10 +37,25 @@ class AnyaApp : Application() {
         )
         channel.setShowBadge(false)
         manager.createNotificationChannel(channel)
+
+        // Live-call session: call-style notification with a timer and Mute / Hang up.
+        // High importance so the shade ranks it as a call; no sound or vibration.
+        val callChannel = NotificationChannel(
+            CHANNEL_CALL,
+            getString(R.string.notification_channel_call),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
+        manager.createNotificationChannel(callChannel)
     }
 
     companion object {
         const val CHANNEL_SERVICE = "anya_service"
+        const val CHANNEL_CALL = "anya_call"
 
         lateinit var instance: AnyaApp
             private set

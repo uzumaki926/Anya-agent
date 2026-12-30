@@ -6,7 +6,13 @@ data class LlmTurn(val fromUser: Boolean, val text: String)
 /** A downscaled JPEG of the current screen, base64 encoded. */
 data class LlmImage(val base64Jpeg: String)
 
-data class LlmReply(val text: String, val model: String, val provider: String)
+/** [tokens] is the provider's reported total usage (prompt + completion), or 0 if unknown. */
+data class LlmReply(
+    val text: String,
+    val model: String,
+    val provider: String,
+    val tokens: Int = 0
+)
 
 enum class LlmFailure { RATE_LIMIT, AUTH, MODEL_MISSING, SERVER, NETWORK, BAD_RESPONSE, NOT_CONFIGURED }
 

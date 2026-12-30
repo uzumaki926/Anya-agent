@@ -115,7 +115,8 @@ class OpenAiCompatProvider(
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw mapError(response.code, body)
-            val choices = JSONObject(body).optJSONArray("choices")
+            val root = JSONObject(body)
+            val choices = root.optJSONArray("choices")
                 ?: throw LlmException(LlmFailure.BAD_RESPONSE, "$label returned no choices")
             if (choices.length() == 0) {
                 throw LlmException(LlmFailure.BAD_RESPONSE, "$label returned an empty answer")
@@ -125,7 +126,13 @@ class OpenAiCompatProvider(
                 ?.optString("content")
                 .orEmpty()
             if (text.isBlank()) throw LlmException(LlmFailure.BAD_RESPONSE, "$label answer was empty")
-            LlmReply(text, model, id)
+            val usage = root.optJSONObject("usage")
+            val tokens = usage?.let {
+                val total = it.optInt("total_tokens", 0)
+                if (total > 0) total
+                else it.optInt("prompt_tokens", 0) + it.optInt("completion_tokens", 0)
+            } ?: 0
+            LlmReply(text, model, id, tokens)
         }
     }
 

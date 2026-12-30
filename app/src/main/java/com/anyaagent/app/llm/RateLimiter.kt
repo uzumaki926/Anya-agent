@@ -30,7 +30,7 @@ class RateLimiter(private val prefs: Prefs) {
         if (config.limits.rpd > 0 && usedToday >= config.limits.rpd) {
             throw LlmException(
                 LlmFailure.RATE_LIMIT,
-                "${config.label}: aaj ki ${config.limits.rpd} request khatam"
+                "${config.label}: aaj ki ${config.limits.rpd} request khatam — kal reset hogi"
             )
         }
 

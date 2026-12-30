@@ -91,7 +91,9 @@ class ModelRouter(
                 onNote("${provider.label} · $model")
 
                 // Pacing: burst mat maaro, aur din ki limit khatam ho to aage badho.
-                val estimatedTokens = (system.length + turns.sumOf { it.text.length }) / 4 + 60
+                val inputEstimate = (system.length + turns.sumOf { it.text.length }) / 4 + 40
+                val imageEstimate = if (image != null) IMAGE_TOKENS else 0
+                val estimatedTokens = inputEstimate + imageEstimate + 20
                 try {
                     limiter.acquire(provider.id, estimatedTokens)
                 } catch (e: LlmException) {
@@ -105,6 +107,7 @@ class ModelRouter(
                         provider.chat(model, system, turns, image)
                     }
                     prefs.bumpRequestCount(provider.id, today())
+                    recordUsage(provider.id, reply, inputEstimate + imageEstimate)
                     failStreak.remove(provider.id)
                     // Jo model chala, use yaad rakho — agli baar seedha wahi try hoga.
                     if (index > 0) prefs.setModel(provider.id, model)
@@ -118,14 +121,17 @@ class ModelRouter(
                         }.getOrNull()
                         if (textFallback != null) {
                             prefs.bumpRequestCount(provider.id, today())
+                            recordUsage(provider.id, textFallback, inputEstimate)
                             failStreak.remove(provider.id)
                             return textFallback
                         }
                     }
                     failures += "${provider.label} ($model): ${e.message}"
                     if (e.failure == LlmFailure.RATE_LIMIT || e.failure == LlmFailure.MODEL_MISSING) {
-                        // This model is spent — try the next free model on the same key.
-                        if (candidates.size < 4) {
+                        // OpenRouter limits each free model separately, so another free model
+                        // on the same key can still work. Every other provider's quota is
+                        // shared by the whole key: retrying another model only burns time.
+                        if (provider.id == "openrouter" && candidates.size < 4) {
                             val list = modelCache[provider.id] ?: runCatching { provider.listModels() }
                                 .getOrNull()?.also { modelCache[provider.id] = it }
                             if (list != null) {
@@ -166,6 +172,13 @@ class ModelRouter(
     private fun freeModels(providerId: String, list: List<String>): List<String> = when (providerId) {
         "openrouter" -> list.filter { it.endsWith(":free") }
         else -> emptyList()
+    }
+
+    /** Adds the real (provider-reported) token usage to the local ledger; estimate when absent. */
+    private fun recordUsage(providerId: String, reply: LlmReply, inputEstimate: Int) {
+        val used = reply.tokens.takeIf { it > 0 }
+            ?: (inputEstimate + reply.text.length / 4)
+        runCatching { prefs.addTokenUsage(providerId, today(), used) }
     }
 
     /**
@@ -231,5 +244,8 @@ class ModelRouter(
 
         /** Fast chat models first for quick replies. */
         private val FAST_MODEL_HINTS = listOf("flash", "mini", "lite", "fast", "instant", "small", "nano")
+
+        /** Rough token cost of a 720px screenshot; only an estimate for pacing and budget. */
+        private const val IMAGE_TOKENS = 1200
     }
 }

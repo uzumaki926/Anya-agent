@@ -106,7 +106,7 @@ data class ScreenSnapshot(
 
     companion object {
         /** Enough to show top bar + list + bottom action bar without wasting tokens. */
-        const val MAX_NODES = 75
+        const val MAX_NODES = 60
         const val MAX_LABEL = 44
     }
 }

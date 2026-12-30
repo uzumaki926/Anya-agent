@@ -34,6 +34,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Screenshots cost ~1.2K tokens each on vision models, so a task may attach only a few. */
+private const val MAX_VISION_SHOTS = 4
+private const val IMAGE_TOKEN_ESTIMATE = 1200
+
 data class RunResult(
     val text: String,
     val pendingAction: AgentAction? = null,
@@ -126,6 +130,7 @@ class AgentController(
         var spentTokens = 0
         var lastNarrated = ""
         var forceVision = false
+        var visionShots = 0
 
         AppState.setStatus(AnyaStatus.THINKING, "soch rahi hoon…")
 
@@ -447,14 +452,15 @@ class AgentController(
                     } else {
                         null
                     }
-                    val image = if (prefs.visionEnabled && !blockCapture && (needVision || forceVision) && ocr.isNullOrBlank()) {
+                    val wantVision = forceVision || (needVision && visionShots < MAX_VISION_SHOTS)
+                    val image = if (prefs.visionEnabled && !blockCapture && wantVision && ocr.isNullOrBlank()) {
                         withContext(Dispatchers.IO) {
                             service.screenshotBase64(
                                 nodes = snapshot.nodes,
                                 screenWidth = snapshot.screenWidth,
                                 screenHeight = snapshot.screenHeight
                             )
-                        }?.let(::LlmImage)
+                        }?.let(::LlmImage)?.also { visionShots++ }
                     } else {
                         null
                     }
@@ -484,13 +490,18 @@ class AgentController(
                         appsLine = AppCatalog.promptLine(context),
                         appTip = AppTips.tipFor(beforeText)
                     )
-                    spentTokens += (Prompts.SYSTEM.length + prompt.length) / 4 + 40
+                    // Screen steps carry only goal + plan + last steps + the live screen.
+                    // The chat history used to be resent with every step and was the
+                    // biggest hidden token sink on a free-tier key.
+                    val promptTokens = (Prompts.SYSTEM.length + prompt.length) / 4 + 40 +
+                        if (image != null) IMAGE_TOKEN_ESTIMATE else 0
+                    spentTokens += promptTokens
                     AppState.setCaption("step ${round + 1} · ~${spentTokens} tokens")
 
                     val reply = try {
                         router.chat(
-                            system = Prompts.withUserMemory(Prompts.SYSTEM, memory.summaryForPrompt(400)),
-                            turns = Conversation.turns() + LlmTurn(fromUser = true, text = prompt),
+                            system = Prompts.SYSTEM,
+                            turns = listOf(LlmTurn(fromUser = true, text = prompt)),
                             image = image,
                             onNote = { note -> AppState.setCaption(note) }
                         )
@@ -531,10 +542,11 @@ class AgentController(
                             "goal: $task\nraw reply:\n${reply.text}\nprompt sent:\n$prompt\nscreen:\n$beforeText"
                         )
                     }
-                    val stepTokens = (Prompts.SYSTEM.length + prompt.length) / 4 + 40 +
-                        reply.text.length / 4
-                    spentTokens += reply.text.length / 4
-                    recordUsage(reply.provider, stepTokens)
+                    // Prefer the provider's real token count; fall back to the estimate.
+                    // Usage is recorded in the router so Brain/chat calls count too.
+                    val actualTokens = reply.tokens.takeIf { it > 0 }
+                        ?: (promptTokens + reply.text.length / 4)
+                    spentTokens = (spentTokens + actualTokens - promptTokens).coerceAtLeast(0)
                     action = step.action
                     stepSay = step.say
                     if (step.next.isNotEmpty()) {
@@ -1256,12 +1268,6 @@ class AgentController(
                     action.permissionReason(snapshot) == null
             else -> false
         }
-    }
-
-    private fun recordUsage(provider: String, tokens: Int) {
-        if (provider.isBlank() || tokens <= 0) return
-        val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        runCatching { prefs.addTokenUsage(provider, day, tokens) }
     }
 
     private fun speak(text: String) {

@@ -17,7 +17,11 @@ object Backoff {
         return capped + jitter
     }
 
-    /** Runs [block], retrying only on rate limits and server errors. */
+    /**
+     * Runs [block], retrying only on server errors. A rate-limit (429) hit is never
+     * retried on the same model: that would send a duplicate request and burn free-tier
+     * quota faster. The router moves to the next provider instead.
+     */
     suspend fun <T> withRetry(
         attempts: Int = 2,
         block: suspend (attempt: Int) -> T
@@ -28,8 +32,7 @@ object Backoff {
                 return block(attempt)
             } catch (e: LlmException) {
                 lastError = e
-                val retryable = e.failure == LlmFailure.RATE_LIMIT || e.failure == LlmFailure.SERVER
-                if (!retryable || attempt == attempts - 1) throw e
+                if (e.failure != LlmFailure.SERVER || attempt == attempts - 1) throw e
                 delay(delayMs(attempt))
             }
         }

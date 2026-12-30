@@ -99,7 +99,8 @@ class GeminiProvider(
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw mapError(response.code, body)
-            val candidates = JSONObject(body).optJSONArray("candidates")
+            val root = JSONObject(body)
+            val candidates = root.optJSONArray("candidates")
                 ?: throw LlmException(LlmFailure.BAD_RESPONSE, "Gemini returned no candidates")
             if (candidates.length() == 0) {
                 throw LlmException(LlmFailure.BAD_RESPONSE, "Gemini returned an empty answer")
@@ -114,7 +115,13 @@ class GeminiProvider(
                 }
             }
             if (text.isBlank()) throw LlmException(LlmFailure.BAD_RESPONSE, "Gemini answer was empty")
-            LlmReply(text, model, id)
+            val usage = root.optJSONObject("usageMetadata")
+            val tokens = usage?.let {
+                val total = it.optInt("totalTokenCount", 0)
+                if (total > 0) total
+                else it.optInt("promptTokenCount", 0) + it.optInt("candidatesTokenCount", 0)
+            } ?: 0
+            LlmReply(text, model, id, tokens)
         }
     }
 

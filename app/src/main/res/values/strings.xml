@@ -5,6 +5,7 @@
     <string name="accessibility_description">AnyaAgent reads the screen only when you give a voice or text command, and performs taps, swipes and typing for you. Password fields, banking and UPI apps and OTP numbers are blocked or masked on the device before anything is sent to a model.</string>
     <string name="tile_label">AnyaAgent</string>
     <string name="notification_channel_service">AnyaAgent assistant</string>
+    <string name="notification_channel_call">Anya live call</string>
     <string name="notification_title_idle">Anya is ready</string>
     <string name="notification_title_listening">Anya is listening</string>
     <string name="notification_title_working">Anya is working</string>

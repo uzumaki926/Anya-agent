@@ -12,7 +12,13 @@ import com.anyaagent.app.llm.LlmTurn
 object Conversation {
 
     /** How many messages (user + Anya) go with a prompt. */
-    const val KEEP = 10
+    const val KEEP = 6
+
+    /**
+     * Cap per message in the history. Old task results and long replies used to be
+     * resent word for word with every call — the main reason a free-tier key ran out.
+     */
+    const val MAX_TURN_CHARS = 400
 
     /** History turns, oldest first, not including the message being handled now. */
     fun turns(limit: Int = KEEP): List<LlmTurn> {
@@ -21,7 +27,12 @@ object Conversation {
         // Drop the last message when it is the user's current line (it is added before the
         // prompt is built), so it is not sent twice.
         val list = if (all.last().fromUser) all.dropLast(1) else all
-        return list.takeLast(limit).map { m -> LlmTurn(fromUser = m.fromUser, text = m.text) }
+        return list.takeLast(limit).map { m ->
+            val flat = m.text.replace("\n", " ").trim()
+            val text = if (flat.length <= MAX_TURN_CHARS) flat
+            else flat.take(MAX_TURN_CHARS - 1) + "…"
+            LlmTurn(fromUser = m.fromUser, text = text)
+        }
     }
 
     /** Older conversation lines outside the active [KEEP] window, compressed into one brief line. */

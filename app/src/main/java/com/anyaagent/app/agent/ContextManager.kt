@@ -18,7 +18,7 @@ object ContextManager {
     private const val MAX_STEP_CHARS = 70
     private const val WINDOW = 3
     private const val SUMMARISE_AFTER = 5
-    private const val MAX_SCREEN_CHARS = 6000
+    private const val MAX_SCREEN_CHARS = 4000
     private const val MAX_GOAL_CHARS = 600
     const val UNTRUSTED_BEGIN = "<<<UNTRUSTED_DATA>>>"
     const val UNTRUSTED_END = "<<<END_UNTRUSTED_DATA>>>"
