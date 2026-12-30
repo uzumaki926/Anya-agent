@@ -73,6 +73,11 @@ android {
     }
 
     packaging {
+        // Compress the ML Kit OCR native libraries inside the APK (~10 MB smaller download);
+        // Android extracts them once at install time.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
