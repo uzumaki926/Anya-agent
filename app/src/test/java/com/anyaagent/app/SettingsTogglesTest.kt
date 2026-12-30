@@ -194,7 +194,7 @@ class SettingsTogglesTest {
             .performScrollTo().assertExists()
 
         openSection("About and GitHub")
-        composeRule.onNodeWithText("AnyaAgent 5.5").assertExists()
+        composeRule.onNodeWithText("AnyaAgent 5.6").assertExists()
         composeRule.onNodeWithText("Open on GitHub").assertExists()
     }
 }

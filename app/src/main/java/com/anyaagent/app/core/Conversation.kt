@@ -48,7 +48,8 @@ object Conversation {
         if (text.isEmpty()) return emptyList()
         val normalized = Nlu.normalize(text)
         val oneWord = normalized.split(" ").count { it.isNotBlank() } <= 1
-        val needsHistory = Nlu.refersBack(text) || Nlu.isContinuation(text) || oneWord
+        val needsHistory = Nlu.refersBack(text) || Nlu.isContinuation(text) || oneWord ||
+            Nlu.asksAboutEarlierTurn(text)
         return if (needsHistory) turns(limit) else emptyList()
     }
 

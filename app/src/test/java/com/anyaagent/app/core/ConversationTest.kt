@@ -38,4 +38,11 @@ class ConversationTest {
         assertEquals(2, Conversation.turnsFor("haan").size)
         assertFalse(Conversation.turnsFor("phir se bolo").isEmpty())
     }
+
+    @Test
+    fun questionsAboutEarlierTurnsGetHistory() {
+        assertFalse(Conversation.turnsFor("maine kya kaha tha").isEmpty())
+        assertFalse(Conversation.turnsFor("what did I say").isEmpty())
+        assertFalse(Conversation.turnsFor("pichhli baat kya thi").isEmpty())
+    }
 }

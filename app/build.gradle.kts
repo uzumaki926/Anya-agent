@@ -18,11 +18,14 @@ android {
         // older devices fall back to the accessibility tree and typed gestures.
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "5.5"
+        versionCode = 12
+        versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
-        // No app-specific native libraries, so no ABI restriction is needed;
-        // the AndroidX graphics-path helper ships per-ABI.
+        // Phone builds ship arm64 + 32-bit ARM only; dropping x86/x86_64 removes ~23 MB
+        // of unused ML Kit OCR native libraries from the APK.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -31,7 +34,8 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

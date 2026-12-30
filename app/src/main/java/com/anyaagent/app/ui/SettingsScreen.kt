@@ -40,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
@@ -48,6 +49,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -132,6 +136,17 @@ fun SettingsScreen(
     var refresh by remember { mutableStateOf(0) }
     val refreshTick = refresh
     var section by remember { mutableStateOf("models") }
+
+    // Returning from an Android settings page (permissions, notification access, battery)
+    // does not recreate this screen, so refresh the diagnostics on ON_RESUME.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AnyaBackdrop(modifier = Modifier.fillMaxSize())
@@ -942,7 +957,7 @@ private fun CallAssistantChecklist(refreshKey: Int, onChanged: () -> Unit) {
                 if (!check.ok && check.fix != com.anyaagent.app.core.CallAssistantDiagnostics.Fix.NONE) {
                     GlassTextButton(
                         onClick = { applyFix(check.fix) },
-                        label = { Text("Open") }
+                        label = { Text(fixActionLabel(check.fix)) }
                     )
                 }
             }
@@ -956,6 +971,16 @@ private fun CallAssistantChecklist(refreshKey: Int, onChanged: () -> Unit) {
         modifier = Modifier.padding(top = LocalSpacing.current.xs)
     )
 }
+
+@Composable
+private fun fixActionLabel(fix: com.anyaagent.app.core.CallAssistantDiagnostics.Fix): String =
+    when (fix) {
+        com.anyaagent.app.core.CallAssistantDiagnostics.Fix.SCREENING_ROLE -> "Set call role"
+        com.anyaagent.app.core.CallAssistantDiagnostics.Fix.NOTIFICATION_ACCESS -> "Open notification access"
+        com.anyaagent.app.core.CallAssistantDiagnostics.Fix.PERMISSIONS -> "Allow permissions"
+        com.anyaagent.app.core.CallAssistantDiagnostics.Fix.BATTERY -> "Open battery settings"
+        com.anyaagent.app.core.CallAssistantDiagnostics.Fix.NONE -> "Open"
+    }
 
 @Composable
 private fun ToggleRow(

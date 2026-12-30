@@ -405,7 +405,7 @@ class VoiceListener(
 
     private companion object {
         /** How long an incomplete fragment waits for the rest of the sentence. */
-        const val TURN_HOLD_MS = 1800L
+        const val TURN_HOLD_MS = 1200L
 
         val COMMAND_WORDS = listOf(
             "kholo", "khol", "chalao", "chala", "bhejo", "bhej", "search", "dhoondo",

@@ -15,12 +15,13 @@ object VoiceTurnRules {
 
     /**
      * Words that cannot sensibly END a complete command — the sentence is still waiting
-     * for the rest. Kept to connectors only so real commands are never delayed.
+     * for the rest. Ambiguous English prepositions/conjunctions ("to", "for", "of", "in",
+     * "and", "or") are left out so questions like "what is this for" are not held back.
      */
     private val TRAILING_CONNECTORS = setOf(
-        "ko", "se", "par", "pe", "me", "mein", "ki", "ka", "ke", "aur", "and", "or",
-        "ya", "wala", "wali", "wale", "liye", "matlab", "yaani", "means", "to", "for",
-        "of", "with", "at", "in", "the", "a", "an", "my", "mera", "meri", "mere",
+        "ko", "se", "par", "pe", "me", "mein", "ki", "ka", "ke", "aur",
+        "ya", "wala", "wali", "wale", "liye", "matlab", "yaani", "means",
+        "the", "a", "an", "my", "mera", "meri", "mere",
         "uska", "uski", "uske", "usko", "iska", "iski", "iske", "isko"
     )
 

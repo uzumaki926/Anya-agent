@@ -47,6 +47,17 @@ object Nlu {
         "this one", "it", "that", "those", "them"
     )
 
+    /** Questions about the conversation itself ("what did I say?", "maine kya kaha tha?"). */
+    private val EARLIER_TURN_REFERENCES = listOf(
+        "maine kya kaha", "maine kya bola", "maine kya likha", "maine kya pucha",
+        "maine kya poocha", "kya kaha tha", "kya bola tha", "kya pucha tha", "kya poocha tha",
+        "what did i say", "what did i ask", "what did i tell", "what was my last",
+        "what did we talk", "what were we talking", "what did you say",
+        "tumne kya kaha", "aapne kya kaha", "kya baat kar rahe", "abhi kya baat", "ab tak kya",
+        "pichhli baat", "pichli baat", "pehle kya kaha", "pehle kya bola",
+        "last message", "last question", "repeat that", "repeat what"
+    )
+
     /** Lowercase, no punctuation, no filler words, one space between words. */
     fun normalize(raw: String): String {
         var t = raw.lowercase().trim()
@@ -106,5 +117,11 @@ object Nlu {
     fun isContinuation(raw: String): Boolean {
         val t = normalize(raw)
         return t.startsWith("aur ") || t.startsWith("and ") || t.startsWith("also ")
+    }
+
+    /** True when the sentence asks what was said earlier, so it needs the chat history. */
+    fun asksAboutEarlierTurn(raw: String): Boolean {
+        val t = normalize(raw)
+        return EARLIER_TURN_REFERENCES.any { t.contains(it) }
     }
 }

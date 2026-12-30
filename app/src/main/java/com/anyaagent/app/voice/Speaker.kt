@@ -42,6 +42,8 @@ class Speaker(context: Context) {
     private var player: MediaPlayer? = null
     /** Text asked for before the engine finished starting; spoken as soon as it is ready. */
     private var pendingText: String? = null
+    /** Clears isSpeaking if the TTS engine's init callback never arrives. */
+    private var initTimeout: Runnable? = null
     private var focusRequest: AudioFocusRequest? = null
     private var onlineJob: Job? = null
     private val generation = AtomicLong(0)
@@ -73,6 +75,7 @@ class Speaker(context: Context) {
             TextToSpeech(appContext) { status ->
                 runOnMain {
                     if (shutdownDone) return@runOnMain
+                    cancelInitTimeout()
                     if (status != TextToSpeech.SUCCESS) {
                         ready = false
                         initFailed = true
@@ -162,6 +165,30 @@ class Speaker(context: Context) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
+    private fun cancelInitTimeout() {
+        initTimeout?.let { main.removeCallbacks(it) }
+        initTimeout = null
+    }
+
+    /** Some engines never call the init callback; do not leave isSpeaking stuck forever. */
+    private fun scheduleInitTimeout(gen: Long) {
+        cancelInitTimeout()
+        val timeout = Runnable {
+            initTimeout = null
+            if (gen == generation.get() && !ready && !shutdownDone) {
+                initFailed = true
+                isSpeaking = false
+                currentText = ""
+                pendingText = null
+                runCatching { tts?.shutdown() }
+                tts = null
+                MainLatch.log("TTS init timed out")
+            }
+        }
+        initTimeout = timeout
+        main.postDelayed(timeout, 5000L)
+    }
+
     private fun requestFocus() {
         val am = audioManager ?: return
         runCatching {
@@ -240,6 +267,7 @@ class Speaker(context: Context) {
                 // The engine is still starting (first reply after launch): keep the line and
                 // speak it from the init callback instead of dropping it silently.
                 pendingText = clean
+                scheduleInitTimeout(gen)
                 return@runOnMain
             }
             val engine = tts
@@ -327,6 +355,7 @@ class Speaker(context: Context) {
         onlineJob?.cancel()
         onlineJob = null
         runOnMain {
+            cancelInitTimeout()
             pendingText = null
             stopPlayerLocked()
             runCatching { tts?.stop() }
@@ -345,6 +374,7 @@ class Speaker(context: Context) {
         onlineJob = null
         runOnMain {
             shutdownDone = true
+            cancelInitTimeout()
             pendingText = null
             stopPlayerLocked()
             runCatching {

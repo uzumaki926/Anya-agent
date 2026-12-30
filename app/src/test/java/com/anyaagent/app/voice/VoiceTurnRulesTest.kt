@@ -18,6 +18,13 @@ class VoiceTurnRulesTest {
     }
 
     @Test
+    fun completeQuestionsEndingInCommonPrepositionsAreNotHeld() {
+        assertFalse(VoiceTurnRules.isIncomplete("what is this for"))
+        assertFalse(VoiceTurnRules.isIncomplete("what is 2 plus 2 equal to"))
+        assertFalse(VoiceTurnRules.isIncomplete("open camera and"))
+    }
+
+    @Test
     fun continuationAndNewCommandAreDistinguished() {
         assertTrue(VoiceTurnRules.startsLikeContinuation("par 10 minute late likh do"))
         assertTrue(VoiceTurnRules.startsLikeContinuation("ko call karo"))
