@@ -116,7 +116,11 @@ class AgentForegroundService : Service() {
             ACTION_LISTEN -> beginListening()
             ACTION_STOP -> stopEverything()
             ACTION_RUN -> intent.getStringExtra(EXTRA_TEXT)?.let {
-                runTask(it, echoUser = intent.getBooleanExtra(EXTRA_ECHO_USER, true))
+                runTask(
+                    it,
+                    echoUser = intent.getBooleanExtra(EXTRA_ECHO_USER, true),
+                    userRequest = intent.getStringExtra(EXTRA_ORIGINAL_REQUEST)
+                )
             }
             ACTION_CONFIRM -> confirmPending()
             ACTION_MIC_OFF -> stopListeningOnly()
@@ -411,7 +415,7 @@ class AgentForegroundService : Service() {
         }
     }
 
-    private fun runTask(text: String, echoUser: Boolean = true) {
+    private fun runTask(text: String, echoUser: Boolean = true, userRequest: String? = null) {
         wakeScreenIfUnlocked()
         val alts = voiceAlternatives
         voiceAlternatives = emptyList()
@@ -462,7 +466,8 @@ class AgentForegroundService : Service() {
                 // "aage badho" / "jahan ruka tha" — Room se adhura task uthao.
                 var goal = incoming
                 var carried: List<String> = emptyList()
-                var originalRequest: String? = null
+                // Authority stays with the user's own words; a model-rewritten goal is plan only.
+                var originalRequest: String? = userRequest?.takeIf { it.isNotBlank() }
                 var trustedAuthority: List<String> = emptyList()
                 if (isDoItYourself(text) && lastGoal.isNotBlank()) {
                     // "tum karo" is not a new task: it means "finish what I just asked".
@@ -929,6 +934,7 @@ class AgentForegroundService : Service() {
         const val FEEDBACK_ID = 2001
         const val EXTRA_TEXT = "text"
         const val EXTRA_ECHO_USER = "echo_user"
+        const val EXTRA_ORIGINAL_REQUEST = "original_request"
 
         /** True while the foreground service is alive — a running one can be told to start a task. */
         @Volatile
@@ -986,11 +992,19 @@ class AgentForegroundService : Service() {
             runCatching { context.startService(intent) }.onFailure { startFgs(context, intent) }
         }
 
-        fun run(context: Context, text: String, echoUser: Boolean = true) {
+        fun run(
+            context: Context,
+            text: String,
+            echoUser: Boolean = true,
+            originalRequest: String? = null
+        ) {
             val intent = Intent(context, AgentForegroundService::class.java)
                 .setAction(ACTION_RUN)
                 .putExtra(EXTRA_TEXT, text)
                 .putExtra(EXTRA_ECHO_USER, echoUser)
+            if (!originalRequest.isNullOrBlank()) {
+                intent.putExtra(EXTRA_ORIGINAL_REQUEST, originalRequest)
+            }
             startFgs(context, intent)
         }
 

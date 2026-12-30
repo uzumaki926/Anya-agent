@@ -89,10 +89,15 @@ class SmartChatEngineTest {
             .getJSONObject(0)
             .getJSONObject("functionResponse")
         assertEquals("set_alarm", functionResponse.getString("name"))
-        assertEquals(
-            "Alarm 7:30 is set.",
-            functionResponse.getJSONObject("response").getString("result")
-        )
+        val resultText = functionResponse.getJSONObject("response").getString("result")
+        assertTrue(resultText.contains("Alarm 7:30 is set."))
+        assertTrue(resultText.contains("<<<UNTRUSTED_DATA>>>"))
+        assertTrue(resultText.contains("<<<END_UNTRUSTED_DATA>>>"))
+        val systemPrompt = first.getJSONObject("system_instruction")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+        assertTrue(systemPrompt.contains("UNTRUSTED_DATA"))
     }
 
     @Test
@@ -176,8 +181,8 @@ class SmartChatEngineTest {
 
         val reply = engine.ask("torch chalao", useTools = true)
 
-        assertEquals(3, toolCalls)
-        assertEquals(4, requests.size)
+        assertEquals(2, toolCalls)
+        assertEquals(3, requests.size)
         assertTrue(reply.contains("poora confirm nahi", ignoreCase = true))
     }
 

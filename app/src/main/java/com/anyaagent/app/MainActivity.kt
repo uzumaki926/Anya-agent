@@ -634,7 +634,12 @@ class MainActivity : ComponentActivity() {
                 // Long multi-screen task: stop the small chat loop and let the existing
                 // screen agent (accessibility + vision + checkpoints) handle it.
                 voiceChat?.stopAll()
-                AgentForegroundService.run(this@MainActivity, e.goal, echoUser = false)
+                AgentForegroundService.run(
+                    this@MainActivity,
+                    e.goal,
+                    echoUser = false,
+                    originalRequest = cleaned
+                )
                 return@launch
             }
             if (isDestroyed) return@launch
