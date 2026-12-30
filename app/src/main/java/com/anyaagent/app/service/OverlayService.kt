@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
  *
  * Tap the face to talk, drag to move, long press to open the app. When Anya needs
  * a yes (money, sending a message) or is working, a small panel opens next to the
- * face with Haan / Nahi / Stop, so the app never has to be opened.
+ * face with Yes / No / Stop, so the app never has to be opened.
  */
 private data class OverlayState(
     val status: AnyaStatus,
@@ -99,8 +99,8 @@ class OverlayService : Service() {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#F2141020"))
-                setStroke(dp(2), Color.parseColor("#FF8F5E"))
+                setColor(Color.parseColor("#F214141F"))
+                setStroke(dp(2), Color.parseColor("#FF6D4AFF"))
             }
             alpha = 0.96f
             contentDescription = getString(R.string.app_name)
@@ -109,29 +109,29 @@ class OverlayService : Service() {
         faceView = face
 
         statusText = TextView(this).apply {
-            setTextColor(Color.parseColor("#F6F3FC"))
+            setTextColor(Color.parseColor("#F6F6FB"))
             textSize = 13f
             maxLines = 3
             setPadding(dp(10), dp(6), dp(10), dp(4))
         }
 
-        yesButton = panelButton("Haan") { AgentForegroundService.confirm(this@OverlayService) }
-        noButton = panelButton("Nahi") {
+        yesButton = panelButton("Yes") { AgentForegroundService.confirm(this@OverlayService) }
+        noButton = panelButton("No") {
             AppState.clearPending()
             AppState.setStatus(AnyaStatus.IDLE)
-            AppState.addAnya("Theek hai, ruk gayi.")
+            AppState.addAnya("Okay, stopped.")
         }
 
         micButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_mic)
-            setColorFilter(Color.parseColor("#FF8F5E"))
+            setColorFilter(Color.parseColor("#FFB8A6FF"))
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { AgentForegroundService.listen(this@OverlayService) }
             contentDescription = "Speak"
         }
         val stopButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_stop)
-            setColorFilter(Color.parseColor("#FF7A88"))
+            setColorFilter(Color.parseColor("#FF6B81"))
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { AgentForegroundService.stop(this@OverlayService) }
             contentDescription = getString(R.string.notification_stop)
@@ -148,7 +148,7 @@ class OverlayService : Service() {
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#F21B1630"), 16, Color.parseColor("#55FF8F5E"))
+            background = rounded(Color.parseColor("#F2171722"), 16, Color.parseColor("#556D4AFF"))
             setPadding(dp(4), dp(2), dp(4), dp(4))
             addView(statusText)
             addView(buttonRow)
@@ -246,11 +246,11 @@ class OverlayService : Service() {
     private fun panelButton(label: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
-            setTextColor(Color.parseColor("#200B02"))
+            setTextColor(Color.parseColor("#F6F6FB"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = rounded(Color.parseColor("#FF8F5E"), 12)
+            background = rounded(Color.parseColor("#FF6D4AFF"), 12)
             setOnClickListener { onClick() }
         }
 

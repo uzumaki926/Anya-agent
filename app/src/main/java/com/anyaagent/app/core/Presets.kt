@@ -10,7 +10,7 @@ object Presets {
 
     val all: List<Preset> = listOf(
         Preset("Torch", "torch on karo"),
-        Preset("Alarm 7 baje", "7 baje ka alarm lagao"),
+        Preset("Alarm at 7", "7 baje ka alarm lagao"),
         Preset("Timer 5 min", "5 minute ka timer lagao"),
         Preset("Volume up", "volume badhao"),
         Preset("Battery", "battery kitni hai"),

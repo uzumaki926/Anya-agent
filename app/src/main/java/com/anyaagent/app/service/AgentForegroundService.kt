@@ -205,7 +205,7 @@ class AgentForegroundService : Service() {
                             speaker.stop()
                             AppState.clearPending()
                             AppState.setStatus(AnyaStatus.IDLE, "Stopped")
-                            AppState.addAnya("Ruk gayi.")
+                            AppState.addAnya("Stopped.")
                         } else if (handsFree && !screenReady() && !AppState.inCall.value) {
                             // Only the person holding the phone: a locked screen means the voice is
                             // background noise (someone else talking, TV, pocket), so it is ignored.
@@ -221,7 +221,7 @@ class AgentForegroundService : Service() {
                 if (gen == listenGen) {
                     AppState.setStatus(AnyaStatus.IDLE, message)
                     if (message.contains("permission", true)) {
-                        AppState.addAnya("Mic permission chahiye. App khol ke allow karo.", error = true)
+                        AppState.addAnya("Microphone permission is needed. Open the app and allow it.", error = true)
                     }
                 }
             }
@@ -356,7 +356,7 @@ class AgentForegroundService : Service() {
                 realCallMutedAgent = false
                 if (AppState.inCall.value) {
                     AppState.setCallMuted(false)
-                    AppState.setStatus(AnyaStatus.IDLE, "Call answer nahi hua")
+                    AppState.setStatus(AnyaStatus.IDLE, "Call was not answered")
                 }
             }
             if (line != null) {
@@ -454,7 +454,7 @@ class AgentForegroundService : Service() {
         taskJob = scope.launch {
             try {
                 AppState.addUser(text)
-                AppState.setStatus(AnyaStatus.THINKING, "soch rahi hoon…")
+                AppState.setStatus(AnyaStatus.THINKING, "thinking…")
                 updateNotification(getString(R.string.notification_title_working))
 
                 // "aage badho" / "jahan ruka tha" — Room se adhura task uthao.
@@ -476,7 +476,7 @@ class AgentForegroundService : Service() {
                         carried = saved.steps
                         originalRequest = saved.userGoal
                         trustedAuthority = saved.trustedAuthority
-                        AppState.setCaption("wahin se: ${saved.goal.take(40)}")
+                        AppState.setCaption("Resumed: ${saved.goal.take(40)}")
                     }
                 }
 

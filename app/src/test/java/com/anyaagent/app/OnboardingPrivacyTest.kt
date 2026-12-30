@@ -47,7 +47,7 @@ class OnboardingPrivacyTest {
         composeRule.waitForIdle()
         assertTrue(consented)
         composeRule.onNodeWithContentDescription("Allow keyless trial (Kilo / GrexLabs)").assertIsOn()
-        composeRule.onNodeWithText("Shuru karo").performScrollTo().performClick()
+        composeRule.onNodeWithText("Get started").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(finished)
         composeRule.onNodeWithText("Default path: one free API key", substring = true).assertExists()
@@ -66,7 +66,7 @@ class OnboardingPrivacyTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Pehle Screen Control on karo").assertExists()
+        composeRule.onNodeWithText("Turn on Screen Control first").assertExists()
         assertFalse(finished)
     }
 

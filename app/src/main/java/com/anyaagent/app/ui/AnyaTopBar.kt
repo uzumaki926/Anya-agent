@@ -1,7 +1,6 @@
 package com.anyaagent.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,15 +28,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyaagent.app.ui.theme.AnyaEmber
 import com.anyaagent.app.ui.theme.AnyaIris
-import com.anyaagent.app.ui.theme.AnyaLine
-import com.anyaagent.app.ui.theme.AnyaSurfaceRaised
 import com.anyaagent.app.ui.theme.AnyaText
 import com.anyaagent.app.ui.theme.AnyaTextMuted
 
 /**
- * The one header every screen uses: optional back control, Anya's small ember /
- * iris mark, a strong title and a supporting subtitle. Actions stay on the
- * trailing edge.
+ * The one header every screen uses: optional back control, Anya's small mark,
+ * a strong title and a supporting subtitle. Actions stay on the trailing edge.
  */
 @Composable
 fun AnyaTopBar(
@@ -49,25 +45,22 @@ fun AnyaTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(AnyaSurfaceRaised, CircleShape)
-                    .border(1.dp, AnyaLine, CircleShape)
+                modifier = Modifier.size(44.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.ArrowBack,
                     contentDescription = "Back",
                     tint = AnyaText,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(4.dp))
         } else {
             AnyaMark(size = 26.dp)
             Spacer(Modifier.width(12.dp))
@@ -112,7 +105,7 @@ fun AnyaMark(size: Dp = 26.dp, modifier: Modifier = Modifier) {
         Box(
             modifier = Modifier
                 .size(size * 0.42f)
-                .background(Color(0xFF151020), CircleShape)
+                .background(Color(0xFF0B0718), CircleShape)
         )
     }
 }

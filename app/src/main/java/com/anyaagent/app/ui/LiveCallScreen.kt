@@ -50,7 +50,7 @@ import kotlinx.coroutines.delay
 /**
  * Live voice session — a focused call-style screen with the orb avatar, timer,
  * live status capsule, recent transcript, pending confirmation, text fallback
- * and Mute / End call controls. Same behaviour as before; Aurora visuals only.
+ * and Mute / End call controls. Same behaviour as before; Nebula visuals only.
  */
 @Composable
 fun LiveCallScreen(
@@ -165,7 +165,7 @@ fun LiveCallScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Latest lines — Aurora transcript bubbles anchored to the bottom.
+            // Latest lines — Nebula transcript bubbles anchored to the bottom.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,7 +187,7 @@ fun LiveCallScreen(
                         fillColor = when {
                             fromUser -> AnyaEmber.copy(alpha = 0.16f)
                             message.error -> AnyaError.copy(alpha = 0.14f)
-                            else -> AnyaSurfaceRaised.copy(alpha = 0.86f)
+                            else -> AnyaSurfaceRaised
                         },
                         borderColor = when {
                             fromUser -> AnyaEmber.copy(alpha = 0.42f)
@@ -228,12 +228,12 @@ fun LiveCallScreen(
                         ) {
                             GlassTextButton(
                                 onClick = onCancelPending,
-                                label = { Text("Nahi", color = AnyaTextMuted) }
+                                label = { Text("No", color = AnyaTextMuted) }
                             )
                             GlassButton(
                                 onClick = onConfirm,
                                 primary = true,
-                                label = { Text("Haan") },
+                                label = { Text("Yes") },
                                 heightDp = 40.dp
                             )
                         }

@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Anya Aurora colour scheme — matte dark surfaces with ember, iris and mint
+ * Anya Nebula colour scheme — matte dark surfaces with ember, iris and mint
  * accents. Dark only by choice; every role is a semantic token from
  * [GlassColor.kt].
  */

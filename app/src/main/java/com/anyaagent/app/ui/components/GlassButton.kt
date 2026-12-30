@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyaagent.app.ui.theme.AnyaEmber
 import com.anyaagent.app.ui.theme.AnyaEmberBright
-import com.anyaagent.app.ui.theme.AnyaLineStrong
+import com.anyaagent.app.ui.theme.AnyaLine
 import com.anyaagent.app.ui.theme.AnyaOnEmber
 import com.anyaagent.app.ui.theme.AnyaSurfaceHigh
 import com.anyaagent.app.ui.theme.AnyaSurfaceRaised
@@ -24,8 +24,8 @@ import com.anyaagent.app.ui.theme.AnyaTextFaint
 import com.anyaagent.app.ui.theme.Dimens
 
 /**
- * Aurora buttons — a warm ember primary with a light inner edge, and a matte
- * outlined secondary. Maintains a 48dp+ touch target; visual only.
+ * Nebula buttons — a violet primary and a matte outlined secondary. Maintains a
+ * 48dp+ touch target; visual only.
  */
 @Composable
 fun GlassButton(
@@ -34,7 +34,7 @@ fun GlassButton(
     enabled: Boolean = true,
     label: @Composable () -> Unit,
     primary: Boolean = true,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     heightDp: Dp = Dimens.ctaHeight,
     containerColor: Color = AnyaEmber,
     contentColor: Color = AnyaOnEmber
@@ -45,7 +45,7 @@ fun GlassButton(
             enabled = enabled,
             modifier = modifier.heightIn(min = heightDp),
             shape = shape,
-            border = BorderStroke(1.dp, AnyaEmberBright.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, AnyaEmberBright.copy(alpha = 0.22f)),
             colors = ButtonDefaults.buttonColors(
                 containerColor = containerColor,
                 contentColor = contentColor,
@@ -59,9 +59,9 @@ fun GlassButton(
             enabled = enabled,
             modifier = modifier.heightIn(min = heightDp),
             shape = shape,
-            border = BorderStroke(1.dp, AnyaLineStrong),
+            border = BorderStroke(1.dp, AnyaLine),
             colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = AnyaSurfaceRaised.copy(alpha = 0.9f),
+                containerColor = AnyaSurfaceRaised,
                 contentColor = AnyaText,
                 disabledContainerColor = Color.Transparent,
                 disabledContentColor = AnyaTextFaint
@@ -77,7 +77,7 @@ fun GlassOutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     label: @Composable () -> Unit,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     heightDp: Dp = Dimens.ctaHeight
 ) {
     GlassButton(
@@ -98,7 +98,7 @@ fun GlassTextButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     label: @Composable () -> Unit,
-    color: Color = AnyaEmber
+    color: Color = AnyaEmberBright
 ) {
     TextButton(
         onClick = onClick,

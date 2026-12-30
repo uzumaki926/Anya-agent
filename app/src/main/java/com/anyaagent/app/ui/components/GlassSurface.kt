@@ -1,6 +1,5 @@
 package com.anyaagent.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,28 +15,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyaagent.app.ui.theme.AnyaEmber
-import com.anyaagent.app.ui.theme.AnyaEmberBright
 import com.anyaagent.app.ui.theme.AnyaLine
+import com.anyaagent.app.ui.theme.AnyaOnEmber
 import com.anyaagent.app.ui.theme.AnyaPill
 import com.anyaagent.app.ui.theme.AnyaSurface
-import com.anyaagent.app.ui.theme.AnyaSurfaceHigh
 import com.anyaagent.app.ui.theme.AnyaSurfaceRaised
 import com.anyaagent.app.ui.theme.AnyaText
-import com.anyaagent.app.ui.theme.GlassBorder
-import com.anyaagent.app.ui.theme.GlassBorderFocused
-import com.anyaagent.app.ui.theme.GlassElevated
-import com.anyaagent.app.ui.theme.GlassFill
 
 /**
- * Anya surface — a matte tonal card with a soft vertical light seam and a 1px
- * hairline. The single container primitive used by every screen.
+ * Nebula surface — a flat matte card with a quiet hairline. The single
+ * container primitive used by every screen.
  */
 @Composable
 fun GlassSurface(
@@ -53,20 +46,11 @@ fun GlassSurface(
     Box(
         modifier = modifier
             .clip(shape)
+            .then(if (filled) Modifier.background(fillColor) else Modifier)
             .then(
-                if (filled) {
-                    Modifier.background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                fillColor.copy(alpha = fillColor.alpha.coerceAtMost(1f)),
-                                fillColor.copy(alpha = (fillColor.alpha * 0.86f).coerceAtLeast(0f))
-                            )
-                        )
-                    )
+                if (borderEnabled && borderColor.alpha > 0f) {
+                    Modifier.border(borderDp, borderColor, shape)
                 } else Modifier
-            )
-            .then(
-                if (borderEnabled) Modifier.border(borderDp, borderColor, shape) else Modifier
             ),
         contentAlignment = Alignment.Center,
         content = content
@@ -95,7 +79,7 @@ fun GlassCard(
     }
 }
 
-/** Aurora chip — pill-shaped quick command / tag with a clear selected state. */
+/** Nebula chip — pill-shaped quick command / tag with a clear selected state. */
 @Composable
 fun GlassChip(
     modifier: Modifier = Modifier,
@@ -104,9 +88,9 @@ fun GlassChip(
     label: @Composable () -> Unit
 ) {
     val shape = AnyaPill
-    val container = if (selected) AnyaEmber.copy(alpha = 0.20f) else AnyaSurfaceRaised
-    val border = if (selected) AnyaEmber.copy(alpha = 0.65f) else AnyaLine
-    val content = if (selected) AnyaEmberBright else AnyaText
+    val container = if (selected) AnyaEmber else AnyaSurfaceRaised
+    val border = if (selected) AnyaEmber else AnyaLine
+    val content = if (selected) AnyaOnEmber else AnyaText
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
@@ -126,7 +110,3 @@ fun GlassChip(
         }
     }
 }
-
-// Keep the older border helper names available for legacy call sites.
-@Suppress("unused")
-private val LegacyChipBorder = BorderStroke(1.dp, AnyaLine)

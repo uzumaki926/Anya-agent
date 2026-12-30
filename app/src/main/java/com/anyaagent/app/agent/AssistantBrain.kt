@@ -78,7 +78,7 @@ object BrainParser {
                 )
             }
         }
-        val plain = cleaned.ifBlank { "Haan, batao kya karna hai?" }
+        val plain = cleaned.ifBlank { "Yes, tell me what to do." }
         return BrainDecision(mode = BrainMode.CHAT, reply = plain)
     }
 
@@ -160,21 +160,21 @@ object DirectOpGuard {
             when (op) {
                 is DirectOp.OpenUrl -> {
                     if (!ActionParser.isSafeUrl(op.url)) {
-                        return "Ye link safe nahi hai, isliye main nahi kholungi."
+                        return "That link is not safe, so I won't open it."
                     }
                     if (!askedOpen(op.url)) {
-                        return "Link kholne ke liye aapne nahi kaha tha (ya host match nahi hua), isliye main nahi kholungi."
+                        return "You didn't ask me to open that link (or the host didn't match), so I won't open it."
                     }
                 }
                 is DirectOp.SendWhatsApp -> if (Redactor.containsSensitiveData(op.text)) {
-                    return "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                    return "I won't send OTP, password or card-like sensitive text."
                 }
                 is DirectOp.SendSms -> if (Redactor.containsSensitiveData(op.text)) {
-                    return "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                    return "I won't send OTP, password or card-like sensitive text."
                 }
                 is DirectOp.RunIntent -> when (val intent = op.intent) {
                     is Intent.Message -> if (Redactor.containsSensitiveData(intent.body)) {
-                        return "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                        return "I won't send OTP, password or card-like sensitive text."
                     }
                     else -> Unit
                 }

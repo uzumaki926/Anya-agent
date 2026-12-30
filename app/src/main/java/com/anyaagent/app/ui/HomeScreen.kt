@@ -86,7 +86,7 @@ fun HomeScreen(
                 askWhy = false
             },
             title = {
-                Text(if (askWhy) "Kya galat hua?" else "Kaam ho gaya?")
+                Text(if (askWhy) "What went wrong?" else "Did it work?")
             },
             text = {
                 if (!askWhy) {
@@ -94,10 +94,10 @@ fun HomeScreen(
                 } else {
                     Column {
                         listOf(
-                            "Galat app khula",
-                            "Galat button daba",
-                            "Samajh nahi aaya",
-                            "Aadha kaam hua"
+                            "Wrong app opened",
+                            "Tapped the wrong button",
+                            "Didn't understand",
+                            "Only partly done"
                         ).forEach { reason ->
                             TextButton(onClick = {
                                 recipes.save(feedback!!.goal, feedback!!.actions, ok = false, note = reason, plan = feedback!!.plan)
@@ -124,7 +124,7 @@ fun HomeScreen(
                         AppState.clearFeedback()
                         askWhy = false
                     }
-                }) { Text(if (askWhy) "Chhodo" else "Nahi") }
+                }) { Text(if (askWhy) "Dismiss" else "No") }
             }
         )
     }
@@ -148,17 +148,6 @@ fun HomeScreen(
                 .imePadding()
         ) {
             AnyaTopBar(title = "Anya", subtitle = statusWord(status))
-            if (status == AnyaStatus.THINKING || status == AnyaStatus.ACTING) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = LocalSpacing.current.md)
-                        .clip(RoundedCornerShape(50)),
-                    color = AnyaEmber,
-                    trackColor = AnyaSurfaceHigh
-                )
-            }
-
             if (!online) {
                 GlassSurface(
                     modifier = Modifier
@@ -169,7 +158,7 @@ fun HomeScreen(
                     borderColor = AnyaError.copy(alpha = 0.45f)
                 ) {
                     Text(
-                        text = "Internet band hai — Anya tab tak jawab nahi de sakti.",
+                        text = "No internet — Anya can't reply until you're back online.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AnyaErrorBright,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -211,7 +200,7 @@ fun HomeScreen(
                         GlassSurface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
-                            fillColor = AnyaSurfaceRaised.copy(alpha = 0.72f),
+                            fillColor = AnyaSurfaceRaised,
                             borderColor = AnyaLine
                         ) {
                             Column(Modifier.padding(18.dp)) {
@@ -257,7 +246,7 @@ fun HomeScreen(
                         ) {
                             GlassTextButton(
                                 onClick = onCancelPending,
-                                label = { Text("Nahi", color = AnyaTextMuted) }
+                                label = { Text("No", color = AnyaTextMuted) }
                             )
                             Spacer(Modifier.width(6.dp))
                             GlassButton(
@@ -294,9 +283,9 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(28.dp),
                 fillColor = AnyaSurfaceRaised,
-                borderColor = AnyaLineStrong
+                borderColor = AnyaLine
             ) {
                 Row(
                     modifier = Modifier
@@ -337,7 +326,7 @@ fun HomeScreen(
                         Icon(
                             painter = painterResource(com.anyaagent.app.R.drawable.ic_mic),
                             contentDescription = "Speak",
-                            tint = AnyaEmber,
+                            tint = AnyaEmberBright,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -346,13 +335,13 @@ fun HomeScreen(
                         onClick = onLiveCall,
                         modifier = Modifier
                             .size(44.dp)
-                            .background(AnyaIrisDeep.copy(alpha = 0.72f), CircleShape)
-                            .border(1.dp, AnyaIris.copy(alpha = 0.35f), CircleShape)
+                            .background(AnyaMintDeep.copy(alpha = 0.72f), CircleShape)
+                            .border(1.dp, AnyaMint.copy(alpha = 0.35f), CircleShape)
                     ) {
                         Icon(
                             painter = painterResource(com.anyaagent.app.R.drawable.ic_call),
                             contentDescription = "Live call",
-                            tint = AnyaIris,
+                            tint = AnyaMint,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -426,20 +415,20 @@ private fun MessageBubble(message: ChatMessage) {
 
 private fun statusWord(status: AnyaStatus): String = when (status) {
     AnyaStatus.IDLE -> "ready"
-    AnyaStatus.LISTENING -> "sun rahi hoon"
-    AnyaStatus.THINKING -> "soch rahi hoon"
-    AnyaStatus.ACTING -> "kaam kar rahi hoon"
-    AnyaStatus.SPEAKING -> "bol rahi hoon"
-    AnyaStatus.ERROR -> "dikkat"
+    AnyaStatus.LISTENING -> "listening"
+    AnyaStatus.THINKING -> "thinking"
+    AnyaStatus.ACTING -> "working"
+    AnyaStatus.SPEAKING -> "speaking"
+    AnyaStatus.ERROR -> "error"
 }
 
 private fun statusHint(status: AnyaStatus): String = when (status) {
-    AnyaStatus.IDLE -> "Main yahin hoon. Bolo kya karna hai."
-    AnyaStatus.LISTENING -> "Sun rahi hoon…"
-    AnyaStatus.THINKING -> "Screen dekh rahi hoon…"
-    AnyaStatus.ACTING -> "Chal rahi hoon…"
-    AnyaStatus.SPEAKING -> "Bata rahi hoon…"
-    AnyaStatus.ERROR -> "Kuch theek nahi chala."
+    AnyaStatus.IDLE -> "I'm here. Tell me what to do."
+    AnyaStatus.LISTENING -> "Listening…"
+    AnyaStatus.THINKING -> "Looking at the screen…"
+    AnyaStatus.ACTING -> "Working on it…"
+    AnyaStatus.SPEAKING -> "Replying…"
+    AnyaStatus.ERROR -> "Something went wrong."
 }
 
 /**

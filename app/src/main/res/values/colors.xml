@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="anya_bg">#FF080610</color>
-    <color name="anya_surface">#FF141020</color>
-    <color name="anya_accent">#FFFF8F5E</color>
-    <color name="anya_accent_soft">#FFBDA5FF</color>
-    <color name="anya_danger">#FFFF7A88</color>
-    <color name="anya_ink">#FFF6F3FC</color>
-    <color name="ic_launcher_background">#FF080610</color>
+    <color name="anya_bg">#FF05050A</color>
+    <color name="anya_surface">#FF11111A</color>
+    <color name="anya_accent">#FF6D4AFF</color>
+    <color name="anya_accent_soft">#FFB8A6FF</color>
+    <color name="anya_danger">#FFFF6B81</color>
+    <color name="anya_ink">#FFF6F6FB</color>
+    <color name="ic_launcher_background">#FF05050A</color>
 </resources>

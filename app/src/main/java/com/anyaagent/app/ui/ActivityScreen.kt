@@ -116,7 +116,7 @@ private fun EventCard(event: RecentEvents.Event) {
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = AnyaLine
     ) {
         Row(
@@ -167,7 +167,7 @@ private fun NotificationCard(note: RecentNotifications.Item) {
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = AnyaLine
     ) {
         Column(Modifier.fillMaxWidth().padding(LocalSpacing.current.sm)) {

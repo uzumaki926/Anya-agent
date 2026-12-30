@@ -15,7 +15,7 @@ object AutoReply {
     const val DELAY_MS = 3 * 60 * 1000L
 
     const val TEXT =
-        "Main Anya hoon, inki assistant. Boss abhi busy hain, thodi der me aapko reply karenge."
+        "I'm Anya, their assistant. The boss is busy right now and will reply shortly."
 
     private fun sp(context: Context) =
         context.applicationContext.getSharedPreferences("anya_autoreply", Context.MODE_PRIVATE)

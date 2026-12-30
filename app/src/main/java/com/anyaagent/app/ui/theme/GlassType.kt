@@ -7,7 +7,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Anya Aurora typography — one system family (Roboto for Latin, Noto Sans
+ * Anya Nebula typography — one system family (Roboto for Latin, Noto Sans
  * Devanagari for Hindi) with a tighter, more editorial hierarchy: clear display
  * titles, steady body line heights for Hinglish, and tracked small labels.
  */

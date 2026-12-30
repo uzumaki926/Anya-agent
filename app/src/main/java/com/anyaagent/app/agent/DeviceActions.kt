@@ -32,7 +32,7 @@ object DeviceActions {
         Intent.ListReminders -> com.anyaagent.app.core.ReminderStore.formatSummary(context)
         is Intent.CancelReminder -> {
             val count = com.anyaagent.app.core.ReminderStore.cancel(context, intent.query)
-            if (count > 0) "$count reminder cancelled." else "Is naam ka koi reminder nahi mila."
+            if (count > 0) "$count reminder cancelled." else "No reminder found with that name."
         }
         is Intent.Volume -> volume(context, intent.up)
         is Intent.Media -> media(context, intent.key)
@@ -44,7 +44,7 @@ object DeviceActions {
         is Intent.TapResult -> {
             val ok = com.anyaagent.app.service.ScreenAgentService.instance?.tapResult(intent.index) == true
             if (ok) com.anyaagent.app.core.LastResult.tapped(intent.index)
-            if (ok) "Playing result ${intent.index + 1}." else "Us number ka result screen par nahi mila."
+            if (ok) "Playing result ${intent.index + 1}." else "That result number is not on screen."
         }
         is Intent.Dial -> call(context, intent.name)
         is Intent.Message -> message(context, intent.target, intent.body, intent.whatsapp)
@@ -64,9 +64,9 @@ object DeviceActions {
         is Intent.Navigate -> navigate(context, intent.place)
         Intent.Camera -> camera(context)
         is Intent.OpenApp -> openApp(intent.name)
-        Intent.Back -> if (ScreenAgentService.instance?.pressBack() == true) "Wapas gaya." else null
-        Intent.Home -> if (ScreenAgentService.instance?.pressHome() == true) "Home screen par." else null
-        Intent.Recents -> if (ScreenAgentService.instance?.pressRecents() == true) "Recent apps khol diye." else null
+        Intent.Back -> if (ScreenAgentService.instance?.pressBack() == true) "Went back." else null
+        Intent.Home -> if (ScreenAgentService.instance?.pressHome() == true) "On the home screen." else null
+        Intent.Recents -> if (ScreenAgentService.instance?.pressRecents() == true) "Opened recent apps." else null
         is Intent.Scroll ->
             if (ScreenAgentService.instance?.scroll(intent.direction) == true) {
                 "Scrolled ${intent.direction}."
@@ -83,7 +83,7 @@ object DeviceActions {
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
         val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
         return if (ok) {
-            "Alarm ${two(hour)}:${two(minute)}  is set."
+            "Alarm ${two(hour)}:${two(minute)} is set."
         } else {
             "No alarm app found, could not set it."
         }
@@ -96,7 +96,7 @@ object DeviceActions {
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
         val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
         val readable = if (seconds % 60 == 0) "${seconds / 60} minute" else "$seconds second"
-        return if (ok) "$readable 's timer is set." else "Timer set nahi ho paya."
+        return if (ok) "$readable 's timer is set." else "Could not set the timer."
     }
 
     private fun volume(context: Context, up: Boolean): String {
@@ -109,8 +109,8 @@ object DeviceActions {
             )
             val level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            "Volume ${if (up) "badha" else "kam"} diya ($level/$max)."
-        }.getOrElse { "Volume change nahi ho paya." }
+            "Volume ${if (up) "up" else "down"} ($level/$max)."
+        }.getOrElse { "Could not change the volume." }
     }
 
     private fun media(context: Context, key: String): String {
@@ -131,14 +131,14 @@ object DeviceActions {
         val id = manager.cameraIdList.firstOrNull { camera ->
             manager.getCameraCharacteristics(camera)
                 .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        } ?: return "Is phone me flash nahi hai."
+        } ?: return "This phone has no flash."
         torchOn = !torchOn
         manager.setTorchMode(id, torchOn)
         if (torchOn) "Torch on." else "Torch off."
-    }.getOrElse { "Torch control nahi ho paya." }
+    }.getOrElse { "Could not control the torch." }
 
     private fun now(): String =
-        "Abhi ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())} o'clock."
+        "It's ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())} now."
 
     private fun battery(context: Context): String = runCatching {
         val manager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
@@ -339,14 +339,14 @@ object DeviceActions {
                 context, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null
             )
         }
-        "Screenshot saved — Gallery me Pictures/Anya."
+        "Screenshot saved — Gallery, Pictures/Anya."
     }.getOrNull()
 
     private fun webSearch(context: Context, query: String): String {
         // Search: pehle Google app ka WEB_SEARCH intent (search seedha search app me
         // khulta hai); na mile to browser me google search URL.
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return "Kya search karna hai?"
+        if (trimmed.isEmpty()) return "What should I search for?"
         val searchIntent = android.content.Intent(android.content.Intent.ACTION_WEB_SEARCH)
             .putExtra(android.app.SearchManager.QUERY, trimmed)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -417,9 +417,9 @@ object DeviceActions {
         if (!number.isNullOrBlank()) intent.data = android.net.Uri.parse("tel:" + android.net.Uri.encode(number))
         return runCatching {
             context.startActivity(intent)
-            if (number.isNullOrBlank()) "Dialer opened — $name ka number nahi mila."
+            if (number.isNullOrBlank()) "Dialer opened — no number found for $name."
             else "Dialer opened for $name."
-        }.getOrElse { "Dialer nahi khul paya." }
+        }.getOrElse { "Could not open the dialer." }
     }
 
     private fun openApp(name: String): String? {
@@ -440,7 +440,7 @@ object DeviceActions {
             digits = ContactResolver.resolve(context, target)?.filter { it.isDigit() }.orEmpty()
         }
         if (digits.length < 10) {
-            return "\"$target\" contacts me  not found. Poora naam ya number say."
+            return "\"$target\" was not found in contacts. Say the full name or number."
         }
         val canCall = context.checkSelfPermission(android.Manifest.permission.CALL_PHONE) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -450,14 +450,14 @@ object DeviceActions {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
-            if (canCall) "Calling $target." else "Dialer me $target ka number opened — call dabao."
+            if (canCall) "Calling $target." else "Dialer opened with $target's number — tap call."
         }.getOrElse { "Could not place the call." }
     }
 
     private fun message(context: Context, target: String, body: String, whatsapp: Boolean): String {
         // Hard outgoing-secret guard: this is also the fallback path for local routes.
         if (Redactor.containsSensitiveData(body)) {
-            return "OTP, password ya card jaisa sensitive text main nahi bhejungi. Aap khud bhejiye."
+            return "I won't send OTP, password or card-like sensitive text. Please send it yourself."
         }
         var digits = target.filter { it.isDigit() }
         if (digits.length < 10) {
@@ -472,19 +472,19 @@ object DeviceActions {
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 return runCatching {
                     context.startActivity(intent)
-                    "WhatsApp $digits ke liye khul gaya — bhej do."
-                }.getOrElse { "WhatsApp nahi khul paya." }
+                    "WhatsApp opened for $digits — tap send."
+                }.getOrElse { "Could not open WhatsApp." }
             }
             val launch = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
             return runCatching {
                 if (launch == null) {
-                    "WhatsApp is phone me nahi hai."
+                    "WhatsApp is not installed on this phone."
                 } else {
                     launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launch)
-                    "WhatsApp opened — $target chun ke bhejo."
+                    "WhatsApp opened — pick $target and send."
                 }
-            }.getOrElse { "WhatsApp nahi khul paya." }
+            }.getOrElse { "Could not open WhatsApp." }
         }
 
         val uri = when {
@@ -497,9 +497,9 @@ object DeviceActions {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
-            if (digits.length >= 6) "SMS opened $digits ke liye — bhej do."
-            else "SMS app opened — $target chun ke bhej do."
-        }.getOrElse { "Message app nahi khul paya." }
+            if (digits.length >= 6) "SMS opened for $digits — tap send."
+            else "SMS app opened — pick $target and send."
+        }.getOrElse { "Could not open the message app." }
     }
 
     private fun openSettings(context: Context, section: String): String {
@@ -517,8 +517,8 @@ object DeviceActions {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
-            "Settings khol diye ($section)."
-        }.getOrElse { "Settings nahi khul paye." }
+            "Settings opened ($section)."
+        }.getOrElse { "Could not open settings." }
     }
 
     private fun navigate(context: Context, place: String): String {
@@ -527,8 +527,8 @@ object DeviceActions {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
-            "$place ka rasta  opened."
-        }.getOrElse { "Maps nahi khul paya." }
+            "Directions to $place opened."
+        }.getOrElse { "Could not open Maps." }
     }
 
     private fun camera(context: Context): String {
@@ -536,8 +536,8 @@ object DeviceActions {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
-            "Camera opened — kheencho."
-        }.getOrElse { "Camera nahi khul paya." }
+            "Camera opened — take the photo."
+        }.getOrElse { "Could not open the camera." }
     }
 
     // ------------------------------------------------------- answer actions
@@ -550,14 +550,14 @@ object DeviceActions {
         AgentAction.ReadScreen -> {
             val snapshot = ScreenAgentService.instance?.snapshot()
             if (snapshot == null) {
-                "Screen padhne ke liye accessibility on karo."
+                "Turn on Screen Control (accessibility) to read the screen."
             } else {
                 val text = snapshot.nodes
                     .mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
                     .distinct()
                     .joinToString(", ")
-                if (text.isBlank()) "Screen par koi padhne layak text nahi hai."
-                else "Screen par likha hai: ${text.take(400)}"
+                if (text.isBlank()) "There is no readable text on screen."
+                else "The screen says: ${text.take(400)}"
             }
         }
         is AgentAction.SmsRead -> smsRead(context, action.filter)
@@ -574,7 +574,7 @@ object DeviceActions {
         val granted = context.checkSelfPermission(android.Manifest.permission.READ_SMS) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!granted) {
-            return "SMS padhne ke liye READ_SMS permission chahiye. App settings me de do, phir say."
+            return "Reading SMS needs the SMS permission. Grant it in app settings and try again."
         }
         return runCatching {
             val cursor = context.contentResolver.query(
@@ -585,7 +585,7 @@ object DeviceActions {
                 "date DESC"
             ) ?: return "SMS inbox  not found."
             cursor.use {
-                if (!it.moveToFirst()) return "Inbox khaali hai."
+                if (!it.moveToFirst()) return "The inbox is empty."
                 val wanted = if (filter.equals("unread", true)) 3 else 1
                 val sb = StringBuilder()
                 var read = 0
@@ -598,7 +598,7 @@ object DeviceActions {
                 }
                 "SMS: $sb"
             }
-        }.getOrElse { "SMS padh nahi payi: ${it.message}" }
+        }.getOrElse { "Could not read SMS: ${it.message}" }
     }
 
     /** Reads recent WhatsApp/Telegram/message notifications captured by AnyaNotificationListener. */
@@ -623,9 +623,9 @@ object DeviceActions {
             .getEnabledListenerPackages(context)
             .contains(context.packageName)
         return if (enabled) {
-            "Abhi koi naya WhatsApp ya message notification nahi aaya hai."
+            "No new WhatsApp or message notifications right now."
         } else {
-            "WhatsApp messages padhne ke liye Notification Access chahiye — Settings me on karo."
+            "Reading WhatsApp messages needs Notification Access — turn it on in Settings."
         }
     }
 

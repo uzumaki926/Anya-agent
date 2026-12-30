@@ -5,7 +5,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Material colour schemes for the Aurora palette. Dark is the app's theme by
+ * Material colour schemes for the Nebula palette. Dark is the app's theme by
  * choice; a light scheme is derived from the same roles so a future switch does
  * not need a second palette.
  */
@@ -50,30 +50,30 @@ val AnyaDarkColors = darkColorScheme(
 )
 
 val AnyaLightColors = lightColorScheme(
-    primary = Color(0xFFB24A1E),
+    primary = Color(0xFF5B38E8),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFDCCB),
-    onPrimaryContainer = Color(0xFF3B1A0B),
-    inversePrimary = AnyaEmber,
-    secondary = Color(0xFF5A48A8),
+    primaryContainer = Color(0xFFE6DEFF),
+    onPrimaryContainer = Color(0xFF1D0F55),
+    inversePrimary = AnyaEmberBright,
+    secondary = Color(0xFF5F4CB8),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFE7DDFF),
     onSecondaryContainer = Color(0xFF1B1240),
-    tertiary = Color(0xFF0E7C68),
+    tertiary = Color(0xFF0E7C72),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFB8F5E6),
-    onTertiaryContainer = Color(0xFF04231C),
+    tertiaryContainer = Color(0xFFB8F5EF),
+    onTertiaryContainer = Color(0xFF04231F),
     error = Color(0xFFB3202F),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFD9DD),
     onErrorContainer = Color(0xFF3B0A10),
-    background = Color(0xFFFBF8FF),
-    onBackground = Color(0xFF191524),
-    surface = Color(0xFFFBF8FF),
-    onSurface = Color(0xFF191524),
-    surfaceVariant = Color(0xFFEDE7F7),
+    background = Color(0xFFFBF9FF),
+    onBackground = Color(0xFF181524),
+    surface = Color(0xFFFBF9FF),
+    onSurface = Color(0xFF181524),
+    surfaceVariant = Color(0xFFEDE7FA),
     onSurfaceVariant = Color(0xFF4B4560),
-    surfaceTint = Color(0xFFB24A1E),
+    surfaceTint = Color(0xFF5B38E8),
     inverseSurface = Color(0xFF2E293C),
     inverseOnSurface = Color(0xFFF4EEFF),
     outline = Color(0xFF7C7592),

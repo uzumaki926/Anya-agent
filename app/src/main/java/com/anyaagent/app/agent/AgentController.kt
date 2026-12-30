@@ -132,7 +132,7 @@ class AgentController(
         var forceVision = false
         var visionShots = 0
 
-        AppState.setStatus(AnyaStatus.THINKING, "soch rahi hoon…")
+        AppState.setStatus(AnyaStatus.THINKING, "thinking…")
 
         var planGoal = task
         var planList: List<String> = emptyList()
@@ -265,7 +265,7 @@ class AgentController(
                     }
                     when (brain.mode) {
                         BrainMode.CHAT, BrainMode.CLARIFY -> {
-                            val reply = brain.reply.ifBlank { "Batao, main sun rahi hoon." }
+                            val reply = brain.reply.ifBlank { "Go ahead, I'm listening." }
                             speak(reply)
                             taskStore.clear()
                             return finish(reply, null, steps, finished = true)
@@ -291,7 +291,7 @@ class AgentController(
                                 val finalReply = listOfNotNull(
                                     brain.reply.takeIf { it.isNotBlank() },
                                     directOutcome.statusText.takeIf { it.isNotBlank() }
-                                ).distinct().joinToString(" ").ifBlank { "Ho gaya." }
+                                ).distinct().joinToString(" ").ifBlank { "Done." }
                                 speak(finalReply)
                                 taskStore.clear()
                                 return finish(finalReply, null, steps, finished = true)
@@ -359,13 +359,13 @@ class AgentController(
             }
             if (timeLimit > 0 && System.currentTimeMillis() > deadline) {
                 return finish(
-                    "Time limit (${prefs.taskTimeLimitSeconds} second) khatam. Kaam adhoora hai — \"aage badho\" say to wahin se shuru karungi.",
+                    "Time limit (${prefs.taskTimeLimitSeconds} seconds) is up. The task is unfinished — say \"continue\" to resume from where I stopped.",
                     null, steps
                 )
             }
             val service = ScreenAgentService.instance
                 ?: return finish(
-                    "Screen Control permission off hai. Settings me AnyaAgent ko accessibility me on karo.",
+                    "Screen Control permission is off. Turn on AnyaAgent in Android accessibility settings.",
                     null, steps
                 )
 
@@ -402,13 +402,13 @@ class AgentController(
                 val popup = service.popupCloseIndex()
                 if (popup != null) {
                     service.tapNode(popup)
-                    steps += "popup band kiya"
+                    steps += "closed popup"
                     delay(450L)
                     snapshot = service.snapshot()
                 }
             }
             if (snapshot.blocked) {
-                return finish(snapshot.blockedReason ?: "Ye app blocked hai.", null, steps)
+                return finish(snapshot.blockedReason ?: "This app is blocked.", null, steps)
             }
 
             val beforeText = snapshot.asPrompt()
@@ -432,7 +432,7 @@ class AgentController(
                 if (cachedAction != null && !cachedAction.isTerminal() && failures == 0 &&
                     isReplayable(cachedAction, snapshot)
                 ) {
-                    AppState.setCaption("yaad tha · 0 token")
+                    AppState.setCaption("from memory · 0 tokens")
                     action = cachedAction
                 } else {
                     if (budget > 0 && spentTokens >= budget) {
@@ -473,8 +473,8 @@ class AgentController(
                     val hint = when {
                         recipe == null -> null
                         recipe.ok && recipe.actions.isNotEmpty() ->
-                            "pehle ye chala: " + recipe.actions.joinToString(" -> ")
-                        recipe.note.isNotBlank() -> "pichhli baar galat hua: " + recipe.note
+                            "last time this worked: " + recipe.actions.joinToString(" -> ")
+                        recipe.note.isNotBlank() -> "last time it went wrong: " + recipe.note
                         else -> null
                     }
                     if (failures >= 1) {
@@ -522,7 +522,7 @@ class AgentController(
                             speak(searchFallback)
                             return finish(searchFallback, null, steps, finished = true)
                         }
-                        return finish(e.message ?: "Model se baat nahi ho payi.", null, steps)
+                        return finish(e.message ?: "Couldn't reach the model.", null, steps)
                     } catch (e: Exception) {
                         return finish("Something went wrong: ${e.message}", null, steps)
                     }
@@ -573,7 +573,7 @@ class AgentController(
             // Money is never sent by Anya, whatever the settings say.
             val reason = action.permissionReason(snapshot)
             if (reason != null) {
-                val refused = "Payment wala step main nahi karungi (${action.describe()}). Paisa aap khud bhejiye."
+                val refused = "I won't do a payment step (${action.describe()}). Please pay yourself."
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -582,7 +582,7 @@ class AgentController(
             // other ordinary requests run naturally without an extra authority gate.
             val stepKind = Policy.kindOf(Policy.labelOf(action, snapshot))
             if (Policy.isHardBlocked(stepKind)) {
-                val refused = "Payment wala step main nahi karungi (${action.describe()}). Paisa aap khud bhejiye."
+                val refused = "I won't do a payment step (${action.describe()}). Please pay yourself."
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -593,14 +593,14 @@ class AgentController(
                 else -> null
             }
             if (outgoingText != null && Redactor.containsSensitiveData(outgoingText)) {
-                val refused = "OTP, password ya card jaisa sensitive text main nahi bhejungi. Aap khud bhejiye."
+                val refused = "I won't send OTP, password or card-like sensitive text. Please send it yourself."
                 speak(refused)
                 return finish(refused, null, steps)
             }
             // A model-proposed link is opt-in from the user's own sentence, never from
             // text planted on the screen. This blocks injected phishing URLs.
             if (action is AgentAction.OpenUrl && !goalLock.allowsOpenUrl(action.url)) {
-                val refused = "Is link ko kholne ke liye aapne nahi kaha tha (ya host match nahi hua), isliye main nahi kholungi."
+                val refused = "You didn't ask me to open that link (or the host didn't match), so I won't open it."
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -665,7 +665,7 @@ class AgentController(
                         !(otpShape && !outgoingSurface && !secretBlocked))
                 if (blockedTyping) {
                     return finish(
-                        "Ye password/card jaisa sensitive field ya data hai — wahan main type nahi karungi. Aap khud bhar do, phir say.",
+                        "This is a password/card-like sensitive field or data — I won't type there. Please fill it yourself, then try again.",
                         null, steps
                     )
                 }
@@ -697,8 +697,8 @@ class AgentController(
                 )
                 when (loop.verdict) {
                     LoopGuard.Verdict.STOP -> {
-                        val msg = "Main ek hi step loop mein ja rahi hoon (${loop.reason}) — " +
-                            "ruki, kuch aur try karo ya batao kya karna hai."
+                        val msg = "I'm stuck in a one-step loop (${loop.reason}) — " +
+                            "stopped. Try something else or tell me what to do."
                         speak(msg)
                         return finish(msg, null, steps)
                     }
@@ -716,7 +716,7 @@ class AgentController(
                     return finish(action.text, null, steps, finished = true)
                 }
                 is AgentAction.Stop -> {
-                    val line = action.reason.ifBlank { "Ruk gayi." }
+                    val line = action.reason.ifBlank { "Stopped." }
                     speak(line)
                     taskStore.clear()
                     return finish(line, null, steps)
@@ -746,15 +746,15 @@ class AgentController(
                 }
                 is AgentAction.WaitForText -> {
                     val found = service.waitForText(action.text, action.timeoutMs.toLong())
-                    steps += if (found) "wait_for_text \"${action.text}\" → mil gaya"
-                    else "wait_for_text \"${action.text}\" → nahi aaya"
+                    steps += if (found) "wait_for_text \"${action.text}\" → found"
+                    else "wait_for_text \"${action.text}\" → did not appear"
                     if (!found) queued.clear()
                     continue
                 }
                 is AgentAction.ScrollToText -> {
                     val found = service.scrollToText(action.text, action.maxScrolls)
-                    steps += if (found) "scroll_to_text \"${action.text}\" → mil gaya"
-                    else "scroll_to_text \"${action.text}\" → nahi mila"
+                    steps += if (found) "scroll_to_text \"${action.text}\" → found"
+                    else "scroll_to_text \"${action.text}\" → not found"
                     if (!found) queued.clear()
                     continue
                 }
@@ -874,12 +874,12 @@ class AgentController(
                     t.contains("pause") || t.contains("रोकें") || t.contains("now playing")
                 }
             ) {
-                steps += "media chal raha hai (Pause dikha)"
+                steps += "media is playing (Pause shown)"
             }
 
             val acceptedNoDelta = CompletionVerifier.canSucceedWithoutVisibleChange(action)
             steps += when {
-                !ok -> "$label → fail (id screen par nahi mila — screen dobara padho)"
+                !ok -> "$label → failed (id not found on screen — re-read screen)"
                 !changed && acceptedNoDelta -> "$label → ok"
                 !changed -> "$label → no visible change"
                 else -> "$label → ok"
@@ -900,7 +900,7 @@ class AgentController(
                 openAppFailures++
                 if (openAppFailures >= 2) {
                     return finish(
-                        "\"${action.name}\" is phone me not found. Naam theek say, ya Play Store se install karke say.",
+                        "\"${action.name}\" is not installed on this phone. Say the name correctly, or install it from the Play Store and try again.",
                         null, steps
                     )
                 }
@@ -920,7 +920,7 @@ class AgentController(
             // when the action really produced an observable screen change (or was a wait).
             if (stepDoneFlag && ok) {
                 if (CompletionVerifier.canAcceptDone(action, ok, changed)) {
-                    val doneReply = stepSay.ifBlank { "Ho gaya." }
+                    val doneReply = stepSay.ifBlank { "Done." }
                     if (doneReply != lastNarrated) speak(doneReply)
                     taskStore.clear()
                     return finish(doneReply, null, steps, finished = true)
@@ -943,7 +943,7 @@ class AgentController(
                     ).text.trim().uppercase().startsWith("YES")
                 }.getOrDefault(false)
                 if (doneNow) {
-                    val text = "Ho gaya — screen par goal poora dikh raha hai."
+                    val text = "Done — the goal is visible on screen."
                     speak(text)
                     taskStore.clear()
                     return finish(text, null, steps, finished = true)
@@ -954,7 +954,7 @@ class AgentController(
             }
             if (failures >= 5) {
                 return finish(
-                    "Yahan se aage nahi ja pa rahi — screen par jo chahiye wo mil nahi raha. Tum ek baar dekh ke batao kya karna hai?",
+                    "I can't move forward — what's needed isn't on screen. Take a look and tell me what to do?",
                     null, steps
                 )
             }
@@ -962,14 +962,14 @@ class AgentController(
 
         return finish(
             buildString {
-                append("Main $stepLimit step tak gayi par kaam poora nahi hua. ")
+                append("I reached $stepLimit steps but the task isn't complete. ")
                 val tail = steps.takeLast(6)
                 if (tail.isNotEmpty()) {
-                    append("Aakhri steps: ")
+                    append("Last steps: ")
                     append(tail.joinToString("; "))
                     append(". ")
                 }
-                append("\"aage badho\" say to wahin se shuru karungi.")
+                append("Say \"continue\" to resume from where I stopped.")
             },
             null, steps
         )
@@ -1063,7 +1063,7 @@ class AgentController(
             return b64?.let { DeviceActions.saveScreenshot(context, it) }
         }
         if (intent is Intent.Message && Redactor.containsSensitiveData(intent.body)) {
-            return "OTP, password ya card jaisa sensitive text main nahi bhejungi. Aap khud bhejiye."
+            return "I won't send OTP, password or card-like sensitive text. Please send it yourself."
         }
         if (intent is Intent.Message && intent.whatsapp) {
             AutoReply.noteUserReply(context)
@@ -1113,13 +1113,13 @@ class AgentController(
                         notes += res
                     } else {
                         // Could not parse time locally: open Clock/Reminders or explain.
-                        notes += "Reminder ke liye exact time samajh nahi aaya — ek baar time clear bolo."
+                        notes += "Couldn't understand the exact reminder time — please say the time clearly."
                     }
                 }
                 is DirectOp.OpenUrl -> {
                     // Defense in depth: only http(s)/bare hosts, normalized to https.
                     if (!ActionParser.isSafeUrl(op.url)) {
-                        notes += "Ye link safe nahi tha."
+                        notes += "That link was not safe."
                     } else {
                         val trimmed = op.url.trim()
                         val safeUrl = when {
@@ -1153,7 +1153,7 @@ class AgentController(
                 }
                 is DirectOp.SendWhatsApp -> {
                     if (Redactor.containsSensitiveData(op.text)) {
-                        notes += "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                        notes += "I won't send OTP, password or card-like sensitive text."
                         continue
                     }
                     AutoReply.noteUserReply(context)
@@ -1172,13 +1172,13 @@ class AgentController(
                         steps += "WhatsApp is open — search \"${op.to}\", open the chat, type \"${op.text}\", tap send"
                         delay(1400L)
                         return DirectOutcome(
-                            fallbackScreenGoal = "WhatsApp par ${op.to} ko message bhejo: ${op.text}"
+                            fallbackScreenGoal = "Message ${op.to} on WhatsApp: ${op.text}"
                         )
                     }
                 }
                 is DirectOp.SendSms -> {
                     if (Redactor.containsSensitiveData(op.text)) {
-                        notes += "OTP, password ya card jaisa sensitive text main nahi bhejungi."
+                        notes += "I won't send OTP, password or card-like sensitive text."
                         continue
                     }
                     val digits = op.to.filter { it.isDigit() }.ifBlank {
@@ -1191,7 +1191,7 @@ class AgentController(
                         steps += "SMS app is open — pick \"${op.to}\", type \"${op.text}\", tap send"
                         delay(1200L)
                         return DirectOutcome(
-                            fallbackScreenGoal = "SMS par ${op.to} ko bhejo: ${op.text}"
+                            fallbackScreenGoal = "Send an SMS to ${op.to}: ${op.text}"
                         )
                     }
                 }

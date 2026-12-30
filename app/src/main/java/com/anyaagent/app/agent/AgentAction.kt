@@ -250,7 +250,7 @@ object ActionParser {
                 }
             }
         }
-        val plain = cleaned.ifBlank { "Main kuch samajh nahi paayi, dobara bolo?" }
+        val plain = cleaned.ifBlank { "I didn't understand that. Say it again?" }
         return AgentStep(plain, AgentAction.Done(plain), done = true)
     }
 
@@ -336,7 +336,7 @@ object ActionParser {
                 if (q.isEmpty()) bad("empty question") else AgentAction.Ask(q)
             }
             "done", "finish" -> AgentAction.Done(
-                json.optString("text").ifBlank { say }.ifBlank { "Ho gaya." }
+                json.optString("text").ifBlank { say }.ifBlank { "Done." }
             )
             "enter", "ime_enter" -> AgentAction.Enter
             "read_screen", "read", "readscreentool", "read_screen_tool" -> AgentAction.ReadScreen
@@ -386,8 +386,8 @@ object ActionParser {
                 val to = json.optString("to").ifBlank { json.optString("contact") }.trim()
                 if (to.isEmpty()) bad("number or name missing") else AgentAction.Call(to)
             }
-            "stop", "abort" -> AgentAction.Stop(json.optString("reason").ifBlank { say }.ifBlank { "Ruk gayi." })
-            else -> AgentAction.Stop("Mujhe ye action samajh nahi aaya: ${type.ifBlank { "missing" }}")
+            "stop", "abort" -> AgentAction.Stop(json.optString("reason").ifBlank { say }.ifBlank { "Stopped." })
+            else -> AgentAction.Stop("I didn't understand this action: ${type.ifBlank { "missing" }}")
         }
     }
 

@@ -5,7 +5,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 /**
- * Aurora shape scale — calm rounded rectangles rather than pills everywhere.
+ * Nebula shape scale — calm rounded rectangles rather than pills everywhere.
  * Small radii belong to chips and badges, medium to inputs, large to cards.
  */
 val GlassShapes = Shapes(

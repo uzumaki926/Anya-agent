@@ -67,7 +67,7 @@ object DebugDump {
                 putExtra(Intent.EXTRA_SUBJECT, "AnyaAgent debug ${file.name}")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(Intent.createChooser(intent, "Debug file bhejo").apply {
+            context.startActivity(Intent.createChooser(intent, "Share debug file").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
             true

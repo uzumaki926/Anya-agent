@@ -45,6 +45,6 @@ object Backoff {
                 )
             }
         }
-        throw lastError ?: LlmException(LlmFailure.SERVER, "Retry fail ho gaya")
+        throw lastError ?: LlmException(LlmFailure.SERVER, "Retry failed")
     }
 }

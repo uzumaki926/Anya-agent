@@ -21,8 +21,8 @@ android {
         versionCode = 11
         versionName = "5.5"
         vectorDrawables { useSupportLibrary = true }
-        // No app-specific native libraries since sherpa-onnx was removed, so no ABI
-        // restriction is needed; the AndroidX graphics-path helper ships per-ABI.
+        // No app-specific native libraries, so no ABI restriction is needed;
+        // the AndroidX graphics-path helper ships per-ABI.
     }
 
     buildTypes {
@@ -108,9 +108,8 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling:1.8.2")
 
-    // sherpa-onnx (350 MB voice models) and commons-compress (only used for its
-    // tar.bz2 download) are removed. Voice input uses Android's SpeechRecognizer;
-    // voice output uses Android TTS or the optional online TTS providers.
+    // Voice input uses Android's SpeechRecognizer; voice output uses
+    // Android TTS or the optional online TTS providers.
 
     testImplementation("junit:junit:4.13.2")
     // Unit tests run on the JVM, where the android.jar org.json is a stub. The real one

@@ -68,13 +68,6 @@ fun OnboardingScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalSpacing.current.lg, vertical = LocalSpacing.current.lg)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(10.dp)
-                    .background(AnyaEmber, CircleShape)
-            )
-            Spacer(Modifier.height(LocalSpacing.current.sm))
             AnyaAvatar(
                 status = AnyaStatus.IDLE,
                 size = Dimens.avatarSmall,
@@ -104,7 +97,7 @@ fun OnboardingScreen(
                 title = "Add a free model key",
                 body = "Default path: one free API key (Gemini, Groq, OpenRouter, DeepSeek). Keyless trial providers (Kilo / GrexLabs) are off unless you explicitly allow them below or in Settings → Models.",
                 done = hasKey || keylessOn,
-                actionLabel = if (hasKey) "Models" else "Models kholo",
+                actionLabel = if (hasKey) "Models" else "Open Models",
                 onAction = onOpenKeys
             )
             GlassSurface(
@@ -112,7 +105,7 @@ fun OnboardingScreen(
                     .fillMaxWidth()
                     .padding(vertical = LocalSpacing.current.xs),
                 shape = RoundedCornerShape(16.dp),
-                fillColor = AnyaSurface,
+                fillColor = AnyaSurfaceRaised,
                 borderColor = AnyaLine
             ) {
                 Row(
@@ -149,7 +142,7 @@ fun OnboardingScreen(
                 title = "Screen Control permission",
                 body = "Without it I cannot see or touch the screen. Turn AnyaAgent on in Android settings.",
                 done = accessibilityOn,
-                actionLabel = if (accessibilityOn) "On hai" else "Settings kholo",
+                actionLabel = if (accessibilityOn) "On" else "Open settings",
                 onAction = onOpenAccessibility
             )
             StepCard(
@@ -157,7 +150,7 @@ fun OnboardingScreen(
                 title = "Floating Anya",
                 body = "A small face over other apps — tap it and speak. Optional.",
                 done = overlayOn,
-                actionLabel = if (overlayOn) "On hai" else "Allow karo",
+                actionLabel = if (overlayOn) "On" else "Allow",
                 onAction = onOpenOverlay
             )
             StepCard(
@@ -165,7 +158,7 @@ fun OnboardingScreen(
                 title = "Microphone",
                 body = "So you can give commands by voice.",
                 done = micOn,
-                actionLabel = if (micOn) "On hai" else "Allow karo",
+                actionLabel = if (micOn) "On" else "Allow",
                 onAction = onAskMic
             )
             StepCard(
@@ -173,7 +166,7 @@ fun OnboardingScreen(
                 title = "Notifications",
                 body = "So I can report progress and the Stop button is always visible.",
                 done = notifOn,
-                actionLabel = if (notifOn) "On hai" else "Allow karo",
+                actionLabel = if (notifOn) "On" else "Allow",
                 onAction = onAskNotif
             )
 
@@ -184,7 +177,7 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = Dimens.ctaHeight),
-                label = { Text(if (ready) "Shuru karo" else "Pehle Screen Control on karo") }
+                label = { Text(if (ready) "Get started" else "Turn on Screen Control first") }
             )
             Text(
                 text = "Privacy: password fields, banking/UPI apps and OTPs never reach the model.",
@@ -213,7 +206,7 @@ private fun StepCard(
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
         shape = RoundedCornerShape(18.dp),
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = if (done) AnyaMint.copy(alpha = 0.32f) else AnyaLine
     ) {
         Column(Modifier.fillMaxWidth().padding(LocalSpacing.current.md)) {

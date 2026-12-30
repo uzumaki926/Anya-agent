@@ -3,8 +3,8 @@ package com.anyaagent.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -23,49 +23,38 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.anyaagent.app.ui.theme.AnyaEmber
+import com.anyaagent.app.ui.theme.AnyaEmberBright
 import com.anyaagent.app.ui.theme.AnyaLine
 import com.anyaagent.app.ui.theme.AnyaPill
 import com.anyaagent.app.ui.theme.AnyaText
 import com.anyaagent.app.ui.theme.AnyaTextMuted
 
-/** Small tracked section label with a short ember accent bar. */
+/** Small tracked section label — clean, no decorative bars. */
 @Composable
 fun AnyaSectionLabel(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = AnyaEmber
+    color: Color = AnyaTextMuted
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 16.dp, height = 3.dp)
-                .background(color, AnyaPill)
-        )
-        Text(
-            text = text.uppercase(),
-            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
-            color = AnyaTextMuted,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
+        color = color,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+    )
 }
 
 /** Compact status capsule with a coloured dot. */
 @Composable
 fun AnyaPillTag(
     text: String,
-    color: Color = AnyaEmber,
+    color: Color = AnyaEmberBright,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .background(color.copy(alpha = 0.14f), AnyaPill)
-            .border(1.dp, color.copy(alpha = 0.40f), AnyaPill)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -83,13 +72,13 @@ fun AnyaPillTag(
     }
 }
 
-/** Quiet hairline separator used between settings groups. */
+/** Quiet hairline separator. Kept for legacy call sites; screens avoid decorative lines. */
 @Composable
 fun AnyaDivider(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .height(1.dp)
-            .background(AnyaLine.copy(alpha = 0.55f))
+            .background(AnyaLine.copy(alpha = 0.45f))
     )
 }
 
@@ -100,8 +89,7 @@ fun AnyaCheckDot(ok: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(22.dp)
-            .background(color.copy(alpha = 0.16f), CircleShape)
-            .border(1.dp, color.copy(alpha = 0.45f), CircleShape),
+            .background(color.copy(alpha = 0.16f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -123,7 +111,7 @@ fun AnyaLinkRow(
 ) {
     GlassSurface(
         modifier = modifier.clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         fillColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         borderColor = AnyaLine
     ) {
@@ -131,7 +119,7 @@ fun AnyaLinkRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
@@ -148,7 +136,7 @@ fun AnyaLinkRow(
             Text(
                 text = trailing,
                 style = MaterialTheme.typography.titleMedium,
-                color = AnyaEmber
+                color = AnyaEmberBright
             )
         }
     }

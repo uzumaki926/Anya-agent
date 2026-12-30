@@ -5,7 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
 /**
- * Anya Aurora Theme — a matte nocturnal interface with warm ember, iris and
+ * Anya Nebula Theme — a matte nocturnal interface with warm ember, iris and
  * mint accents. Features and behaviour are unchanged; only the visual system.
  */
 @Composable

@@ -13,14 +13,12 @@ import androidx.compose.ui.graphics.Color
 import com.anyaagent.app.ui.theme.AnyaEmber
 import com.anyaagent.app.ui.theme.AnyaInk
 import com.anyaagent.app.ui.theme.AnyaInkSoft
-import com.anyaagent.app.ui.theme.AnyaIris
 import com.anyaagent.app.ui.theme.AnyaMint
 
 /**
- * Aurora backdrop — the single background material for every screen: a deep
- * ink field with a soft ember bloom from the upper right, an iris wash from the
- * lower left and a quiet mint spark. Static (no idle animation) so it costs
- * nothing and respects reduce-motion.
+ * Nebula backdrop — the single background material for every screen: a near-black
+ * ink field with a soft violet bloom from the upper right and a quiet glow from
+ * the lower left. Static, so it costs nothing and respects reduce-motion.
  */
 @Composable
 fun AnyaBackdrop(
@@ -39,29 +37,29 @@ fun AnyaBackdrop(
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        AnyaEmber.copy(alpha = 0.20f),
+                        AnyaEmber.copy(alpha = 0.22f),
                         AnyaEmber.copy(alpha = 0.05f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.96f, h * 0.04f),
-                    radius = w * 0.92f
+                    center = Offset(w * 0.94f, h * 0.04f),
+                    radius = w * 0.95f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        AnyaIris.copy(alpha = 0.16f),
-                        AnyaIris.copy(alpha = 0.04f),
+                        AnyaEmber.copy(alpha = 0.14f),
+                        AnyaEmber.copy(alpha = 0.03f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.04f, h * 0.72f),
-                    radius = w * 1.02f
+                    center = Offset(w * 0.04f, h * 0.70f),
+                    radius = w * 1.0f
                 )
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        AnyaMint.copy(alpha = 0.06f),
+                        AnyaMint.copy(alpha = 0.05f),
                         Color.Transparent
                     ),
                     center = Offset(w * 0.92f, h * 0.62f),

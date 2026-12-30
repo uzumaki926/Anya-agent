@@ -65,7 +65,7 @@ fun PrivacyScreen(
             Body("AnyaAgent is a phone agent. You say or type a task — the app reads the screen, taps, types and scrolls, and tells you when the work is done.")
 
             Section("Data that stays on your phone")
-            Body("Chat history, task plans, task tabs, the call and message log, the search answer cache (6 hours), your About-you memory and API keys stay on your phone. API keys are encrypted with the Android Keystore (AES-GCM). There is no offline speech model: voice input uses Android's own speech recogniser (which may send audio to Google under Google's privacy policy), and replies use Android TTS or an online voice you choose.")
+            Body("Chat history, task plans, task tabs, the call and message log, the search answer cache (6 hours), your About-you memory and API keys stay on your phone. API keys are encrypted with the Android Keystore (AES-GCM). Voice input uses Android's own speech recogniser (which may send audio to Google under Google's privacy policy), and replies use Android TTS or an online voice you choose.")
             Body("Call and message events are kept on the phone (last 40) for the report command. Nothing is uploaded.")
 
             Section("Data that leaves the phone")
@@ -88,7 +88,7 @@ fun PrivacyScreen(
             Perm("Notification access", "Read notifications locally; when Call assistant is on, announce an incoming call and ask whether to answer.")
             Perm("Contacts", "Turn a spoken name (\"call Satyam\") into a phone number, and a number into a name.")
             Perm("Phone / Answer calls", "When Call assistant is on, announce an incoming call and answer or reject it when you say so.")
-            Perm("Call phone", "Place the call when you say \"Satyam ko call karo\".")
+            Perm("Call phone", "Place the call when you say \"call Satyam\".")
             Perm("Call log (read)", "Answer \"report\" — which calls came, were answered or missed.")
             Perm("SMS read", "Answer \"what message came?\" — Anya never sends SMS herself.")
             Perm("Photos and videos", "Attach a photo or video when you ask her to share one.")
@@ -96,7 +96,7 @@ fun PrivacyScreen(
             Perm("Ignore battery optimisation", "Finish a task in the background.")
 
             Section("Deleting your data")
-            Body("Settings → Session → Clear chat deletes the chat history, and 'About you' can be cleared there or by saying 'sab bhool jao'. Settings → Permissions lets you revoke any permission. Uninstalling the app deletes everything: chat, memory, tabs, logs, cache and keys.")
+            Body("Settings → Session → Clear chat deletes the chat history, and 'About you' can be cleared there or by saying 'forget everything'. Settings → Permissions lets you revoke any permission. Uninstalling the app deletes everything: chat, memory, tabs, logs, cache and keys.")
 
             Section("Privacy contact")
             Body("AnyaAgent developer")
@@ -106,7 +106,7 @@ fun PrivacyScreen(
                 GlassSurface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    fillColor = AnyaSurface,
+                    fillColor = AnyaSurfaceRaised,
                     borderColor = if (agreed) AnyaMint.copy(alpha = 0.34f) else AnyaLine
                 ) {
                     Row(
@@ -153,24 +153,13 @@ fun PrivacyScreen(
 
 @Composable
 private fun Section(title: String) {
-    Row(
-        modifier = Modifier.padding(top = LocalSpacing.current.lg, bottom = LocalSpacing.current.xs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(end = LocalSpacing.current.sm)
-                .height(18.dp)
-                .width(3.dp)
-                .background(AnyaEmber, RoundedCornerShape(50))
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = AnyaEmberBright,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = AnyaText,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = LocalSpacing.current.lg, bottom = LocalSpacing.current.xs)
+    )
 }
 
 @Composable
@@ -190,7 +179,7 @@ private fun Perm(name: String, why: String) {
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
         shape = RoundedCornerShape(14.dp),
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = AnyaLine
     ) {
         Column(

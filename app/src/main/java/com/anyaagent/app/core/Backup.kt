@@ -169,7 +169,7 @@ object Backup {
             }
         }
         if (recipes.isNotEmpty()) RecipeStore(context).replaceAll(recipes.take(50))
-        return "Backup lag gaya — ${recipes.size} recipe."
+        return "Backup restored — ${recipes.size} recipes."
     }
 
     /** Strips control chars and clamps imported text to a safe length. */
@@ -194,14 +194,14 @@ object Backup {
             .setType("application/octet-stream")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(intent, "Backup share karo").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(intent, "Share backup").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Reads a picked backup file and applies it. Null message means a wrong passphrase. */
     fun importFrom(context: Context, uri: Uri, passphrase: String): String {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: return "File nahi padh payi."
-        val json = BackupCrypto.decrypt(text, passphrase) ?: return "Passphrase galat hai ya file backup nahi hai."
+            ?: return "Could not read the file."
+        val json = BackupCrypto.decrypt(text, passphrase) ?: return "The passphrase is wrong or the file is not a backup."
         return applyJson(context, json)
     }
 }

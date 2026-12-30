@@ -3,53 +3,53 @@ package com.anyaagent.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Anya "Aurora" palette.
+ * Anya "Nebula" palette — an obsidian interface with a violet primary, a soft
+ * lavender secondary and a cyan signal accent, matching the clean dashboard look.
+ * Text and accent pairs keep WCAG AA contrast on every dark surface.
  *
- * Deep aubergine-ink surfaces with a warm ember primary, iris secondary and mint
- * signal accent. Text and accent pairs are chosen for WCAG AA contrast on every
- * surface. The old `Glass*` names are kept as aliases so existing screens keep
- * compiling while the visual system moves to the new roles.
+ * The old `Anya*` / `Glass*` names are kept as aliases so existing call sites
+ * compile while the visual system lives in one place.
  */
 
 // Base inks and surfaces
-val AnyaInk = Color(0xFF080610)
-val AnyaInkSoft = Color(0xFF0E0B19)
-val AnyaSurface = Color(0xFF141020)
-val AnyaSurfaceRaised = Color(0xFF1B1630)
-val AnyaSurfaceHigh = Color(0xFF272042)
+val AnyaInk = Color(0xFF05050A)
+val AnyaInkSoft = Color(0xFF090910)
+val AnyaSurface = Color(0xFF11111A)
+val AnyaSurfaceRaised = Color(0xFF171722)
+val AnyaSurfaceHigh = Color(0xFF20202F)
 
-// Lines and borders
-val AnyaLine = Color(0x24FFFFFF)
-val AnyaLineStrong = Color(0x3DFFFFFF)
+// Lines and borders — deliberately quiet, never decorative
+val AnyaLine = Color(0x1FFFFFFF)
+val AnyaLineStrong = Color(0x38FFFFFF)
 
 // Text
-val AnyaText = Color(0xFFF6F3FC)
-val AnyaTextMuted = Color(0xFFB6B0CB)
-val AnyaTextFaint = Color(0xFF8D87A3)
+val AnyaText = Color(0xFFF6F6FB)
+val AnyaTextMuted = Color(0xFFA9A9BC)
+val AnyaTextFaint = Color(0xFF7A7A90)
 
-// Primary — warm ember
-val AnyaEmber = Color(0xFFFF8F5E)
-val AnyaEmberBright = Color(0xFFFFB18B)
-val AnyaEmberDeep = Color(0xFF3B1A0B)
-val AnyaOnEmber = Color(0xFF200B02)
+// Primary — violet (fill colour; use AnyaEmberBright for text/icons on dark)
+val AnyaEmber = Color(0xFF6D4AFF)
+val AnyaEmberBright = Color(0xFFB8A6FF)
+val AnyaEmberDeep = Color(0xFF211647)
+val AnyaOnEmber = Color(0xFFFFFFFF)
 
-// Secondary — iris
-val AnyaIris = Color(0xFFBDA5FF)
-val AnyaIrisBright = Color(0xFFD9CCFF)
-val AnyaIrisDeep = Color(0xFF2A1E55)
-val AnyaOnIris = Color(0xFF160E33)
+// Secondary — lavender
+val AnyaIris = Color(0xFF9B8CFF)
+val AnyaIrisBright = Color(0xFFD6CEFF)
+val AnyaIrisDeep = Color(0xFF241E4A)
+val AnyaOnIris = Color(0xFF120E2E)
 
-// Tertiary / success — mint
-val AnyaMint = Color(0xFF6BE8C8)
-val AnyaMintDeep = Color(0xFF0C332B)
-val AnyaOnMint = Color(0xFF04231C)
-val AnyaSuccess = Color(0xFF5FE3A1)
+// Tertiary / signal — cyan
+val AnyaMint = Color(0xFF5EEAD4)
+val AnyaMintDeep = Color(0xFF0C2E2A)
+val AnyaOnMint = Color(0xFF04201D)
+val AnyaSuccess = Color(0xFF34D399)
 
 // Status
-val AnyaWarning = Color(0xFFFFC566)
-val AnyaError = Color(0xFFFF7A88)
-val AnyaErrorBright = Color(0xFFFFA0AA)
-val AnyaErrorDeep = Color(0xFF451019)
+val AnyaWarning = Color(0xFFFBBF24)
+val AnyaError = Color(0xFFFF6B81)
+val AnyaErrorBright = Color(0xFFFF9AAA)
+val AnyaErrorDeep = Color(0xFF3A0E1A)
 val AnyaOnError = Color(0xFF2A060B)
 
 // ---------------------------------------------------------------------------
@@ -57,10 +57,10 @@ val AnyaOnError = Color(0xFF2A060B)
 // ---------------------------------------------------------------------------
 
 internal val GlassTeal20 = AnyaEmberDeep
-internal val GlassTeal30 = Color(0xFF7A3A1E)
+internal val GlassTeal30 = Color(0xFF3B2A7A)
 internal val GlassTeal40 = AnyaEmber
 internal val GlassTeal50 = AnyaEmberBright
-internal val GlassTeal60 = Color(0xFFFFD0BA)
+internal val GlassTeal60 = Color(0xFFD6CEFF)
 
 internal val GlassViolet20 = AnyaIrisDeep
 internal val GlassViolet30 = Color(0xFF49368A)
@@ -78,7 +78,7 @@ internal val GlassNeutral100 = Color(0xFFFFFFFF)
 
 internal val GlassBorderLight = AnyaLine
 internal val GlassBorderStrong = AnyaLineStrong
-internal val GlassBorderTeal = AnyaEmber.copy(alpha = 0.45f)
+internal val GlassBorderTeal = AnyaEmberBright.copy(alpha = 0.45f)
 
 internal val GlassError40 = AnyaError
 internal val GlassError50 = AnyaErrorBright
@@ -92,13 +92,13 @@ val GlassFill = AnyaSurfaceRaised
 val GlassBorder = AnyaLine
 
 /** Border for focused / active surfaces. */
-val GlassBorderFocused = AnyaEmber.copy(alpha = 0.65f)
+val GlassBorderFocused = AnyaEmberBright.copy(alpha = 0.65f)
 
 /** Soft shadow behind floating panels. */
 val GlassShadow = Color(0x80000000)
 
-/** Warm radial glow behind the avatar. */
-val GlassGlow = AnyaEmber.copy(alpha = 0.16f)
+/** Soft violet glow behind the avatar. */
+val GlassGlow = AnyaEmber.copy(alpha = 0.20f)
 
 /** Primary readable text. */
 val GlassText = AnyaText

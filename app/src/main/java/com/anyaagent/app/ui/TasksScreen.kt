@@ -62,7 +62,7 @@ fun TasksScreen(tick: Int) {
                 item {
                     EmptyState(
                         title = "No tasks yet",
-                        body = "Ask Anya something from Home — \"WhatsApp par Riya ko message bhejo\" — and it will show up here."
+                        body = "Ask Anya something from Home — for example \"Message Riya on WhatsApp\" — and it will show up here."
                     )
                 }
             } else {
@@ -83,7 +83,7 @@ fun TasksScreen(tick: Int) {
                     GlassSurface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        fillColor = AnyaSurface,
+                        fillColor = AnyaSurfaceRaised,
                         borderColor = if (recipe.ok) AnyaMint.copy(alpha = 0.30f) else AnyaLine
                     ) {
                         Row(
@@ -137,7 +137,7 @@ private fun TaskCard(tab: TaskTabs.Tab) {
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = if (tab.status == "done" || tab.status == "not done") statusColor.copy(alpha = 0.32f) else AnyaLine
     ) {
         Column(Modifier.fillMaxWidth().padding(LocalSpacing.current.md)) {

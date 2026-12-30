@@ -22,7 +22,7 @@ import com.anyaagent.app.ui.theme.AnyaTextFaint
 import com.anyaagent.app.ui.theme.AnyaTextMuted
 
 /**
- * Aurora input — a matte field with an ember focus ring, visible label and
+ * Nebula input — a matte field with a violet focus ring, visible label and
  * comfortable line height. Visual only; behaviour is unchanged.
  */
 @Composable

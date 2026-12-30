@@ -4,9 +4,12 @@ import com.anyaagent.app.ui.components.AnyaBackdrop
 import com.anyaagent.app.ui.components.GlassButton
 import com.anyaagent.app.ui.components.GlassCard
 import com.anyaagent.app.ui.components.GlassSurface
+import com.anyaagent.app.ui.components.GlassTextField
 import com.anyaagent.app.ui.components.GlassTextButton
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
@@ -78,11 +83,11 @@ private val PROVIDERS = listOf(
         "https://www.grexlabs.in"
     ),
     ProviderInfo(
-        "gemini", "Google Gemini", "aistudio.google.com se free key",
+        "gemini", "Google Gemini", "Free key at aistudio.google.com",
         "https://aistudio.google.com/apikey"
     ),
     ProviderInfo(
-        "groq", "Groq", "console.groq.com se free key",
+        "groq", "Groq", "Free key at console.groq.com",
         "https://console.groq.com/keys"
     ),
     ProviderInfo(
@@ -91,11 +96,11 @@ private val PROVIDERS = listOf(
         "https://dash.cloudflare.com/profile/api-tokens"
     ),
     ProviderInfo(
-        "deepseek", "DeepSeek", "platform.deepseek.com se key (paid, bahut sasta)",
+        "deepseek", "DeepSeek", "Key at platform.deepseek.com (low cost)",
         "https://platform.deepseek.com/api_keys"
     ),
     ProviderInfo(
-        "openrouter", "OpenRouter", "openrouter.ai se free key",
+        "openrouter", "OpenRouter", "Free key at openrouter.ai",
         "https://openrouter.ai/keys"
     )
 )
@@ -139,25 +144,28 @@ fun SettingsScreen(
         ) {
         AnyaTopBar(title = "Settings", onBack = onBack)
 
-        // Section tabs — quiet matte pills with an ember indicator.
-        androidx.compose.material3.ScrollableTabRow(
-            selectedTabIndex = SECTIONS.indexOfFirst { it.first == section }.coerceAtLeast(0),
-            edgePadding = LocalSpacing.current.xs,
-            containerColor = androidx.compose.ui.graphics.Color.Transparent
+        // Section picker — clean rounded chips, no indicator lines.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SECTIONS.forEach { (id, label) ->
                 val isSelected = section == id
-                androidx.compose.material3.Tab(
-                    selected = isSelected,
-                    onClick = { section = id },
-                    text = {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) AnyaEmberBright else AnyaTextMuted
-                        )
-                    }
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(AnyaPill)
+                        .background(if (isSelected) AnyaEmber else AnyaSurfaceRaised)
+                        .clickable(role = Role.Tab) { section = id }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) AnyaOnEmber else AnyaTextMuted
+                    )
+                }
             }
         }
 
@@ -192,7 +200,6 @@ fun SettingsScreen(
             }
         }
 
-        GroupDivider()
         if (section == "behaviour") {
             SectionHeader("Behaviour")
             ToggleRow(
@@ -244,7 +251,6 @@ fun SettingsScreen(
             )
         }
 
-        GroupDivider()
         if (section == "calls") {
             SectionHeader("Call assistant")
             ToggleRow(
@@ -277,24 +283,17 @@ fun SettingsScreen(
             CallAssistantChecklist(refreshKey = refreshTick, onChanged = { refresh++ })
         }
 
-        GroupDivider()
         if (section == "session") {
             SectionHeader("Session")
             var noteText by remember { mutableStateOf(prefs.userNote) }
-            androidx.compose.material3.TextField(
+            GlassTextField(
                 value = noteText,
                 onValueChange = {
                     noteText = it
                     prefs.userNote = it
                 },
-                label = { Text("[ About you — Anya reads this every time ]") },
+                label = { Text("About you") },
                 singleLine = true,
-                colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(LocalSpacing.current.sm))
@@ -321,14 +320,14 @@ fun SettingsScreen(
                 if (uri != null) {
                     backupMessage = runCatching {
                         com.anyaagent.app.core.Backup.importFrom(ctx, uri, backupPass)
-                    }.getOrElse { "Import nahi hua: ${it.message ?: "file galat hai"}" }
+                    }.getOrElse { "Import failed: ${it.message ?: "invalid file"}" }
                     refresh++
                 }
             }
-            OutlinedTextField(
+            GlassTextField(
                 value = backupPass,
                 onValueChange = { backupPass = it },
-                label = { Text("[ Passphrase — yaad rakhna ]") },
+                label = { Text("Passphrase") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -339,15 +338,15 @@ fun SettingsScreen(
                         backupMessage = runCatching {
                             val file = com.anyaagent.app.core.Backup.exportFile(ctx, backupPass)
                             com.anyaagent.app.core.Backup.share(ctx, file)
-                            "Backup file bana di — share karke kahin bhi rakh lo."
-                        }.getOrElse { "Backup nahi bana: ${it.message}" }
+                            "Backup file created — share it to save it anywhere."
+                        }.getOrElse { "Backup failed: ${it.message}" }
                     },
-                    label = { Text("Backup banao") }
+                    label = { Text("Create backup") }
                 )
                 GlassTextButton(
                     enabled = backupPass.length >= 4,
                     onClick = { pickBackup.launch(arrayOf("*/*")) },
-                    label = { Text("Import karo") }
+                    label = { Text("Import") }
                 )
             }
             if (backupMessage.isNotEmpty()) {
@@ -359,13 +358,11 @@ fun SettingsScreen(
             }
         }
 
-        GroupDivider()
         if (section == "voice") {
             SectionHeader("Voice")
             Text(
-                "Wake word (\"Hey Anya\") was removed together with the 350 MB sherpa-onnx model. " +
-                    "Speak with the mic button, the floating bubble or the Quick Settings tile. " +
-                    "Live call (phone button on Home) opens a call-style session with continuous listening.",
+                "Choose how Anya reads replies aloud. " +
+                    "Live call on Home opens a call-style session with continuous listening.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -384,14 +381,14 @@ fun SettingsScreen(
                     label = {
                         Text(
                             (if (prefs.ttsProvider == id) "✓ " else "   ") + label,
-                            color = if (prefs.ttsProvider == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            color = if (prefs.ttsProvider == id) AnyaEmberBright else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 )
             }
             Spacer(Modifier.height(LocalSpacing.current.sm))
             var ttsKey by remember { mutableStateOf("") }
-            OutlinedTextField(
+            GlassTextField(
                 value = ttsKey,
                 onValueChange = { ttsKey = it },
                 label = { Text("TTS API key (${prefs.ttsProvider})") },
@@ -417,7 +414,6 @@ fun SettingsScreen(
             )
         }
 
-        GroupDivider()
         if (section == "autoreply") {
             val arCtx = androidx.compose.ui.platform.LocalContext.current
             var newContact by remember { mutableStateOf("") }
@@ -454,10 +450,10 @@ fun SettingsScreen(
                     )
                 }
             }
-            OutlinedTextField(
+            GlassTextField(
                 value = newContact,
                 onValueChange = { newContact = it },
-                label = { Text("[ Name or number ]") },
+                label = { Text("Name or number") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -483,10 +479,10 @@ fun SettingsScreen(
         if (section == "search") {
             SectionHeader("Search (Tavily)")
             var tavilyKey by remember { mutableStateOf("") }
-            OutlinedTextField(
+            GlassTextField(
                 value = tavilyKey,
                 onValueChange = { tavilyKey = it },
-                label = { Text("[ Tavily API key ]") },
+                label = { Text("Tavily API key") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -509,7 +505,6 @@ fun SettingsScreen(
             )
         }
 
-        GroupDivider()
         if (section == "doctor") {
             SectionHeader("Doctor")
             val doctorCtx = androidx.compose.ui.platform.LocalContext.current
@@ -535,7 +530,7 @@ fun SettingsScreen(
                 ) {
                     Text(
                         if (ok) "✓" else "✕",
-                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        color = if (ok) AnyaMint else AnyaError,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(Modifier.width(LocalSpacing.current.sm))
@@ -554,14 +549,13 @@ fun SettingsScreen(
             )
         }
 
-        GroupDivider()
         if (section == "about") {
             SectionHeader("About and GitHub")
             val aboutCtx = androidx.compose.ui.platform.LocalContext.current
             GlassSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                fillColor = AnyaSurface,
+                fillColor = AnyaSurfaceRaised,
                 borderColor = AnyaLine
             ) {
                 Column(Modifier.fillMaxWidth().padding(LocalSpacing.current.md)) {
@@ -602,7 +596,6 @@ fun SettingsScreen(
             )
         }
 
-        GroupDivider()
         if (section == "permissions") {
             SectionHeader("Permissions")
             GlassTextButton(
@@ -671,7 +664,7 @@ private fun ProviderCard(
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
         shape = MaterialTheme.shapes.medium,
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = AnyaLine
     ) {
         Column(
@@ -689,7 +682,7 @@ private fun ProviderCard(
                     Text(
                         text = if (savedMask.isNotEmpty()) "key: $savedMask" else info.hint,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (savedMask.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (savedMask.isNotEmpty()) AnyaEmberBright else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
@@ -702,22 +695,16 @@ private fun ProviderCard(
                 )
             }
 
-            OutlinedTextField(
+            GlassTextField(
                 value = keyText,
                 onValueChange = { keyText = it },
                 label = {
                     Text(
-                        if (info.id == "kilo" || info.id == "grexlabs") "[ API key (optional) ]"
-                        else "[ API key ]"
+                        if (info.id == "kilo" || info.id == "grexlabs") "API key (optional)"
+                        else "API key"
                     )
                 },
                 singleLine = true,
-                colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                    unfocusedIndicatorColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -738,7 +725,7 @@ private fun ProviderCard(
                             )
                         }
                     },
-                    label = { Text(if (info.id == "kilo" || info.id == "grexlabs") "Details" else "Key lo") }
+                    label = { Text(if (info.id == "kilo" || info.id == "grexlabs") "Details" else "Get key") }
                 )
                 GlassButton(
                     onClick = {
@@ -763,13 +750,13 @@ private fun ProviderCard(
                             secure.clear(info.id)
                             onChanged()
                         },
-                        label = { Text("Hatao", color = MaterialTheme.colorScheme.error) }
+                        label = { Text("Remove", color = MaterialTheme.colorScheme.error) }
                     )
                 }
             }
 
             if (info.id == "cloudflare") {
-                OutlinedTextField(
+                GlassTextField(
                     value = accountId,
                     onValueChange = {
                         accountId = it
@@ -785,10 +772,10 @@ private fun ProviderCard(
             var advanced by remember(info.id) { mutableStateOf(false) }
             GlassTextButton(
                 onClick = { advanced = !advanced },
-                label = { Text(if (advanced) "Advanced band karo" else "Advanced (model chuno)") }
+                label = { Text(if (advanced) "Hide advanced" else "Advanced (choose model)") }
             )
             if (advanced) {
-                OutlinedTextField(
+                GlassTextField(
                     value = modelText,
                     onValueChange = {
                         modelText = it
@@ -806,7 +793,7 @@ private fun ProviderCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "aaj: ${router.requestsToday(info.id)} request",
+                        text = "Today: ${router.requestsToday(info.id)} requests",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -829,7 +816,7 @@ private fun ProviderCard(
                             }
                         },
                         primary = true,
-                        label = { Text("Models laao") }
+                        label = { Text("Load models") }
                     )
                 }
 
@@ -931,7 +918,7 @@ private fun CallAssistantChecklist(refreshKey: Int, onChanged: () -> Unit) {
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
             shape = RoundedCornerShape(14.dp),
-            fillColor = AnyaSurface,
+            fillColor = AnyaSurfaceRaised,
             borderColor = if (check.ok) AnyaMint.copy(alpha = 0.32f) else AnyaLine
         ) {
             Row(
@@ -978,69 +965,58 @@ private fun ToggleRow(
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit
 ) {
-    Row(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = LocalSpacing.current.sm),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 4.dp),
+        shape = RoundedCornerShape(18.dp),
+        fillColor = AnyaSurfaceRaised,
+        borderColor = AnyaLine
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = AnyaText
-            )
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = AnyaTextMuted
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AnyaText
+                )
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AnyaTextMuted
+                )
+            }
+            Spacer(Modifier.width(LocalSpacing.current.sm))
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onChange,
+                modifier = Modifier.semantics { contentDescription = title },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = AnyaOnEmber,
+                    checkedTrackColor = AnyaEmber,
+                    uncheckedThumbColor = AnyaTextMuted,
+                    uncheckedTrackColor = AnyaSurfaceHigh,
+                    uncheckedBorderColor = AnyaLine
+                )
             )
         }
-        Spacer(Modifier.width(LocalSpacing.current.sm))
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onChange,
-            modifier = Modifier.semantics { contentDescription = title },
-            colors = androidx.compose.material3.SwitchDefaults.colors(
-                checkedThumbColor = AnyaOnEmber,
-                checkedTrackColor = AnyaEmber,
-                uncheckedThumbColor = AnyaTextMuted,
-                uncheckedTrackColor = AnyaSurfaceHigh,
-                uncheckedBorderColor = AnyaLineStrong
-            )
-        )
     }
 }
 
 @Composable
 private fun SectionHeader(title: String) {
-    Row(
-        modifier = Modifier.padding(top = LocalSpacing.current.lg, bottom = LocalSpacing.current.xs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(end = LocalSpacing.current.sm)
-                .width(3.dp)
-                .height(16.dp)
-                .background(AnyaEmber, RoundedCornerShape(50))
-        )
-        Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            color = AnyaEmberBright,
-            letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp)
-        )
-    }
-}
-
-@Composable
-private fun GroupDivider() {
-    androidx.compose.material3.HorizontalDivider(
-        color = AnyaLine.copy(alpha = 0.7f),
-        thickness = Dimens.divider,
-        modifier = Modifier.padding(top = LocalSpacing.current.sm)
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        color = AnyaTextMuted,
+        letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp),
+        modifier = Modifier.padding(top = LocalSpacing.current.sm, bottom = LocalSpacing.current.xs)
     )
 }
 

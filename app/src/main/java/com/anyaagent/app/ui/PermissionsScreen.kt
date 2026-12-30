@@ -120,7 +120,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             PermissionRow(
                 "Contacts (name to number)",
-                "Turns a spoken name (\"Satyam ko call karo\") into a phone number, and a number into a name. Contacts are never sent anywhere.",
+                "Turns a spoken name (\"call Satyam\") into a phone number, and a number into a name. Contacts are never sent anywhere.",
                 granted(android.Manifest.permission.READ_CONTACTS)
             ) { ask(android.Manifest.permission.READ_CONTACTS) }
             PermissionRow(
@@ -136,7 +136,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             }
             PermissionRow(
                 "Call phone",
-                "Places the call when you say \"Satyam ko call karo\". Without it Anya only opens the dialer with the number filled in.",
+                "Places the call when you say \"call Satyam\". Without it Anya only opens the dialer with the number filled in.",
                 granted(android.Manifest.permission.CALL_PHONE)
             ) { ask(android.Manifest.permission.CALL_PHONE) }
             PermissionRow(
@@ -146,7 +146,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             ) { ask(android.Manifest.permission.READ_CALL_LOG) }
             PermissionRow(
                 "SMS (read)",
-                "Answers \"kya message aaya?\" — reads the SMS inbox locally. Anya never sends SMS herself.",
+                "Answers \"what message came?\" — reads the SMS inbox locally. Anya never sends SMS herself.",
                 granted(android.Manifest.permission.READ_SMS)
             ) { ask(android.Manifest.permission.READ_SMS) }
             // Anya never sends SMS herself: she opens the SMS/WhatsApp compose screen,
@@ -170,7 +170,7 @@ fun PermissionsScreen(onBack: () -> Unit) {
             GlassSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                fillColor = AnyaSurface,
+                fillColor = AnyaSurfaceRaised,
                 borderColor = AnyaLine
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.sm, vertical = LocalSpacing.current.xs)) {
@@ -253,7 +253,7 @@ private fun PermissionRow(label: String, why: String, granted: Boolean, onAsk: (
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
         shape = RoundedCornerShape(16.dp),
-        fillColor = AnyaSurface,
+        fillColor = AnyaSurfaceRaised,
         borderColor = if (granted) AnyaMint.copy(alpha = 0.32f) else AnyaLine
     ) {
         Row(

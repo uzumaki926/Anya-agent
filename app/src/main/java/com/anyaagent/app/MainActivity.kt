@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
         if (listenRequestRejected) {
             listenRequestRejected = false
             AppState.addAnya(
-                "Voice start request expire ho gaya. Quick Settings tile dobara dabao.",
+                "Voice start request expired. Tap the Quick Settings tile again.",
                 error = true
             )
         }
@@ -130,12 +130,12 @@ class MainActivity : ComponentActivity() {
         ) {
             if (!AgentForegroundService.listen(this)) {
                 AppState.addAnya(
-                    "Listening start nahi hui. Anya ko foreground me khol ke dobara try karo.",
+                    "Could not start listening. Open Anya and try again.",
                     error = true
                 )
             }
         } else {
-            AppState.addAnya("Microphone permission chahiye. App khol ke allow karo.", error = true)
+            AppState.addAnya("Microphone permission is needed. Open the app and allow it.", error = true)
         }
     }
 
@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
                 onCancelPending = {
                     AppState.clearPending()
                     AppState.setStatus(AnyaStatus.IDLE)
-                    AppState.addAnya("Theek hai, ruk gayi.")
+                    AppState.addAnya("Okay, stopped.")
                 }
             )
         } else {
@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
                 onCancelPending = {
                     AppState.clearPending()
                     AppState.setStatus(AnyaStatus.IDLE)
-                    AppState.addAnya("Theek hai, ruk gayi.")
+                    AppState.addAnya("Okay, stopped.")
                 },
                 onLiveCall = {
                     if (micGranted) {
@@ -423,18 +423,20 @@ class MainActivity : ComponentActivity() {
                     containerColor = AnyaInk,
                     bottomBar = {
                         Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                            color = AnyaSurfaceRaised,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(28.dp),
+                            color = AnyaSurfaceRaised.copy(alpha = 0.96f),
                             border = BorderStroke(1.dp, AnyaLine),
-                            shadowElevation = 18.dp,
+                            shadowElevation = 14.dp,
                             tonalElevation = 0.dp
                         ) {
                             androidx.compose.foundation.layout.Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .navigationBarsPadding()
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -478,15 +480,9 @@ class MainActivity : ComponentActivity() {
         ) {
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
-                    .height(30.dp)
-                    .widthIn(min = 48.dp)
+                    .size(34.dp)
                     .background(
-                        if (selected) AnyaEmber.copy(alpha = 0.18f) else Color.Transparent,
-                        RoundedCornerShape(50)
-                    )
-                    .border(
-                        1.dp,
-                        if (selected) AnyaEmber.copy(alpha = 0.5f) else Color.Transparent,
+                        if (selected) AnyaEmber else Color.Transparent,
                         RoundedCornerShape(50)
                     ),
                 contentAlignment = Alignment.Center
@@ -494,7 +490,7 @@ class MainActivity : ComponentActivity() {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (selected) AnyaEmber else AnyaTextMuted,
+                    tint = if (selected) AnyaOnEmber else AnyaTextMuted,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -558,7 +554,7 @@ class MainActivity : ComponentActivity() {
                 no -> {
                     AppState.clearPending()
                     AppState.addUser(text)
-                    AppState.addAnya("Theek hai, main ruk gayi.")
+                    AppState.addAnya("Okay, stopping.")
                     return
                 }
             }

@@ -148,7 +148,7 @@ object ReminderStore {
 
     fun formatSummary(context: Context): String {
         val items = list(context)
-        if (items.isEmpty()) return "Abhi koi reminder set nahi hai."
+        if (items.isEmpty()) return "No reminders set right now."
         return items.take(5).joinToString("; ") { "${it.text} (${formatTime(it.whenMillis)})" }
     }
 

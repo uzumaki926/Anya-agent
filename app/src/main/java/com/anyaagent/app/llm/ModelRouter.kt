@@ -179,8 +179,8 @@ class ModelRouter(
         }
         val message = when {
             tried == 0 && failures.isEmpty() ->
-                "Koi model provider on nahi hai. Settings → Models me Gemini, Groq ya OpenRouter ki free key daalo."
-            else -> "Sab providers fail hue:\n" + failures.joinToString("\n") { "• $it" }
+                "No model provider is on. Add a free key for Gemini, Groq or OpenRouter in Settings → Models."
+            else -> "All providers failed:\n" + failures.joinToString("\n") { "• $it" }
         }
         throw LlmException(LlmFailure.NOT_CONFIGURED, message)
     }
