@@ -44,6 +44,10 @@ android {
         // APK use listOf("arm64-v8a") only (32-bit phones would stop installing).
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // QA emulator builds (x86_64) pass -PemulatorAbi=true; normal phone builds stay ARM-only.
+            if (project.findProperty("emulatorAbi")?.toString() == "true") {
+                abiFilters += "x86_64"
+            }
         }
     }
 
