@@ -5,138 +5,94 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Anya's colour tokens — one seed (#00D2A0, teal) and its tonal palette.
- * Dark is the app's theme (dark only, by choice); the light scheme is defined from the
- * same tones so a light theme can be switched on later without new colours.
+ * Material colour schemes for the Aurora palette. Dark is the app's theme by
+ * choice; a light scheme is derived from the same roles so a future switch does
+ * not need a second palette.
  */
 
-// Primary — teal seed #00D2A0
-private val Primary20 = Color(0xFF00664E)
-private val Primary30 = Color(0xFF009975)
-private val Primary40 = Color(0xFF00CC9B)
-private val Primary80 = Color(0xFF99FFE7)
-private val Primary90 = Color(0xFFCCFFF3)
-private val Primary95 = Color(0xFFE5FFF9)
-
-// Secondary — muted teal
-private val Secondary20 = Color(0xFF21453C)
-private val Secondary30 = Color(0xFF32675B)
-private val Secondary80 = Color(0xFFBADED5)
-private val Secondary90 = Color(0xFFDDEEEA)
-
-// Tertiary — cool blue (complementary)
-private val Tertiary20 = Color(0xFF17414F)
-private val Tertiary30 = Color(0xFF226277)
-private val Tertiary80 = Color(0xFFB0DAE8)
-private val Tertiary90 = Color(0xFFD7EDF4)
-
-// Neutral — surfaces and text
-private val Neutral4 = Color(0xFF0A0B0B)
-private val Neutral6 = Color(0xFF0E1010)
-private val Neutral10 = Color(0xFF181B1A)
-private val Neutral12 = Color(0xFF1D2020)
-private val Neutral17 = Color(0xFF292E2D)
-private val Neutral22 = Color(0xFF353B3A)
-private val Neutral24 = Color(0xFF3A413F)
-private val Neutral90 = Color(0xFFE4E7E6)
-private val Neutral98 = Color(0xFFFAFAFA)
-private val Neutral100 = Color(0xFFFFFFFF)
-
-// Neutral variant — outlines
-private val NeutralVariant30 = Color(0xFF455451)
-private val NeutralVariant50 = Color(0xFF738C86)
-private val NeutralVariant60 = Color(0xFF8FA39E)
-private val NeutralVariant80 = Color(0xFFC7D1CF)
-
-// Error
-private val Error20 = Color(0xFF590D0D)
-private val Error30 = Color(0xFF861313)
-private val Error80 = Color(0xFFF2A6A6)
-private val Error90 = Color(0xFFF9D2D2)
-
 val AnyaDarkColors = darkColorScheme(
-    primary = Primary80,
-    onPrimary = Primary20,
-    primaryContainer = Primary20,
-    onPrimaryContainer = Primary95,
-    inversePrimary = Primary40,
-    secondary = Secondary80,
-    onSecondary = Secondary20,
-    secondaryContainer = Secondary30,
-    onSecondaryContainer = Secondary90,
-    tertiary = Tertiary80,
-    onTertiary = Tertiary20,
-    tertiaryContainer = Tertiary30,
-    onTertiaryContainer = Tertiary90,
-    error = Error80,
-    onError = Error20,
-    errorContainer = Error30,
-    onErrorContainer = Error90,
-    background = Neutral6,
-    onBackground = Neutral90,
-    surface = Neutral6,
-    onSurface = Neutral90,
-    surfaceVariant = Neutral22,
-    onSurfaceVariant = NeutralVariant80,
-    surfaceTint = Primary80,
-    inverseSurface = Neutral90,
-    inverseOnSurface = Neutral10,
-    outline = NeutralVariant60,
-    outlineVariant = NeutralVariant30,
-    scrim = Neutral4,
-    surfaceBright = Neutral24,
-    surfaceDim = Neutral6,
-    surfaceContainerLowest = Neutral4,
-    surfaceContainerLow = Neutral10,
-    surfaceContainer = Neutral12,
-    surfaceContainerHigh = Neutral17,
-    surfaceContainerHighest = Neutral22
+    primary = AnyaEmber,
+    onPrimary = AnyaOnEmber,
+    primaryContainer = AnyaEmberDeep,
+    onPrimaryContainer = AnyaEmberBright,
+    inversePrimary = AnyaEmberBright,
+    secondary = AnyaIris,
+    onSecondary = AnyaOnIris,
+    secondaryContainer = AnyaIrisDeep,
+    onSecondaryContainer = AnyaIrisBright,
+    tertiary = AnyaMint,
+    onTertiary = AnyaOnMint,
+    tertiaryContainer = AnyaMintDeep,
+    onTertiaryContainer = AnyaMint,
+    error = AnyaError,
+    onError = AnyaOnError,
+    errorContainer = AnyaErrorDeep,
+    onErrorContainer = AnyaErrorBright,
+    background = AnyaInk,
+    onBackground = AnyaText,
+    surface = AnyaSurface,
+    onSurface = AnyaText,
+    surfaceVariant = AnyaSurfaceRaised,
+    onSurfaceVariant = AnyaTextMuted,
+    surfaceTint = AnyaEmber,
+    inverseSurface = AnyaText,
+    inverseOnSurface = AnyaInk,
+    outline = AnyaLineStrong,
+    outlineVariant = AnyaLine,
+    scrim = Color(0xFF000000),
+    surfaceBright = AnyaSurfaceHigh,
+    surfaceDim = AnyaInkSoft,
+    surfaceContainerLowest = AnyaInk,
+    surfaceContainerLow = AnyaInkSoft,
+    surfaceContainer = AnyaSurface,
+    surfaceContainerHigh = AnyaSurfaceRaised,
+    surfaceContainerHighest = AnyaSurfaceHigh
 )
 
 val AnyaLightColors = lightColorScheme(
-    primary = Primary40,
-    onPrimary = Primary95,
-    primaryContainer = Primary90,
-    onPrimaryContainer = Primary20,
-    inversePrimary = Primary80,
-    secondary = Secondary30,
-    onSecondary = Secondary90,
-    secondaryContainer = Secondary90,
-    onSecondaryContainer = Secondary20,
-    tertiary = Tertiary30,
-    onTertiary = Tertiary90,
-    tertiaryContainer = Tertiary90,
-    onTertiaryContainer = Tertiary20,
-    error = Error30,
-    onError = Error90,
-    errorContainer = Error90,
-    onErrorContainer = Error20,
-    background = Neutral98,
-    onBackground = Neutral10,
-    surface = Neutral98,
-    onSurface = Neutral10,
-    surfaceVariant = NeutralVariant80,
-    onSurfaceVariant = NeutralVariant30,
-    surfaceTint = Primary40,
-    inverseSurface = Neutral22,
-    inverseOnSurface = Neutral90,
-    outline = NeutralVariant50,
-    outlineVariant = NeutralVariant80,
-    scrim = Neutral4,
-    surfaceBright = Neutral98,
-    surfaceDim = Neutral90,
-    surfaceContainerLowest = Neutral100,
-    surfaceContainerLow = Neutral98,
-    surfaceContainer = Neutral90,
-    surfaceContainerHigh = NeutralVariant80,
-    surfaceContainerHighest = NeutralVariant80
+    primary = Color(0xFFB24A1E),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDCCB),
+    onPrimaryContainer = Color(0xFF3B1A0B),
+    inversePrimary = AnyaEmber,
+    secondary = Color(0xFF5A48A8),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE7DDFF),
+    onSecondaryContainer = Color(0xFF1B1240),
+    tertiary = Color(0xFF0E7C68),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFB8F5E6),
+    onTertiaryContainer = Color(0xFF04231C),
+    error = Color(0xFFB3202F),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFD9DD),
+    onErrorContainer = Color(0xFF3B0A10),
+    background = Color(0xFFFBF8FF),
+    onBackground = Color(0xFF191524),
+    surface = Color(0xFFFBF8FF),
+    onSurface = Color(0xFF191524),
+    surfaceVariant = Color(0xFFEDE7F7),
+    onSurfaceVariant = Color(0xFF4B4560),
+    surfaceTint = Color(0xFFB24A1E),
+    inverseSurface = Color(0xFF2E293C),
+    inverseOnSurface = Color(0xFFF4EEFF),
+    outline = Color(0xFF7C7592),
+    outlineVariant = Color(0xFFD5CEE4),
+    scrim = Color(0xFF000000),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceDim = Color(0xFFE5DEF0),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF7F2FF),
+    surfaceContainer = Color(0xFFF1EBFC),
+    surfaceContainerHigh = Color(0xFFEBE4F7),
+    surfaceContainerHighest = Color(0xFFE5DEF0)
 )
 
-// ---- Legacy names (used by the screens today; Phase 2 replaces them with the M3 roles) ----
+// Legacy aliases kept for older references.
 val AnyaBg = AnyaDarkColors.background
-val AnyaSurface = AnyaDarkColors.surfaceContainer
+val AnyaSurfaceLegacy = AnyaDarkColors.surfaceContainer
 val AnyaAccent = AnyaDarkColors.primary
 val AnyaAccentSoft = AnyaDarkColors.secondary
-val AnyaInk = AnyaDarkColors.onSurface
+val AnyaInkLegacy = AnyaDarkColors.onSurface
 val AnyaMuted = AnyaDarkColors.onSurfaceVariant
 val AnyaDanger = AnyaDarkColors.error

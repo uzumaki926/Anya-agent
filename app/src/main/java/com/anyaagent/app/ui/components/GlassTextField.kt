@@ -10,18 +10,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.VisualTransformation
-import com.anyaagent.app.ui.theme.GlassBorder
-import com.anyaagent.app.ui.theme.GlassBorderFocused
-import com.anyaagent.app.ui.theme.GlassError40
-import com.anyaagent.app.ui.theme.GlassFill
-import com.anyaagent.app.ui.theme.GlassPlaceholder
-import com.anyaagent.app.ui.theme.GlassTeal40
-import com.anyaagent.app.ui.theme.GlassText
+import com.anyaagent.app.ui.theme.AnyaEmber
+import com.anyaagent.app.ui.theme.AnyaError
+import com.anyaagent.app.ui.theme.AnyaLine
+import com.anyaagent.app.ui.theme.AnyaLineStrong
+import com.anyaagent.app.ui.theme.AnyaSurfaceRaised
+import com.anyaagent.app.ui.theme.AnyaText
+import com.anyaagent.app.ui.theme.AnyaTextFaint
+import com.anyaagent.app.ui.theme.AnyaTextMuted
 
 /**
- * GlassTextField — translucent outlined input with visible label and teal focus border.
- * Visual only — no feature changes.
+ * Aurora input — a matte field with an ember focus ring, visible label and
+ * comfortable line height. Visual only; behaviour is unchanged.
  */
 @Composable
 fun GlassTextField(
@@ -40,10 +42,10 @@ fun GlassTextField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val borderColor = when {
-        !enabled -> GlassBorder.copy(alpha = 0.3f)
-        isError -> GlassError40
-        focused -> GlassBorderFocused
-        else -> GlassBorder
+        !enabled -> AnyaLine.copy(alpha = 0.4f)
+        isError -> AnyaError
+        focused -> AnyaEmber
+        else -> AnyaLineStrong
     }
     OutlinedTextField(
         value = value,
@@ -54,18 +56,25 @@ fun GlassTextField(
         maxLines = maxLines,
         enabled = enabled,
         isError = isError,
-        shape = MaterialTheme.shapes.extraLarge,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassText),
+        shape = MaterialTheme.shapes.medium,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = AnyaText),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = GlassFill.copy(alpha = 0.6f),
-            unfocusedContainerColor = GlassFill.copy(alpha = 0.45f),
-            disabledContainerColor = GlassFill.copy(alpha = 0.3f),
+            focusedContainerColor = AnyaSurfaceRaised,
+            unfocusedContainerColor = AnyaSurfaceRaised.copy(alpha = 0.85f),
+            disabledContainerColor = AnyaSurfaceRaised.copy(alpha = 0.45f),
             focusedIndicatorColor = borderColor,
             unfocusedIndicatorColor = borderColor,
-            disabledIndicatorColor = GlassBorder.copy(alpha = 0.3f),
-            focusedLabelColor = GlassTeal40,
-            unfocusedLabelColor = GlassPlaceholder,
-            cursorColor = GlassTeal40
+            disabledIndicatorColor = AnyaLine.copy(alpha = 0.4f),
+            errorIndicatorColor = AnyaError,
+            focusedLabelColor = AnyaEmber,
+            unfocusedLabelColor = AnyaTextFaint,
+            errorLabelColor = AnyaError,
+            focusedTextColor = AnyaText,
+            unfocusedTextColor = AnyaText,
+            cursorColor = AnyaEmber,
+            focusedPlaceholderColor = AnyaTextMuted,
+            unfocusedPlaceholderColor = AnyaTextFaint,
+            errorContainerColor = AnyaSurfaceRaised
         ),
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,

@@ -1,5 +1,7 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.AnyaBackdrop
+import com.anyaagent.app.ui.components.AnyaPillTag
 import com.anyaagent.app.ui.components.GlassButton
 import com.anyaagent.app.ui.components.GlassOutlinedButton
 import com.anyaagent.app.ui.components.GlassSurface
@@ -7,6 +9,7 @@ import com.anyaagent.app.ui.components.GlassTextButton
 import com.anyaagent.app.ui.components.GlassTextField
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,9 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,9 +48,9 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 /**
- * Call-style live voice: glass frosted surface, teal glow avatar, smooth status
- * transitions. Same features — Mute, End call, text input, pending confirm — only
- * visuals changed to glass animation style.
+ * Live voice session — a focused call-style screen with the orb avatar, timer,
+ * live status capsule, recent transcript, pending confirmation, text fallback
+ * and Mute / End call controls. Same behaviour as before; Aurora visuals only.
  */
 @Composable
 fun LiveCallScreen(
@@ -78,24 +82,18 @@ fun LiveCallScreen(
     var draft by remember { mutableStateOf("") }
     val recent = messages.takeLast(4)
 
-    // Glass background gradient — deep dark to slightly lighter at bottom
-    val bgBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xFF050607),
-                Color(0xFF0A0C0E),
-                Color(0xFF050607)
-            ),
-            start = androidx.compose.ui.geometry.Offset(0f, 0f),
-            end = androidx.compose.ui.geometry.Offset(0f, 1400f)
-        )
+    val stageColor = when {
+        muted -> AnyaTextMuted
+        status == AnyaStatus.LISTENING -> AnyaMint
+        status == AnyaStatus.THINKING -> AnyaIris
+        status == AnyaStatus.ACTING -> AnyaEmber
+        status == AnyaStatus.SPEAKING -> AnyaEmberBright
+        status == AnyaStatus.ERROR -> AnyaError
+        else -> AnyaEmber
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgBrush)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnyaBackdrop(modifier = Modifier.fillMaxSize())
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -109,59 +107,65 @@ fun LiveCallScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(
                         text = "Live call",
                         style = MaterialTheme.typography.titleLarge,
-                        color = GlassText,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                        color = AnyaText,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (muted) "Mic muted" else "Anya is on the line",
                         style = MaterialTheme.typography.bodySmall,
-                        color = GlassMuted
+                        color = AnyaTextMuted
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = timer,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = GlassText,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                )
+                Box(
+                    modifier = Modifier
+                        .background(AnyaSurfaceRaised, RoundedCornerShape(50))
+                        .border(1.dp, AnyaLine, RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = timer,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = FontFamily.Monospace
+                        ),
+                        color = AnyaEmberBright,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
             AnyaAvatar(
                 status = if (muted) AnyaStatus.IDLE else status,
-                size = 140.dp,
+                size = 152.dp,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .graphicsLayer { alpha = if (muted) 0.6f else 1f }
+                    .graphicsLayer { alpha = if (muted) 0.55f else 1f }
             )
-            Spacer(Modifier.height(12.dp))
-            Text(
+            Spacer(Modifier.height(10.dp))
+
+            AnyaPillTag(
                 text = liveStatusText(status, muted),
-                style = MaterialTheme.typography.titleMedium,
-                color = GlassTeal40,
-                textAlign = TextAlign.Center,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                color = stageColor
             )
             if (caption.isNotBlank()) {
                 Text(
                     text = caption,
                     style = MaterialTheme.typography.bodySmall,
-                    color = GlassMuted,
+                    color = AnyaTextMuted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp)
+                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Latest lines — glass transcript bubbles, scrollable
+            // Latest lines — Aurora transcript bubbles anchored to the bottom.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -169,27 +173,35 @@ fun LiveCallScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
             ) {
                 recent.forEach { message ->
+                    val fromUser = message.fromUser
+                    val shape = if (fromUser) {
+                        RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+                    }
                     GlassSurface(
                         modifier = Modifier
                             .fillMaxWidth(if (message.fromUser) 0.85f else 0.9f)
                             .align(if (message.fromUser) Alignment.End else Alignment.Start),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = shape,
                         fillColor = when {
-                            message.fromUser -> GlassTeal40.copy(alpha = 0.14f)
-                            message.error -> Color(0xFFEF4444).copy(alpha = 0.14f)
-                            else -> GlassFill.copy(alpha = 0.45f)
+                            fromUser -> AnyaEmber.copy(alpha = 0.16f)
+                            message.error -> AnyaError.copy(alpha = 0.14f)
+                            else -> AnyaSurfaceRaised.copy(alpha = 0.86f)
                         },
                         borderColor = when {
-                            message.fromUser -> GlassBorderFocused.copy(alpha = 0.5f)
-                            message.error -> Color(0xFFEF4444).copy(alpha = 0.5f)
-                            else -> GlassBorder.copy(alpha = 0.3f)
+                            fromUser -> AnyaEmber.copy(alpha = 0.42f)
+                            message.error -> AnyaError.copy(alpha = 0.45f)
+                            else -> AnyaLine
                         }
                     ) {
                         Text(
                             text = message.text,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (message.error) Color(0xFFF87171) else GlassText,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            color = if (message.error) AnyaErrorBright else AnyaText,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -199,23 +211,24 @@ fun LiveCallScreen(
                 Spacer(Modifier.height(8.dp))
                 GlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    fillColor = GlassElevated,
-                    borderColor = GlassBorderFocused.copy(alpha = 0.6f)
+                    shape = RoundedCornerShape(18.dp),
+                    fillColor = AnyaSurfaceRaised,
+                    borderColor = AnyaEmber.copy(alpha = 0.40f)
                 ) {
-                    Column(Modifier.padding(12.dp)) {
+                    Column(Modifier.padding(14.dp)) {
                         Text(
                             text = "Next: ${pending!!.action.describe()}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = GlassText
+                            color = AnyaText
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             GlassTextButton(
                                 onClick = onCancelPending,
-                                label = { Text("Nahi", color = GlassMuted) }
+                                label = { Text("Nahi", color = AnyaTextMuted) }
                             )
                             GlassButton(
                                 onClick = onConfirm,
@@ -236,7 +249,7 @@ fun LiveCallScreen(
                 GlassTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    label = { Text("Type instead…", color = GlassPlaceholder) },
+                    label = { Text("Type instead…", color = AnyaTextFaint) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -244,7 +257,7 @@ fun LiveCallScreen(
                 GlassButton(
                     enabled = draft.isNotBlank(),
                     primary = true,
-                    heightDp = 44.dp,
+                    heightDp = 46.dp,
                     label = { Text("Send") },
                     onClick = {
                         val text = draft.trim()
@@ -270,7 +283,7 @@ fun LiveCallScreen(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
+                        .height(54.dp),
                     label = { Text(if (muted) "Unmute" else "Mute") }
                 )
                 GlassButton(
@@ -280,11 +293,13 @@ fun LiveCallScreen(
                         )
                         onEnd()
                     },
-                    primary = false,
+                    primary = true,
+                    containerColor = AnyaError,
+                    contentColor = AnyaOnError,
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp),
-                    label = { Text("End call", color = Color(0xFFF87171)) }
+                        .height(54.dp),
+                    label = { Text("End call") }
                 )
             }
         }

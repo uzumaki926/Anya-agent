@@ -14,26 +14,26 @@ import androidx.compose.animation.core.tween
  */
 
 object GlassMotion {
-    const val shortMs = 180   // chip toggle, ripple
-    const val mediumMs = 280  // card appear, panel slide
-    const val longMs = 420    // full-screen transition, tab cross-fade
+    const val shortMs = Motion.shortMs
+    const val mediumMs = Motion.mediumMs
+    const val longMs = Motion.longMs
     const val extraLongMs = 600 // avatar breathe, page entrance
 
     /** Glass ease — gentle deceleration, feels physical. */
-    val glassEase: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val glassEase: Easing = Motion.standard
 
     /** Glass spring — for pop-in effects (avatar pulse, button press). */
-    val glassSpring: Easing = FastOutSlowInEasing
+    val glassSpring: Easing = Motion.emphasized
 
     /** Short — small state changes. */
-    fun <T> short(): TweenSpec<T> = tween(shortMs, easing = glassEase)
+    fun <T> short(): TweenSpec<T> = Motion.short()
 
     /** Medium — a card or panel appearing. */
-    fun <T> medium(): TweenSpec<T> = tween(mediumMs, easing = glassEase)
+    fun <T> medium(): TweenSpec<T> = Motion.medium()
 
     /** Long — full-screen transition. */
-    fun <T> long(): TweenSpec<T> = tween(longMs, easing = LinearOutSlowInEasing)
+    fun <T> long(): TweenSpec<T> = Motion.long()
 
     /** Extra long — avatar breathe, slow pulse. */
-    fun <T> extraLong(): TweenSpec<T> = tween(extraLongMs, easing = glassEase)
+    fun <T> extraLong(): TweenSpec<T> = tween(extraLongMs, easing = Motion.standard)
 }

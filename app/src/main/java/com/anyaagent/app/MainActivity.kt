@@ -20,7 +20,31 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -42,6 +66,7 @@ import com.anyaagent.app.llm.ModelRouter
 import com.anyaagent.app.service.AgentForegroundService
 import com.anyaagent.app.service.OverlayService
 import com.anyaagent.app.service.ScreenAgentService
+import com.anyaagent.app.ui.AnyaMark
 import com.anyaagent.app.ui.HomeScreen
 import com.anyaagent.app.ui.LiveCallScreen
 import com.anyaagent.app.ui.OnboardingScreen
@@ -58,7 +83,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Android 15/16 enforce edge-to-edge (no opt-out on API 36). Draw edge to edge
         // and let Scaffold/insets keep controls clear of the status and gesture bars.
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         AppState.load()
         // Exported launcher activity: a raw EXTRA_START_LISTENING from another app
         // must not open the microphone. Only our Quick Settings tile has the nonce.
@@ -346,93 +374,171 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Phone: bottom NavigationBar. Wide window (tablet / foldable unfolded): a
-        // NavigationRail on the side, the same four destinations.
+        // Phone: a rounded bottom dock. Wide window (tablet / foldable): a side rail
+        // with the same four destinations and the Anya mark at the top.
         androidx.compose.foundation.layout.BoxWithConstraints(
-            modifier = androidx.compose.ui.Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize()
         ) {
             if (maxWidth >= 600.dp) {
                 androidx.compose.foundation.layout.Row(
-                    modifier = androidx.compose.ui.Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().background(AnyaInk)
                 ) {
-                    androidx.compose.material3.NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.75f)
+                    Surface(
+                        color = AnyaSurfaceRaised.copy(alpha = 0.94f),
+                        modifier = Modifier.width(92.dp).fillMaxHeight(),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
                     ) {
-                        tabs.forEach { (id, label, icon) ->
-                            androidx.compose.material3.NavigationRailItem(
-                                selected = tab == id && sub == null,
-                                onClick = { onTab(id) },
-                                icon = {
-                                    androidx.compose.material3.Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        tint = if (tab == id) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                label = {
-                                    androidx.compose.material3.Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (tab == id) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
-                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        androidx.compose.foundation.layout.Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AnyaMark(size = 30.dp)
+                            Spacer(Modifier.height(8.dp))
+                            tabs.forEach { (id, label, icon) ->
+                                AnyaRailItem(
+                                    icon = icon,
+                                    label = label,
+                                    selected = tab == id && sub == null,
+                                    onClick = { onTab(id) }
                                 )
-                            )
+                            }
                         }
                     }
                     androidx.compose.foundation.layout.Box(
-                        modifier = androidx.compose.ui.Modifier
+                        modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
                     ) { page() }
                 }
             } else {
                 androidx.compose.material3.Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = AnyaInk,
                     bottomBar = {
-                        androidx.compose.material3.NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                            color = AnyaSurfaceRaised,
+                            border = BorderStroke(1.dp, AnyaLine),
+                            shadowElevation = 18.dp,
                             tonalElevation = 0.dp
                         ) {
-                            tabs.forEach { (id, label, icon) ->
-                                NavigationBarItem(
-                                    selected = tab == id && sub == null,
-                                    onClick = { onTab(id) },
-                                    icon = {
-                                        androidx.compose.material3.Icon(
-                                            imageVector = icon,
-                                            contentDescription = label,
-                                            tint = if (tab == id) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    label = {
-                                        androidx.compose.material3.Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (tab == id) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                tabs.forEach { (id, label, icon) ->
+                                    AnyaDockItem(
+                                        icon = icon,
+                                        label = label,
+                                        selected = tab == id && sub == null,
+                                        onClick = { onTab(id) }
                                     )
-                                )
+                                }
                             }
                         }
                     }
                 ) { padding ->
                     androidx.compose.foundation.layout.Box(
-                        modifier = androidx.compose.ui.Modifier
+                        modifier = Modifier
                             .padding(padding)
                             .fillMaxSize()
                     ) { page() }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun RowScope.AnyaDockItem(
+        icon: ImageVector,
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp))
+                .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+                .padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .widthIn(min = 48.dp)
+                    .background(
+                        if (selected) AnyaEmber.copy(alpha = 0.18f) else Color.Transparent,
+                        RoundedCornerShape(50)
+                    )
+                    .border(
+                        1.dp,
+                        if (selected) AnyaEmber.copy(alpha = 0.5f) else Color.Transparent,
+                        RoundedCornerShape(50)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) AnyaEmber else AnyaTextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) AnyaEmberBright else AnyaTextMuted,
+                maxLines = 1
+            )
+        }
+    }
+
+    @Composable
+    private fun AnyaRailItem(
+        icon: ImageVector,
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .selectable(selected = selected, onClick = onClick, role = Role.Tab)
+                .background(
+                    if (selected) AnyaEmber.copy(alpha = 0.14f) else Color.Transparent,
+                    RoundedCornerShape(16.dp)
+                )
+                .padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) AnyaEmber else AnyaTextMuted,
+                modifier = Modifier.size(21.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) AnyaEmberBright else AnyaTextMuted,
+                maxLines = 1
+            )
         }
     }
 

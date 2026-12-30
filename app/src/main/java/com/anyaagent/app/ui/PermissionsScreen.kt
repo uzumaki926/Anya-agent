@@ -1,15 +1,17 @@
 package com.anyaagent.app.ui
 
-import com.anyaagent.app.ui.components.GlassTextButton
+import com.anyaagent.app.ui.components.AnyaBackdrop
+import com.anyaagent.app.ui.components.AnyaSectionLabel
 import com.anyaagent.app.ui.components.GlassSurface
+import com.anyaagent.app.ui.components.GlassTextButton
 import com.anyaagent.app.ui.theme.*
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,14 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,130 +95,154 @@ fun PermissionsScreen(onBack: () -> Unit) {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(LocalSpacing.current.md)
-    ) {
-        AnyaTopBar(title = "Permissions", onBack = onBack)
-        Spacer(Modifier.height(LocalSpacing.current.sm))
-
-        PermissionRow(
-            "Microphone",
-            "Voice commands. Anya hears you only while she is listening — the mic is off otherwise.",
-            granted(android.Manifest.permission.RECORD_AUDIO)
-        ) { ask(android.Manifest.permission.RECORD_AUDIO) }
-        if (sdk >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            PermissionRow(
-                "Notifications",
-                "Shows the running task's status, the Stop / Mic off buttons and the \"Did Anya do it right?\" question.",
-                granted(android.Manifest.permission.POST_NOTIFICATIONS)
-            ) { ask(android.Manifest.permission.POST_NOTIFICATIONS) }
-        }
-        PermissionRow(
-            "Contacts (name to number)",
-            "Turns a spoken name (\"Satyam ko call karo\") into a phone number, and a number into a name. Contacts are never sent anywhere.",
-            granted(android.Manifest.permission.READ_CONTACTS)
-        ) { ask(android.Manifest.permission.READ_CONTACTS) }
-        PermissionRow(
-            "Phone state + answer calls",
-            "Detects an incoming call, announces the caller and lets you answer or decline it from the notification.",
-            granted(android.Manifest.permission.READ_PHONE_STATE) &&
-                granted(android.Manifest.permission.ANSWER_PHONE_CALLS)
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnyaBackdrop(modifier = Modifier.fillMaxSize())
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(LocalSpacing.current.md)
         ) {
-            ask(
-                android.Manifest.permission.READ_PHONE_STATE,
-                android.Manifest.permission.ANSWER_PHONE_CALLS
-            )
-        }
-        PermissionRow(
-            "Call phone",
-            "Places the call when you say \"Satyam ko call karo\". Without it Anya only opens the dialer with the number filled in.",
-            granted(android.Manifest.permission.CALL_PHONE)
-        ) { ask(android.Manifest.permission.CALL_PHONE) }
-        PermissionRow(
-            "Call log (report)",
-            "Answers \"report\" — which calls came, were answered or missed. Read locally, never uploaded.",
-            granted(android.Manifest.permission.READ_CALL_LOG)
-        ) { ask(android.Manifest.permission.READ_CALL_LOG) }
-        PermissionRow(
-            "SMS (read)",
-            "Answers \"kya message aaya?\" — reads the SMS inbox locally. Anya never sends SMS herself.",
-            granted(android.Manifest.permission.READ_SMS)
-        ) { ask(android.Manifest.permission.READ_SMS) }
-        // Anya never sends SMS herself: she opens the SMS/WhatsApp compose screen,
-        // so SEND_SMS is deliberately not requested (not declared in the manifest).
-        PermissionRow(
-            "Photos and videos (share)",
-            "Lets Anya attach a photo or video when you ask her to share one.",
-            photoPerms.all { granted(it) }
-        ) { ask(*photoPerms) }
-        if (sdk >= android.os.Build.VERSION_CODES.S) {
-            PermissionRow(
-                "Bluetooth headset",
-                "Uses your Bluetooth headset's mic and speaker when connected; otherwise the phone's own.",
-                granted(android.Manifest.permission.BLUETOOTH_CONNECT)
-            ) { ask(android.Manifest.permission.BLUETOOTH_CONNECT) }
-        }
+            AnyaTopBar(title = "Permissions", onBack = onBack)
+            Spacer(Modifier.height(LocalSpacing.current.sm))
 
-        Spacer(Modifier.height(LocalSpacing.current.sm))
-        Text("Special access", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-        TextButton(onClick = { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
-            Text("Screen Control (accessibility service)")
-        }
-        TextButton(onClick = { open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }) {
-            Text("Notification access")
-        }
-        TextButton(onClick = {
-            if (roleManager != null) {
-                runCatching {
-                    roleLauncher.launch(roleManager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING))
+            PermissionRow(
+                "Microphone",
+                "Voice commands. Anya hears you only while she is listening — the mic is off otherwise.",
+                granted(android.Manifest.permission.RECORD_AUDIO)
+            ) { ask(android.Manifest.permission.RECORD_AUDIO) }
+            if (sdk >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                PermissionRow(
+                    "Notifications",
+                    "Shows the running task's status, the Stop / Mic off buttons and the \"Did Anya do it right?\" question.",
+                    granted(android.Manifest.permission.POST_NOTIFICATIONS)
+                ) { ask(android.Manifest.permission.POST_NOTIFICATIONS) }
+            }
+            PermissionRow(
+                "Contacts (name to number)",
+                "Turns a spoken name (\"Satyam ko call karo\") into a phone number, and a number into a name. Contacts are never sent anywhere.",
+                granted(android.Manifest.permission.READ_CONTACTS)
+            ) { ask(android.Manifest.permission.READ_CONTACTS) }
+            PermissionRow(
+                "Phone state + answer calls",
+                "Detects an incoming call, announces the caller and lets you answer or decline it from the notification.",
+                granted(android.Manifest.permission.READ_PHONE_STATE) &&
+                    granted(android.Manifest.permission.ANSWER_PHONE_CALLS)
+            ) {
+                ask(
+                    android.Manifest.permission.READ_PHONE_STATE,
+                    android.Manifest.permission.ANSWER_PHONE_CALLS
+                )
+            }
+            PermissionRow(
+                "Call phone",
+                "Places the call when you say \"Satyam ko call karo\". Without it Anya only opens the dialer with the number filled in.",
+                granted(android.Manifest.permission.CALL_PHONE)
+            ) { ask(android.Manifest.permission.CALL_PHONE) }
+            PermissionRow(
+                "Call log (report)",
+                "Answers \"report\" — which calls came, were answered or missed. Read locally, never uploaded.",
+                granted(android.Manifest.permission.READ_CALL_LOG)
+            ) { ask(android.Manifest.permission.READ_CALL_LOG) }
+            PermissionRow(
+                "SMS (read)",
+                "Answers \"kya message aaya?\" — reads the SMS inbox locally. Anya never sends SMS herself.",
+                granted(android.Manifest.permission.READ_SMS)
+            ) { ask(android.Manifest.permission.READ_SMS) }
+            // Anya never sends SMS herself: she opens the SMS/WhatsApp compose screen,
+            // so SEND_SMS is deliberately not requested (not declared in the manifest).
+            PermissionRow(
+                "Photos and videos (share)",
+                "Lets Anya attach a photo or video when you ask her to share one.",
+                photoPerms.all { granted(it) }
+            ) { ask(*photoPerms) }
+            if (sdk >= android.os.Build.VERSION_CODES.S) {
+                PermissionRow(
+                    "Bluetooth headset",
+                    "Uses your Bluetooth headset's mic and speaker when connected; otherwise the phone's own.",
+                    granted(android.Manifest.permission.BLUETOOTH_CONNECT)
+                ) { ask(android.Manifest.permission.BLUETOOTH_CONNECT) }
+            }
+
+            Spacer(Modifier.height(LocalSpacing.current.md))
+            AnyaSectionLabel("Special access")
+            Spacer(Modifier.height(LocalSpacing.current.xs))
+            GlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                fillColor = AnyaSurface,
+                borderColor = AnyaLine
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = LocalSpacing.current.sm, vertical = LocalSpacing.current.xs)) {
+                    GlassTextButton(
+                        onClick = { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+                        label = { Text("Screen Control (accessibility service)") }
+                    )
+                    GlassTextButton(
+                        onClick = { open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+                        label = { Text("Notification access") }
+                    )
+                    GlassTextButton(
+                        onClick = {
+                            if (roleManager != null) {
+                                runCatching {
+                                    roleLauncher.launch(
+                                        roleManager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_CALL_SCREENING)
+                                    )
+                                }
+                            }
+                        },
+                        label = { Text(if (callAssistantOn) "Call assistant: on" else "Call assistant (default call screening app)") }
+                    )
+                    Text(
+                        text = "Call assistant on: Anya sees who is calling and can take a command during the call (speaker on, so the mic hears the call).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AnyaTextMuted,
+                        modifier = Modifier.padding(horizontal = LocalSpacing.current.xs, vertical = LocalSpacing.current.xs)
+                    )
+                    GlassTextButton(
+                        onClick = {
+                            val appUri = Uri.parse("package:" + ctx.packageName)
+                            val targeted = runCatching {
+                                ctx.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, appUri)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }.isSuccess
+                            if (!targeted) open(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                        },
+                        label = { Text("Display over other apps (floating bubble)") }
+                    )
+                    GlassTextButton(
+                        onClick = { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) },
+                        label = { Text("Battery optimisation") }
+                    )
+                    // Background keep-alive: the steps and the settings page match this phone's brand.
+                    val oem = com.anyaagent.app.core.OemBattery.guide(ctx)
+                    GlassTextButton(
+                        onClick = { com.anyaagent.app.core.OemBattery.open(ctx) },
+                        label = { Text("Background settings for ${oem.brand}") }
+                    )
+                    Spacer(Modifier.height(LocalSpacing.current.xs))
+                    Text(
+                        oem.steps.joinToString("\n") { "• $it" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AnyaTextMuted,
+                        modifier = Modifier.padding(horizontal = LocalSpacing.current.xs)
+                    )
                 }
             }
-        }) {
-            Text(if (callAssistantOn) "Call assistant: on" else "Call assistant (default call screening app)")
+            Spacer(Modifier.height(LocalSpacing.current.sm))
+            Text(
+                "Android 12–16: keep 'Display over other apps' ON if you use the floating bubble or " +
+                    "want Anya to open apps while she is in the background. Android restricts starting " +
+                    "foreground services and activities from the background; voice input also " +
+                    "needs the microphone allowed while in use.",
+                style = MaterialTheme.typography.labelSmall,
+                color = AnyaTextFaint,
+                modifier = Modifier.padding(bottom = LocalSpacing.current.lg)
+            )
         }
-        Text(
-            text = "Call assistant on: Anya sees who is calling and can take a command during the call (speaker on, so the mic hears the call).",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        TextButton(onClick = {
-            val appUri = Uri.parse("package:" + ctx.packageName)
-            val targeted = runCatching {
-                ctx.startActivity(
-                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, appUri)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }.isSuccess
-            if (!targeted) open(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-        }) {
-            Text("Display over other apps (floating bubble)")
-        }
-        TextButton(onClick = { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }) {
-            Text("Battery optimisation")
-        }
-        // Background keep-alive: the steps and the settings page match this phone's brand.
-        val oem = com.anyaagent.app.core.OemBattery.guide(ctx)
-        TextButton(onClick = { com.anyaagent.app.core.OemBattery.open(ctx) }) {
-            Text("Background settings for ${oem.brand}")
-        }
-        Spacer(Modifier.height(LocalSpacing.current.xs))
-        Text(
-            oem.steps.joinToString("\n") { "• $it" },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(LocalSpacing.current.sm))
-        Text(
-            "Android 12–16: keep 'Display over other apps' ON if you use the floating bubble or " +
-                "want Anya to open apps while she is in the background. Android restricts starting " +
-                "foreground services and activities from the background; voice input also " +
-                "needs the microphone allowed while in use.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -230,10 +252,9 @@ private fun PermissionRow(label: String, why: String, granted: Boolean, onAsk: (
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
-        shape = MaterialTheme.shapes.medium,
-        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
-        borderColor = if (granted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        shape = RoundedCornerShape(16.dp),
+        fillColor = AnyaSurface,
+        borderColor = if (granted) AnyaMint.copy(alpha = 0.32f) else AnyaLine
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -244,17 +265,24 @@ private fun PermissionRow(label: String, why: String, granted: Boolean, onAsk: (
             Text(
                 if (granted) "✓" else "○",
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (granted) AnyaMint else AnyaTextFaint,
                 modifier = Modifier.padding(end = LocalSpacing.current.sm)
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(label, color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyMedium)
-                Text(why, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    label,
+                    color = AnyaText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    why,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AnyaTextMuted
+                )
                 Text(
                     if (granted) "Granted" else "Not granted",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (granted) AnyaMint else AnyaTextFaint
                 )
             }
             if (!granted) {

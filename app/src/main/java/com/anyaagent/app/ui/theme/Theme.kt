@@ -5,9 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
 /**
- * Anya Glass Theme — dark only, frosted glass surfaces with teal glow.
- * Brand seed #00D2A0 (teal). Every surface is translucent with a 1px hairline border.
- * All existing features unchanged — only visuals.
+ * Anya Aurora Theme — a matte nocturnal interface with warm ember, iris and
+ * mint accents. Features and behaviour are unchanged; only the visual system.
  */
 @Composable
 fun AnyaTheme(content: @Composable () -> Unit) {

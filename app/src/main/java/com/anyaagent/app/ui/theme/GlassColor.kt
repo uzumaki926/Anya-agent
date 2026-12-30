@@ -3,86 +3,126 @@ package com.anyaagent.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * Anya Glass — translucent surfaces, soft teal glow, deep dark background.
- * Brand seed stays #00D2A0 (teal). Every surface is a frosted glass layer:
- * low alpha fill + a 1px hairline border + subtle glow. No feature changes,
- * only visuals.
+ * Anya "Aurora" palette.
+ *
+ * Deep aubergine-ink surfaces with a warm ember primary, iris secondary and mint
+ * signal accent. Text and accent pairs are chosen for WCAG AA contrast on every
+ * surface. The old `Glass*` names are kept as aliases so existing screens keep
+ * compiling while the visual system moves to the new roles.
  */
 
-// Glass seed — teal #00D2A0
-internal val GlassTeal20 = Color(0xFF004A3A)
-internal val GlassTeal30 = Color(0xFF007A5E)
-internal val GlassTeal40 = Color(0xFF00D2A0)
-internal val GlassTeal50 = Color(0xFF4FFFBF)
-internal val GlassTeal60 = Color(0xFF80FFD4)
+// Base inks and surfaces
+val AnyaInk = Color(0xFF080610)
+val AnyaInkSoft = Color(0xFF0E0B19)
+val AnyaSurface = Color(0xFF141020)
+val AnyaSurfaceRaised = Color(0xFF1B1630)
+val AnyaSurfaceHigh = Color(0xFF272042)
 
-// Glass secondary — soft violet (complementary, not copied from old theme)
-internal val GlassViolet20 = Color(0xFF2A1B4A)
-internal val GlassViolet30 = Color(0xFF4A2B8A)
-internal val GlassViolet40 = Color(0xFF8B5CF6)
-internal val GlassViolet50 = Color(0xFFC084FC)
+// Lines and borders
+val AnyaLine = Color(0x24FFFFFF)
+val AnyaLineStrong = Color(0x3DFFFFFF)
 
-// Glass neutral — deep dark
-internal val GlassNeutral1 = Color(0xFF050607)   // deepest background
-internal val GlassNeutral2 = Color(0xFF0A0C0E)   // surface dim
-internal val GlassNeutral3 = Color(0xFF0F1316)   // glass base fill
-internal val GlassNeutral4 = Color(0xFF171D20)   // glass elevated
-internal val GlassNeutral5 = Color(0xFF212A2E)   // glass highest
-internal val GlassNeutral90 = Color(0xFFCBD5E1)  // on-surface text
-internal val GlassNeutral95 = Color(0xFFE2E8F0)  // bright text
-internal val GlassNeutral100 = Color(0xFFFFFFFF) // pure white
+// Text
+val AnyaText = Color(0xFFF6F3FC)
+val AnyaTextMuted = Color(0xFFB6B0CB)
+val AnyaTextFaint = Color(0xFF8D87A3)
 
-// Glass borders — hairline, slightly lighter than surface
-internal val GlassBorderLight = Color(0x33FFFFFF) // 20% white
-internal val GlassBorderStrong = Color(0x4DFFFFFF) // 30% white
-internal val GlassBorderTeal = Color(0x6600D2A0)  // 40% teal
+// Primary — warm ember
+val AnyaEmber = Color(0xFFFF8F5E)
+val AnyaEmberBright = Color(0xFFFFB18B)
+val AnyaEmberDeep = Color(0xFF3B1A0B)
+val AnyaOnEmber = Color(0xFF200B02)
 
-// Glass error — soft red
-internal val GlassError40 = Color(0xFFEF4444)
-internal val GlassError50 = Color(0xFFF87171)
+// Secondary — iris
+val AnyaIris = Color(0xFFBDA5FF)
+val AnyaIrisBright = Color(0xFFD9CCFF)
+val AnyaIrisDeep = Color(0xFF2A1E55)
+val AnyaOnIris = Color(0xFF160E33)
 
-// Glass success — soft green
-internal val GlassSuccess40 = Color(0xFF22C55E)
-internal val GlassSuccess50 = Color(0xFF4ADE80)
+// Tertiary / success — mint
+val AnyaMint = Color(0xFF6BE8C8)
+val AnyaMintDeep = Color(0xFF0C332B)
+val AnyaOnMint = Color(0xFF04231C)
+val AnyaSuccess = Color(0xFF5FE3A1)
 
-/** Glass surface fill — translucent dark, lets background bleed through. */
-val GlassFill = Color(0xFF0F1316).copy(alpha = 0.6f)
+// Status
+val AnyaWarning = Color(0xFFFFC566)
+val AnyaError = Color(0xFFFF7A88)
+val AnyaErrorBright = Color(0xFFFFA0AA)
+val AnyaErrorDeep = Color(0xFF451019)
+val AnyaOnError = Color(0xFF2A060B)
 
-/** Glass surface border — 1px hairline. */
-val GlassBorder = GlassBorderLight
+// ---------------------------------------------------------------------------
+// Legacy aliases (used by older code paths and shared components)
+// ---------------------------------------------------------------------------
 
-/** Glass surface border when focused / active. */
-val GlassBorderFocused = GlassBorderTeal
+internal val GlassTeal20 = AnyaEmberDeep
+internal val GlassTeal30 = Color(0xFF7A3A1E)
+internal val GlassTeal40 = AnyaEmber
+internal val GlassTeal50 = AnyaEmberBright
+internal val GlassTeal60 = Color(0xFFFFD0BA)
 
-/** Glass surface shadow — soft glow behind. */
-val GlassShadow = Color(0xFF000000).copy(alpha = 0.4f)
+internal val GlassViolet20 = AnyaIrisDeep
+internal val GlassViolet30 = Color(0xFF49368A)
+internal val GlassViolet40 = AnyaIris
+internal val GlassViolet50 = AnyaIrisBright
 
-/** Glass accent glow — teal radial gradient center. */
-val GlassGlow = GlassTeal40.copy(alpha = 0.15f)
+internal val GlassNeutral1 = AnyaInk
+internal val GlassNeutral2 = AnyaInkSoft
+internal val GlassNeutral3 = AnyaSurface
+internal val GlassNeutral4 = AnyaSurfaceRaised
+internal val GlassNeutral5 = AnyaSurfaceHigh
+internal val GlassNeutral90 = AnyaTextMuted
+internal val GlassNeutral95 = AnyaText
+internal val GlassNeutral100 = Color(0xFFFFFFFF)
 
-/** Glass text — near white, high contrast on dark glass. */
-val GlassText = GlassNeutral95
+internal val GlassBorderLight = AnyaLine
+internal val GlassBorderStrong = AnyaLineStrong
+internal val GlassBorderTeal = AnyaEmber.copy(alpha = 0.45f)
 
-/** Glass muted text. */
-val GlassMuted = GlassNeutral90.copy(alpha = 0.7f)
+internal val GlassError40 = AnyaError
+internal val GlassError50 = AnyaErrorBright
+internal val GlassSuccess40 = AnyaSuccess
+internal val GlassSuccess50 = AnyaMint
 
-/** Glass input placeholder. */
-val GlassPlaceholder = GlassNeutral90.copy(alpha = 0.45f)
+/** Surface fill used by shared cards. */
+val GlassFill = AnyaSurfaceRaised
 
-/** Glass primary button fill. */
-val GlassPrimary = GlassTeal40
+/** Default hairline border. */
+val GlassBorder = AnyaLine
 
-/** Glass primary button text. */
-val GlassOnPrimary = Color(0xFF000000)
+/** Border for focused / active surfaces. */
+val GlassBorderFocused = AnyaEmber.copy(alpha = 0.65f)
 
-/** Glass error text. */
-val GlassError = GlassError40
+/** Soft shadow behind floating panels. */
+val GlassShadow = Color(0x80000000)
 
-/** Glass success text. */
-val GlassSuccess = GlassSuccess40
+/** Warm radial glow behind the avatar. */
+val GlassGlow = AnyaEmber.copy(alpha = 0.16f)
 
-/** Glass scrim — for modal overlays. */
-val GlassScrim = Color(0xFF000000).copy(alpha = 0.45f)
+/** Primary readable text. */
+val GlassText = AnyaText
 
-/** Glass surface elevated — slightly lighter fill for cards that float. */
-val GlassElevated = Color(0xFF171D20).copy(alpha = 0.55f)
+/** Secondary readable text. */
+val GlassMuted = AnyaTextMuted
+
+/** Placeholder / hint text. */
+val GlassPlaceholder = AnyaTextFaint
+
+/** Primary action fill. */
+val GlassPrimary = AnyaEmber
+
+/** Text on primary action fill. */
+val GlassOnPrimary = AnyaOnEmber
+
+/** Error text. */
+val GlassError = AnyaError
+
+/** Success text. */
+val GlassSuccess = AnyaSuccess
+
+/** Modal scrim. */
+val GlassScrim = Color(0xB3000000)
+
+/** Slightly raised card fill. */
+val GlassElevated = AnyaSurfaceRaised

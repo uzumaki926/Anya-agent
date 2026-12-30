@@ -1,8 +1,9 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.AnyaBackdrop
+import com.anyaagent.app.ui.components.AnyaSectionLabel
 import com.anyaagent.app.ui.components.GlassButton
 import com.anyaagent.app.ui.components.GlassChip
-import com.anyaagent.app.ui.components.GlassCard
 import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.components.GlassTextButton
 import com.anyaagent.app.ui.theme.*
@@ -12,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,18 +24,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,9 +48,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.LinearGradient
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,7 +79,8 @@ fun HomeScreen(
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     if (feedback != null) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
+            containerColor = AnyaSurfaceRaised,
             onDismissRequest = {
                 AppState.clearFeedback()
                 askWhy = false
@@ -92,7 +99,7 @@ fun HomeScreen(
                             "Samajh nahi aaya",
                             "Aadha kaam hua"
                         ).forEach { reason ->
-                            androidx.compose.material3.TextButton(onClick = {
+                            TextButton(onClick = {
                                 recipes.save(feedback!!.goal, feedback!!.actions, ok = false, note = reason, plan = feedback!!.plan)
                                 AppState.clearFeedback()
                                 askWhy = false
@@ -103,14 +110,14 @@ fun HomeScreen(
             },
             confirmButton = {
                 if (!askWhy) {
-                    androidx.compose.material3.TextButton(onClick = {
+                    TextButton(onClick = {
                         recipes.save(feedback!!.goal, feedback!!.actions, ok = true, plan = feedback!!.plan)
                         AppState.clearFeedback()
                     }) { Text("Yes") }
                 }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                TextButton(onClick = {
                     if (!askWhy) {
                         askWhy = true
                     } else {
@@ -133,225 +140,244 @@ fun HomeScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF050607),
-                        Color(0xFF0A0C0E),
-                        Color(0xFF050607)
-                    ),
-                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                    end = androidx.compose.ui.geometry.Offset(0f, 1400f)
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnyaBackdrop(modifier = Modifier.fillMaxSize())
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+        ) {
+            AnyaTopBar(title = "Anya", subtitle = statusWord(status))
+            if (status == AnyaStatus.THINKING || status == AnyaStatus.ACTING) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = LocalSpacing.current.md)
+                        .clip(RoundedCornerShape(50)),
+                    color = AnyaEmber,
+                    trackColor = AnyaSurfaceHigh
                 )
+            }
+
+            if (!online) {
+                GlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = LocalSpacing.current.md, vertical = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    fillColor = AnyaErrorDeep,
+                    borderColor = AnyaError.copy(alpha = 0.45f)
+                ) {
+                    Text(
+                        text = "Internet band hai — Anya tab tak jawab nahi de sakti.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AnyaErrorBright,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // Short screens get a smaller avatar so the chat still has room.
+            val shortScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 640
+            AnyaAvatar(
+                status = status,
+                size = if (shortScreen) Dimens.avatarSmall else Dimens.avatarLarge,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 2.dp)
             )
-            .imePadding()
-    ) {
-        AnyaTopBar(title = "Anya", subtitle = statusWord(status))
-        if (status == AnyaStatus.THINKING || status == AnyaStatus.ACTING) {
-            androidx.compose.material3.LinearProgressIndicator(
+
+            Text(
+                text = caption.ifBlank { statusHint(status) },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (status == AnyaStatus.ERROR) AnyaError else AnyaTextMuted,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = LocalSpacing.current.md),
-                color = MaterialTheme.colorScheme.primary
+                    .padding(horizontal = LocalSpacing.current.md, vertical = 2.dp)
             )
-        }
 
-        if (!online) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        GlassSurface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            fillColor = AnyaSurfaceRaised.copy(alpha = 0.72f),
+                            borderColor = AnyaLine
+                        ) {
+                            Column(Modifier.padding(18.dp)) {
+                                AnyaSectionLabel("Try saying")
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Speak or type — for example \"Open WhatsApp and message Riya that I am 10 minutes late\".",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AnyaTextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+                items(messages) { message -> MessageBubble(message) }
+            }
+
+            if (pending != null) {
+                GlassSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = if (animationsEnabled(ctx)) Motion.medium()
+                            else androidx.compose.animation.core.tween(0)
+                        )
+                        .padding(horizontal = LocalSpacing.current.md, vertical = 4.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    fillColor = AnyaSurfaceRaised,
+                    borderColor = AnyaEmber.copy(alpha = 0.40f)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Next step: ${pending!!.action.describe()}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AnyaText
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassTextButton(
+                                onClick = onCancelPending,
+                                label = { Text("Nahi", color = AnyaTextMuted) }
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            GlassButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    onConfirm()
+                                },
+                                primary = true,
+                                heightDp = 42.dp,
+                                label = { Text("Yes, go ahead") }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick commands — one tap sends the command the router already knows.
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(Presets.all) { preset ->
+                    GlassChip(
+                        selected = false,
+                        onClick = { onSend(preset.command) },
+                        label = { Text(preset.label, style = MaterialTheme.typography.labelLarge) }
+                    )
+                }
+            }
+
+            // Input dock — one cohesive capsule holding the field and the three actions.
             GlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = LocalSpacing.current.md),
-                shape = MaterialTheme.shapes.medium,
-                fillColor = Color(0xFFEF4444).copy(alpha = 0.15f),
-                borderColor = Color(0xFFEF4444).copy(alpha = 0.4f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(26.dp),
+                fillColor = AnyaSurfaceRaised,
+                borderColor = AnyaLineStrong
             ) {
-                Text(
-                    text = "Internet band hai — Anya tab tak jawab nahi de sakti.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFF87171),
-                    modifier = Modifier.padding(LocalSpacing.current.sm)
-                )
-            }
-        }
-
-        // Short screens get a smaller avatar so the chat still has room.
-        val shortScreen = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 640
-        AnyaAvatar(
-            status = status,
-            size = if (shortScreen) Dimens.avatarSmall else Dimens.avatarLarge,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(top = LocalSpacing.current.xs)
-        )
-
-        Text(
-            text = caption.ifBlank { statusHint(status) },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (status == AnyaStatus.ERROR) Color(0xFFF87171) else GlassMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)
-        )
-
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = LocalSpacing.current.md),
-            verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
-        ) {
-            if (messages.isEmpty()) {
-                item {
-                    GlassSurface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        fillColor = GlassFill.copy(alpha = 0.3f),
-                        borderEnabled = false
-                    ) {
-                        Text(
-                            text = "Speak or type — for example \"Open WhatsApp and message Riya that I am 10 minutes late\".",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = GlassMuted,
-                            modifier = Modifier.padding(top = LocalSpacing.current.md)
-                        )
-                    }
-                }
-            }
-            items(messages) { message -> MessageBubble(message) }
-        }
-
-        if (pending != null) {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(animationSpec = if (animationsEnabled(ctx)) GlassMotion.medium() else androidx.compose.animation.core.tween(0))
-                    .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)
-            ) {
-                Column(Modifier.padding(LocalSpacing.current.sm)) {
-                    Text(
-                        text = "Next step: ${pending!!.action.describe()}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = GlassText
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Ask Anya…", color = AnyaTextFaint) },
+                        shape = RoundedCornerShape(20.dp),
+                        maxLines = 4,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            cursorColor = AnyaEmber,
+                            focusedTextColor = AnyaText,
+                            unfocusedTextColor = AnyaText,
+                            focusedPlaceholderColor = AnyaTextFaint,
+                            unfocusedPlaceholderColor = AnyaTextFaint
+                        ),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = AnyaText)
                     )
-                    Row(
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onListen,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = LocalSpacing.current.sm),
-                        horizontalArrangement = Arrangement.End
+                            .size(44.dp)
+                            .background(AnyaSurfaceHigh, CircleShape)
+                            .border(1.dp, AnyaLine, CircleShape)
                     ) {
-                        GlassTextButton(
-                            onClick = onCancelPending,
-                            label = { Text("Nahi", color = GlassMuted) }
+                        Icon(
+                            painter = painterResource(com.anyaagent.app.R.drawable.ic_mic),
+                            contentDescription = "Speak",
+                            tint = AnyaEmber,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(LocalSpacing.current.sm))
-                        GlassButton(
-                            onClick = {
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = onLiveCall,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(AnyaIrisDeep.copy(alpha = 0.72f), CircleShape)
+                            .border(1.dp, AnyaIris.copy(alpha = 0.35f), CircleShape)
+                    ) {
+                        Icon(
+                            painter = painterResource(com.anyaagent.app.R.drawable.ic_call),
+                            contentDescription = "Live call",
+                            tint = AnyaIris,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            val text = input.trim()
+                            if (text.isNotEmpty()) {
                                 haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                onConfirm()
-                            },
-                            primary = true,
-                            label = { Text("Yes, go ahead") }
+                                input = ""
+                                onSend(text)
+                            }
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(AnyaEmber, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Send,
+                            contentDescription = "Send",
+                            tint = AnyaOnEmber,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-            }
-        }
-
-        // Quick commands — one tap sends the command the router already knows.
-        androidx.compose.foundation.lazy.LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                horizontal = LocalSpacing.current.sm
-            ),
-            horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
-        ) {
-            items(Presets.all) { preset ->
-                GlassChip(
-                    selected = false,
-                    onClick = { onSend(preset.command) },
-                    label = { Text(preset.label, style = MaterialTheme.typography.labelLarge) }
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(LocalSpacing.current.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Ask Anya…", color = GlassPlaceholder) },
-                shape = MaterialTheme.shapes.extraLarge,
-                maxLines = 4,
-                colors = androidx.compose.material3.TextFieldDefaults.colors(
-                    focusedContainerColor = GlassFill.copy(alpha = 0.6f),
-                    unfocusedContainerColor = GlassFill.copy(alpha = 0.45f),
-                    focusedIndicatorColor = GlassBorderFocused,
-                    unfocusedIndicatorColor = GlassBorder,
-                    cursorColor = GlassTeal40
-                ),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = GlassText)
-            )
-            Spacer(Modifier.width(LocalSpacing.current.sm))
-            IconButton(
-                onClick = onListen,
-                modifier = Modifier
-                    .size(Dimens.touchTarget)
-                    .background(GlassFill.copy(alpha = 0.6f), MaterialTheme.shapes.extraLarge)
-                    .border(1.dp, GlassBorder, MaterialTheme.shapes.extraLarge)
-            ) {
-                Icon(
-                    painter = androidx.compose.ui.res.painterResource(
-                        com.anyaagent.app.R.drawable.ic_mic
-                    ),
-                    contentDescription = "Speak",
-                    tint = GlassTeal40
-                )
-            }
-            Spacer(Modifier.width(LocalSpacing.current.xs))
-            IconButton(
-                onClick = onLiveCall,
-                modifier = Modifier
-                    .size(Dimens.touchTarget)
-                    .background(GlassFill.copy(alpha = 0.6f), MaterialTheme.shapes.extraLarge)
-                    .border(1.dp, GlassBorder, MaterialTheme.shapes.extraLarge)
-            ) {
-                Icon(
-                    painter = androidx.compose.ui.res.painterResource(
-                        com.anyaagent.app.R.drawable.ic_call
-                    ),
-                    contentDescription = "Live call",
-                    tint = GlassViolet40
-                )
-            }
-            Spacer(Modifier.width(LocalSpacing.current.xs))
-            IconButton(
-                onClick = {
-                    val text = input.trim()
-                    if (text.isNotEmpty()) {
-                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        input = ""
-                        onSend(text)
-                    }
-                },
-                modifier = Modifier
-                    .size(Dimens.touchTarget)
-                    .background(GlassTeal40, MaterialTheme.shapes.extraLarge)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Send,
-                    contentDescription = "Send",
-                    tint = Color(0xFF000000)
-                )
             }
         }
     }
@@ -364,26 +390,34 @@ private fun MessageBubble(message: ChatMessage) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start
     ) {
+        val shape = if (fromUser) {
+            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
+        } else {
+            RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
+        }
         GlassSurface(
             modifier = Modifier.fillMaxWidth(0.88f),
-            shape = MaterialTheme.shapes.large,
+            shape = shape,
             fillColor = when {
-                fromUser -> GlassTeal40.copy(alpha = 0.12f)
-                message.error -> Color(0xFFEF4444).copy(alpha = 0.12f)
-                else -> GlassFill.copy(alpha = 0.5f)
+                fromUser -> AnyaEmber.copy(alpha = 0.16f)
+                message.error -> AnyaError.copy(alpha = 0.14f)
+                else -> AnyaSurfaceRaised.copy(alpha = 0.88f)
             },
             borderColor = when {
-                fromUser -> GlassBorderFocused.copy(alpha = 0.5f)
-                message.error -> Color(0xFFEF4444).copy(alpha = 0.5f)
-                else -> GlassBorder.copy(alpha = 0.3f)
+                fromUser -> AnyaEmber.copy(alpha = 0.42f)
+                message.error -> AnyaError.copy(alpha = 0.45f)
+                else -> AnyaLine
             },
             borderEnabled = true
         ) {
-            Box(Modifier.padding(horizontal = LocalSpacing.current.sm, vertical = LocalSpacing.current.sm)) {
+            Box(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (message.error) Color(0xFFF87171) else GlassText
+                    color = if (message.error) AnyaErrorBright else AnyaText
                 )
             }
         }

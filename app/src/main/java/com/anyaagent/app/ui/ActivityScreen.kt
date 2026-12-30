@@ -1,9 +1,12 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.AnyaBackdrop
+import com.anyaagent.app.ui.components.AnyaPillTag
 import com.anyaagent.app.ui.components.GlassSurface
 import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,8 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,8 +31,7 @@ import com.anyaagent.app.service.RecentEvents
 import com.anyaagent.app.service.RecentNotifications
 
 /**
- * What Anya saw today: calls, messages and notifications. Improved card layout,
- * clearer status colors, better spacing — same data, same features.
+ * What Anya saw today: calls, messages and notifications. Same data, same features.
  */
 @Composable
 fun ActivityScreen(tick: Int) {
@@ -38,48 +39,50 @@ fun ActivityScreen(tick: Int) {
     val events = remember(tick) { RecentEvents.all().sortedByDescending { it.at } }
     val notes = remember(tick) { RecentNotifications.all() }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = LocalSpacing.current.md),
-        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
-    ) {
-        item {
-            AnyaTopBar(
-                title = "Activity",
-                subtitle = "Calls, messages and notifications Anya saw. Stays on this phone."
-            )
-        }
-
-        if (events.isEmpty()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnyaBackdrop(modifier = Modifier.fillMaxSize())
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = LocalSpacing.current.md),
+            verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.sm)
+        ) {
             item {
-                EmptyState(
-                    title = "No calls or messages yet",
-                    body = "When someone calls or a message arrives, it will be listed here."
+                AnyaTopBar(
+                    title = "Activity",
+                    subtitle = "Calls, messages and notifications Anya saw. Stays on this phone."
                 )
             }
-        } else {
-            item { SectionLabel("Calls and messages") }
-            items(events) { event -> EventCard(event) }
-        }
 
-        if (notes.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(LocalSpacing.current.md))
-                Text(
-                    "Recent notifications",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
-                )
+            if (events.isEmpty()) {
+                item {
+                    EmptyState(
+                        title = "No calls or messages yet",
+                        body = "When someone calls or a message arrives, it will be listed here."
+                    )
+                }
+            } else {
+                item { SectionLabel("Calls and messages") }
+                items(events) { event -> EventCard(event) }
             }
-            items(notes) { note ->
-                NotificationCard(note)
-            }
-        }
 
-        item { Spacer(Modifier.height(LocalSpacing.current.md)) }
+            if (notes.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(LocalSpacing.current.md))
+                    Text(
+                        "Recent notifications",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AnyaText,
+                        modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
+                    )
+                }
+                items(notes) { note ->
+                    NotificationCard(note)
+                }
+            }
+
+            item { Spacer(Modifier.height(LocalSpacing.current.md)) }
+        }
     }
 }
 
@@ -88,7 +91,7 @@ private fun SectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = AnyaText,
         modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
     )
 }
@@ -105,33 +108,38 @@ private fun EventCard(event: RecentEvents.Event) {
         else -> ""
     }
     val accent = when (event.outcome) {
-        "missed", "declined" -> MaterialTheme.colorScheme.error
-        "answered" -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        "missed", "declined" -> AnyaError
+        "answered" -> AnyaMint
+        else -> AnyaIris
     }
 
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        shape = RoundedCornerShape(16.dp),
+        fillColor = AnyaSurface,
+        borderColor = AnyaLine
     ) {
         Row(
-            modifier = Modifier.padding(LocalSpacing.current.sm),
+            modifier = Modifier.fillMaxWidth().padding(LocalSpacing.current.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (isCall) "CALL" else "MSG",
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-            )
+            Box(
+                modifier = Modifier
+                    .background(accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (isCall) "CALL" else "MSG",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent
+                )
+            }
             Spacer(Modifier.width(LocalSpacing.current.sm))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = event.who.ifBlank { "Unknown" },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = AnyaText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -139,7 +147,7 @@ private fun EventCard(event: RecentEvents.Event) {
                     Text(
                         text = event.text,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = AnyaTextMuted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -148,7 +156,7 @@ private fun EventCard(event: RecentEvents.Event) {
             Text(
                 text = (if (outcome.isNotBlank()) "$outcome · " else "") + ago(event.at),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = AnyaTextFaint
             )
         }
     }
@@ -158,15 +166,15 @@ private fun EventCard(event: RecentEvents.Event) {
 private fun NotificationCard(note: RecentNotifications.Item) {
     GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        fillColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        shape = RoundedCornerShape(16.dp),
+        fillColor = AnyaSurface,
+        borderColor = AnyaLine
     ) {
-        Column(Modifier.padding(LocalSpacing.current.sm)) {
+        Column(Modifier.fillMaxWidth().padding(LocalSpacing.current.sm)) {
             Text(
                 text = note.title.ifBlank { note.pkg },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = AnyaText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -174,7 +182,7 @@ private fun NotificationCard(note: RecentNotifications.Item) {
                 Text(
                     text = note.text,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = AnyaTextMuted,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -183,9 +191,8 @@ private fun NotificationCard(note: RecentNotifications.Item) {
             Text(
                 text = note.pkg.substringAfterLast('.') + "  ·  " + ago(note.at),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = AnyaTextFaint
             )
         }
     }
 }
-

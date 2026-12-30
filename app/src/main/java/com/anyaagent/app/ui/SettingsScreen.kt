@@ -1,5 +1,6 @@
 package com.anyaagent.app.ui
 
+import com.anyaagent.app.ui.components.AnyaBackdrop
 import com.anyaagent.app.ui.components.GlassButton
 import com.anyaagent.app.ui.components.GlassCard
 import com.anyaagent.app.ui.components.GlassSurface
@@ -8,6 +9,7 @@ import com.anyaagent.app.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -126,27 +128,35 @@ fun SettingsScreen(
     val refreshTick = refresh
     var section by remember { mutableStateOf("models") }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 640.dp)
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(LocalSpacing.current.md)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnyaBackdrop(modifier = Modifier.fillMaxSize())
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(LocalSpacing.current.md)
+        ) {
         AnyaTopBar(title = "Settings", onBack = onBack)
 
-        // Section tabs — clean pills, active one highlighted with teal underline
+        // Section tabs — quiet matte pills with an ember indicator.
         androidx.compose.material3.ScrollableTabRow(
             selectedTabIndex = SECTIONS.indexOfFirst { it.first == section }.coerceAtLeast(0),
             edgePadding = LocalSpacing.current.xs,
-            containerColor = MaterialTheme.colorScheme.background
+            containerColor = androidx.compose.ui.graphics.Color.Transparent
         ) {
             SECTIONS.forEach { (id, label) ->
+                val isSelected = section == id
                 androidx.compose.material3.Tab(
-                    selected = section == id,
+                    selected = isSelected,
                     onClick = { section = id },
-                    text = { Text(label, style = MaterialTheme.typography.labelLarge) }
+                    text = {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isSelected) AnyaEmberBright else AnyaTextMuted
+                        )
+                    }
                 )
             }
         }
@@ -546,12 +556,13 @@ fun SettingsScreen(
         if (section == "about") {
             SectionHeader("About and GitHub")
             val aboutCtx = androidx.compose.ui.platform.LocalContext.current
-            Card(
+            GlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                shape = MaterialTheme.shapes.medium
+                shape = MaterialTheme.shapes.medium,
+                fillColor = AnyaSurface,
+                borderColor = AnyaLine
             ) {
-                Column(Modifier.padding(LocalSpacing.current.md)) {
+                Column(Modifier.fillMaxWidth().padding(LocalSpacing.current.md)) {
                     Text(
                         "AnyaAgent ${com.anyaagent.app.BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleMedium,
@@ -617,9 +628,10 @@ fun SettingsScreen(
             Text(
                 text = "Keys are encrypted in the Android Keystore. The app never sends a key to its own server.",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = AnyaTextMuted,
                 modifier = Modifier.padding(top = LocalSpacing.current.md, bottom = LocalSpacing.current.md)
             )
+        }
         }
     }
 }
@@ -652,14 +664,19 @@ private fun ProviderCard(
     val context = LocalContext.current
     var accountId by remember(info.id) { mutableStateOf(prefs.cloudflareAccountId) }
 
-    Card(
+    GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = LocalSpacing.current.xs),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.medium
+        shape = MaterialTheme.shapes.medium,
+        fillColor = AnyaSurface,
+        borderColor = AnyaLine
     ) {
-        Column(Modifier.padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = LocalSpacing.current.md, vertical = LocalSpacing.current.xs)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -850,48 +867,61 @@ private fun ToggleRow(
             .padding(vertical = LocalSpacing.current.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(LocalSpacing.current.md),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(LocalSpacing.current.sm))
-            Switch(
-                checked = checked,
-                enabled = enabled,
-                onCheckedChange = onChange,
-                modifier = Modifier.semantics { contentDescription = title }
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = AnyaText
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = AnyaTextMuted
             )
         }
+        Spacer(Modifier.width(LocalSpacing.current.sm))
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onChange,
+            modifier = Modifier.semantics { contentDescription = title },
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = AnyaOnEmber,
+                checkedTrackColor = AnyaEmber,
+                uncheckedThumbColor = AnyaTextMuted,
+                uncheckedTrackColor = AnyaSurfaceHigh,
+                uncheckedBorderColor = AnyaLineStrong
+            )
+        )
     }
 }
 
 @Composable
 private fun SectionHeader(title: String) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp),
-        modifier = Modifier.padding(top = LocalSpacing.current.lg, bottom = LocalSpacing.current.xs)
-    )
+    Row(
+        modifier = Modifier.padding(top = LocalSpacing.current.lg, bottom = LocalSpacing.current.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = LocalSpacing.current.sm)
+                .width(3.dp)
+                .height(16.dp)
+                .background(AnyaEmber, RoundedCornerShape(50))
+        )
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = AnyaEmberBright,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(1.2f, androidx.compose.ui.unit.TextUnitType.Sp)
+        )
+    }
 }
 
 @Composable
 private fun GroupDivider() {
     androidx.compose.material3.HorizontalDivider(
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+        color = AnyaLine.copy(alpha = 0.7f),
         thickness = Dimens.divider,
         modifier = Modifier.padding(top = LocalSpacing.current.sm)
     )

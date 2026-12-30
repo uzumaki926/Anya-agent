@@ -7,27 +7,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Anya Glass typography — one font family (system SansSerif: Roboto for Latin,
- * Noto Sans Devanagari for Hindi). Heavier hierarchy so glass surfaces stay
- * readable: titles bolder, body slightly larger, labels tighter.
+ * Anya Aurora typography — one system family (Roboto for Latin, Noto Sans
+ * Devanagari for Hindi) with a tighter, more editorial hierarchy: clear display
+ * titles, steady body line heights for Hinglish, and tracked small labels.
  */
-
 private val Family = FontFamily.SansSerif
 
 val GlassTypography = Typography(
-    displayLarge = TextStyle(fontFamily = Family, fontSize = 48.sp, lineHeight = 56.sp, fontWeight = FontWeight.Bold),
-    displayMedium = TextStyle(fontFamily = Family, fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold),
+    displayLarge = TextStyle(fontFamily = Family, fontSize = 44.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+    displayMedium = TextStyle(fontFamily = Family, fontSize = 38.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
     displaySmall = TextStyle(fontFamily = Family, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
     headlineLarge = TextStyle(fontFamily = Family, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
-    headlineMedium = TextStyle(fontFamily = Family, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
-    headlineSmall = TextStyle(fontFamily = Family, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
-    titleLarge = TextStyle(fontFamily = Family, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontFamily = Family, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
-    titleSmall = TextStyle(fontFamily = Family, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    bodyLarge = TextStyle(fontFamily = Family, fontSize = 16.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal),
+    headlineMedium = TextStyle(fontFamily = Family, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold),
+    headlineSmall = TextStyle(fontFamily = Family, fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = TextStyle(fontFamily = Family, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontFamily = Family, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontFamily = Family, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontFamily = Family, fontSize = 15.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal),
     bodyMedium = TextStyle(fontFamily = Family, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
     bodySmall = TextStyle(fontFamily = Family, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
-    labelLarge = TextStyle(fontFamily = Family, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    labelMedium = TextStyle(fontFamily = Family, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontFamily = Family, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
+    labelLarge = TextStyle(fontFamily = Family, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+    labelMedium = TextStyle(fontFamily = Family, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp),
+    labelSmall = TextStyle(fontFamily = Family, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.3.sp)
 )

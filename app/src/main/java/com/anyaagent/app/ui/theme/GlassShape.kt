@@ -5,14 +5,16 @@ import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
 /**
- * Anya Glass shapes — more rounded, pill-like, friendly.
- * Extra-large is now pill (fully rounded) for input fields and CTAs.
+ * Aurora shape scale — calm rounded rectangles rather than pills everywhere.
+ * Small radii belong to chips and badges, medium to inputs, large to cards.
  */
-
 val GlassShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(50.dp) // pill
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(26.dp)
 )
+
+/** Pill shape for chips and small action capsules. */
+val AnyaPill = RoundedCornerShape(50)

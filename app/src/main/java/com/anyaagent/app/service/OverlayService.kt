@@ -99,8 +99,8 @@ class OverlayService : Service() {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#F20B1118"))
-                setStroke(dp(2), Color.parseColor("#00D2A0"))
+                setColor(Color.parseColor("#F2141020"))
+                setStroke(dp(2), Color.parseColor("#FF8F5E"))
             }
             alpha = 0.96f
             contentDescription = getString(R.string.app_name)
@@ -109,7 +109,7 @@ class OverlayService : Service() {
         faceView = face
 
         statusText = TextView(this).apply {
-            setTextColor(Color.parseColor("#E8F4F8"))
+            setTextColor(Color.parseColor("#F6F3FC"))
             textSize = 13f
             maxLines = 3
             setPadding(dp(10), dp(6), dp(10), dp(4))
@@ -124,14 +124,14 @@ class OverlayService : Service() {
 
         micButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_mic)
-            setColorFilter(Color.parseColor("#00D2A0"))
+            setColorFilter(Color.parseColor("#FF8F5E"))
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { AgentForegroundService.listen(this@OverlayService) }
             contentDescription = "Speak"
         }
         val stopButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_stop)
-            setColorFilter(Color.parseColor("#FF5252"))
+            setColorFilter(Color.parseColor("#FF7A88"))
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { AgentForegroundService.stop(this@OverlayService) }
             contentDescription = getString(R.string.notification_stop)
@@ -148,7 +148,7 @@ class OverlayService : Service() {
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.parseColor("#F2141F2A"), 16, Color.parseColor("#3300D2A0"))
+            background = rounded(Color.parseColor("#F21B1630"), 16, Color.parseColor("#55FF8F5E"))
             setPadding(dp(4), dp(2), dp(4), dp(4))
             addView(statusText)
             addView(buttonRow)
@@ -246,11 +246,11 @@ class OverlayService : Service() {
     private fun panelButton(label: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
-            setTextColor(Color.parseColor("#04120E"))
+            setTextColor(Color.parseColor("#200B02"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = rounded(Color.parseColor("#00D2A0"), 12)
+            background = rounded(Color.parseColor("#FF8F5E"), 12)
             setOnClickListener { onClick() }
         }
 
