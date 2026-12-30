@@ -63,7 +63,8 @@ class SmartChatEngine(
         }
         contents.put(messageJson("user", text))
 
-        val wantsTools = useTools && toolExecutor != null
+        val executor = toolExecutor
+        val wantsTools = useTools && executor != null
         try {
             var toolRounds = 0
             while (true) {
@@ -80,7 +81,7 @@ class SmartChatEngine(
                     return reply
                 }
 
-                if (toolRounds >= MAX_TOOL_ROUNDS || toolExecutor == null || !wantsTools) {
+                if (toolRounds >= MAX_TOOL_ROUNDS || executor == null || !wantsTools) {
                     return "Kaam poora confirm nahi ho paya. Phir se bolo."
                 }
                 toolRounds++
@@ -93,7 +94,7 @@ class SmartChatEngine(
 
                 val responseParts = JSONArray()
                 for (call in turn.calls) {
-                    val result = runCatching { toolExecutor.invoke(call.name, call.args) }
+                    val result = runCatching { executor.invoke(call.name, call.args) }
                         .getOrElse { "Tool fail hua: ${it.message ?: "unknown error"}" }
                     responseParts.put(
                         JSONObject().put(
