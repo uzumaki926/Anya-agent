@@ -42,10 +42,16 @@ interface LlmProvider {
     /** Model IDs the account can actually call. Empty list when the call fails. */
     suspend fun listModels(): List<String>
 
+    /**
+     * One model turn. [json] asks the provider for a JSON-only reply (the agent
+     * protocol); plain-text callers (chat, link summary, YES/NO decision) pass false
+     * so the provider does not force `application/json` on a spoken answer.
+     */
     suspend fun chat(
         model: String,
         system: String,
         turns: List<LlmTurn>,
-        image: LlmImage?
+        image: LlmImage?,
+        json: Boolean = true
     ): LlmReply
 }

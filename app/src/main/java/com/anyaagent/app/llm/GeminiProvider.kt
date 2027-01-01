@@ -54,7 +54,8 @@ class GeminiProvider(
         model: String,
         system: String,
         turns: List<LlmTurn>,
-        image: LlmImage?
+        image: LlmImage?,
+        json: Boolean
     ): LlmReply = withContext(Dispatchers.IO) {
         val key = secure.get(id) ?: throw LlmException(LlmFailure.AUTH, "Gemini API key is not set")
         val contents = JSONArray()
@@ -78,19 +79,19 @@ class GeminiProvider(
             )
         }
 
+        val generationConfig = JSONObject()
+            .put("temperature", 0.2)
+            .put("maxOutputTokens", 600)
+        // Forcing JSON on a plain-text reply (chat, link summary, YES/NO) made the
+        // model wrap spoken lines in braces; only structured callers ask for it.
+        if (json) generationConfig.put("responseMimeType", "application/json")
         val payload = JSONObject()
             .put(
                 "systemInstruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system)))
             )
             .put("contents", contents)
-            .put(
-                "generationConfig",
-                JSONObject()
-                    .put("temperature", 0.2)
-                    .put("maxOutputTokens", 600)
-                    .put("responseMimeType", "application/json")
-            )
+            .put("generationConfig", generationConfig)
 
         val request = Request.Builder()
             .url("$BASE/models/$model:generateContent")

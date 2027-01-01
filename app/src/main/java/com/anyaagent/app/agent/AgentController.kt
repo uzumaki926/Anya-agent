@@ -1089,7 +1089,8 @@ class AgentController(
                                 text = "GOAL: $planGoal\nSCREEN:\n" + (afterText).take(1200)
                             )
                         ),
-                        image = null
+                        image = null,
+                        json = false
                     )
                     // The decision call spends tokens too; prefer the reported count.
                     val est = (Prompts.DECISION.length + reply.text.length) / 4 + 40
@@ -1155,7 +1156,8 @@ class AgentController(
             router.chat(
                 system = system,
                 turns = Conversation.turnsFor(text) + LlmTurn(fromUser = true, text = text),
-                image = null
+                image = null,
+                json = false
             ).text.trim()
         }.getOrNull().orEmpty()
     }
@@ -1179,7 +1181,8 @@ class AgentController(
                                 text = "LINK: $url\n\n" + WebSearch.fence("WEB_PAGE", page, 4000)
                             )
                         ),
-                        image = null
+                        image = null,
+                        json = false
                     ).text.trim()
                 }.getOrNull().orEmpty()
                 if (summary.isNotBlank()) {
@@ -1211,7 +1214,8 @@ class AgentController(
                                     .format(Date()) + "\nREQUEST: $rawTask"
                             )
                         ),
-                        image = null
+                        image = null,
+                        json = false
                     ).text.trim()
                 }.getOrNull().orEmpty()
                 if (squeezed.length in 3..60) q = squeezed

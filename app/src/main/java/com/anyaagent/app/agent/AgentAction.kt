@@ -78,7 +78,7 @@ sealed interface AgentAction {
     }
 
     /** True when the goal is finished or Anya must hand back to the user. */
-    fun isTerminal(): Boolean = this is Done || this is Ask || this is Stop
+    fun isTerminal(): Boolean = this is Done || this is Ask || this is Stop || this is Invalid
 
     /** True when this action targets a numeric snapshot index from the current screen. */
     fun targetsSnapshotId(): Boolean = when (this) {

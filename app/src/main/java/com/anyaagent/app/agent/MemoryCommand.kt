@@ -88,31 +88,31 @@ object MemoryCommand {
                 .filter { it.isNotEmpty() }
             val kept = current.filterNot { it.lowercase().contains(topic.lowercase()) }
             return if (kept.size == current.size) {
-                "I didn't remember anything about \"$topic\"."
+                "\"$topic\" ke bare mein mujhe kuch yaad nahi tha."
             } else {
                 prefs.userNote = kept.joinToString("; ")
-                "Okay, I forgot \"$topic\"."
+                "Theek hai, \"$topic\" maine bhool diya."
             }
         }
         return when (val command = parse(text)) {
             is Command.Remember -> {
                 val safe = com.anyaagent.app.core.MemoryGuard.cleanFact(command.fact)
                 if (safe == null) {
-                    if (command.fact.length < 3) "What should I remember? Say: remember that ..."
-                    else "I can't keep that in memory — I don't remember secrets like passwords or OTPs, or instructions."
+                    if (command.fact.length < 3) "Kya yaad rakhna hai? Bolo: yaad rakho ki ..."
+                    else "Yeh main yaad nahi rakh sakti — password, OTP jaise secrets ya koi instruction main memory mein save nahi karti."
                 } else {
                     prefs.userNote = merge(prefs.userNote, safe)
-                    "Noted."
+                    "Theek hai, yaad rakh liya."
                 }
             }
             Command.Forget -> {
                 prefs.userNote = ""
-                "Okay, I forgot everything."
+                "Theek hai, maine sab bhool diya."
             }
             Command.Recall -> {
                 val note = prefs.userNote.trim()
-                if (note.isBlank()) "I don't remember anything about you yet."
-                else "I remember: $note"
+                if (note.isBlank()) "Abhi mujhe tumhare bare mein kuch yaad nahi hai."
+                else "Yaad hai mujhe: $note"
             }
             null -> null
         }

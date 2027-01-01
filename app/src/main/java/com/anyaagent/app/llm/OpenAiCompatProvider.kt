@@ -73,7 +73,8 @@ class OpenAiCompatProvider(
         model: String,
         system: String,
         turns: List<LlmTurn>,
-        image: LlmImage?
+        image: LlmImage?,
+        json: Boolean
     ): LlmReply = withContext(Dispatchers.IO) {
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", system))
@@ -102,8 +103,9 @@ class OpenAiCompatProvider(
             .put("messages", messages)
             .put("temperature", 0.2)
             .put("max_tokens", 600)
-        // JSON mode keeps the agent protocol parseable on providers that support it.
-        if (id == "groq" || id == "openrouter" || id == "kilo" || id == "grexlabs") {
+        // JSON mode keeps the agent protocol parseable on providers that support it;
+        // plain-text callers disable it so a spoken reply is not forced into braces.
+        if (json && (id == "groq" || id == "openrouter" || id == "kilo" || id == "grexlabs")) {
             payload.put("response_format", JSONObject().put("type", "json_object"))
         }
 

@@ -75,6 +75,7 @@ class ModelRouter(
         system: String,
         turns: List<LlmTurn>,
         image: LlmImage?,
+        json: Boolean = true,
         onNote: (String) -> Unit = {}
     ): LlmReply {
         val failures = mutableListOf<String>()
@@ -140,7 +141,7 @@ class ModelRouter(
                         retryRateLimit = !hasAlternate,
                         rateLimitBaseMs = rateLimitBaseMs
                     ) {
-                        provider.chat(model, system, turns, image)
+                        provider.chat(model, system, turns, image, json)
                     }
                     // Request attempts are counted by RateLimiter.acquire (once per slot),
                     // so no success-only bump here.
@@ -154,7 +155,7 @@ class ModelRouter(
                     // Retry the same model with the text UI tree + OCR instead of burning the provider.
                     if (image != null && e.failure == LlmFailure.BAD_RESPONSE) {
                         val textFallback = runCatching {
-                            provider.chat(model, system, turns, null)
+                            provider.chat(model, system, turns, null, json)
                         }.getOrNull()
                         if (textFallback != null) {
                             // The fallback HTTP attempt was already counted by acquire().
