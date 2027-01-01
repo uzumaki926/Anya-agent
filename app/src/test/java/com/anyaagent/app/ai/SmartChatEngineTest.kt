@@ -181,8 +181,10 @@ class SmartChatEngineTest {
 
         val reply = engine.ask("torch chalao", useTools = true)
 
-        assertEquals(3, toolCalls)
-        assertEquals(4, requests.size)
+        // MAX_TOOL_ROUNDS was raised 3 -> 5, so five tools run and the sixth model
+        // response (still a tool call) hits the round-limit stop.
+        assertEquals(5, toolCalls)
+        assertEquals(6, requests.size)
         assertTrue(reply.contains("poora confirm nahi", ignoreCase = true))
     }
 

@@ -217,24 +217,77 @@ object PhoneTools {
             )
     }
 
-    /** Cheap gate so plain chat does not pay for the tool declarations on every turn. */
+    private const val LATIN_PREFIX_MIN_LEN = 4
+    private val DEVANAGARI_CODE_RANGE = 0x0900..0x097F
+    private val whitespaceRegex = Regex("\\s+")
+
+    /**
+     * All action cues. Existing cues are kept; the added ones cover common Indian
+     * commands (cab/ride, reminders, wake/alarm, messaging and dialing).
+     */
+    private val ACTION_CUES: List<String> = listOf(
+        "alarm", "timer", "reminder", "remind", "yaad dil", "yaad dila", "yaad dilana",
+        "utha", "uth", "jaga", "wake",
+        "khol", "open", "launch", "chalu", "start", "band kar", "band karo",
+        "bhej", "send", "message", "msg", "text", "whatsapp", "sms", "call", "dial", "phone",
+        "torch", "flash", "volume", "awaz", "sound", "play", "bajao", "pause", "roko",
+        "wifi", "wi-fi", "bluetooth", "setting", "set kar", "laga",
+        "search", "dhoond", "khoj", "google", "youtube",
+        "navigate", "maps", "rasta", "direction",
+        "screenshot", "screen", "photo", "share",
+        "scroll", "back", "wapas", "home", "recents", "recording", "record",
+        "order", "book", "install", "download", "upload", "comment", "follow",
+        "subscribe", "like", "checkout", "buy", "form", "fill", "bhar", "likh",
+        // Cab / auto / ride-hailing.
+        "cab", "cabs", "taxi", "uber", "ola", "rapido", "auto", "rickshaw", "ride",
+        // Devanagari equivalents (substring/phrase matched, see [buildCueRegex]).
+        "अलार्म", "याद दिला", "याद दिलाना", "उठा", "खोलो", "भेजो",
+        "कॉल", "फोन", "मैसेज", "व्हाट्सएप"
+    )
+
+    /** Cue patterns compiled once; [looksLikeAction] runs them against each utterance. */
+    private val actionCueRegexes: List<Regex> = ACTION_CUES.map { buildCueRegex(it) }
+
+    /**
+     * Builds the matcher for one cue:
+     *  - Devanagari cues: whitespace-flexible literal phrase/substring (script-appropriate
+     *    for inflections and conjuncts, no Latin-only boundaries).
+     *  - Single Latin word (length >= [LATIN_PREFIX_MIN_LEN]): a whole token OR a stem-prefix
+     *    match, so "open" catches opens/opened/opening and "call" catches calling/called,
+     *    while an internal substring (e.g. "call" inside another token) never matches.
+     *  - Short Latin words: whole token only.
+     *  - Multi-word Latin/Hinglish cues: escaped tokens joined by flexible whitespace with a
+     *    leading word boundary; the final verb stem may carry an inflection ("khol" -> "kholo").
+     */
+    private fun buildCueRegex(cue: String): Regex {
+        val tokens = cue.trim().lowercase().split(whitespaceRegex).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return Regex("^$")
+        val devanagari = cue.any { it.code in DEVANAGARI_CODE_RANGE }
+        if (devanagari) {
+            return Regex(tokens.joinToString("\\s+") { Regex.escape(it) })
+        }
+        return if (tokens.size == 1) {
+            val stem = Regex.escape(tokens[0])
+            if (tokens[0].length >= LATIN_PREFIX_MIN_LEN) {
+                Regex("(?<![\\p{L}\\p{N}])$stem[\\p{L}\\p{N}]*")
+            } else {
+                Regex("(?<![\\p{L}\\p{N}])$stem(?![\\p{L}\\p{N}])")
+            }
+        } else {
+            val head = tokens.dropLast(1).joinToString("\\s+") { Regex.escape(it) }
+            val last = Regex.escape(tokens.last())
+            Regex("(?<![\\p{L}\\p{N}])$head\\s+$last[\\p{L}\\p{N}]*")
+        }
+    }
+
+    /**
+     * Cheap gate so plain chat does not pay for the tool declarations on every turn.
+     * Token-aware cue matching; see [buildCueRegex] for the exact rules.
+     */
     fun looksLikeAction(raw: String): Boolean {
         val text = raw.lowercase().trim()
         if (text.length < 3) return false
-        val cues = listOf(
-            "alarm", "timer", "reminder", "yaad dil", "utha", "jaga",
-            "khol", "open", "launch", "chalu", "band kar", "band karo",
-            "bhej", "send", "message", "msg", "whatsapp", "sms", "call", "phone",
-            "torch", "flash", "volume", "awaz", "sound", "play", "bajao", "pause", "roko",
-            "wifi", "wi-fi", "bluetooth", "setting", "set kar", "laga",
-            "search", "dhoond", "khoj", "google", "youtube",
-            "navigate", "maps", "rasta", "direction",
-            "screenshot", "screen", "photo", "share",
-            "scroll", "back", "wapas", "home", "recents", "recording", "record",
-            "order", "book", "install", "download", "upload", "comment", "follow",
-            "subscribe", "like", "checkout", "buy", "form", "fill", "bhar", "likh"
-        )
-        return cues.any { text.contains(it) }
+        return actionCueRegexes.any { it.containsMatchIn(text) }
     }
 
     private fun tool(

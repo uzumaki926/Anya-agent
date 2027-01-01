@@ -567,7 +567,10 @@ class MainActivity : ComponentActivity() {
         val tools = phoneTools ?: PhoneToolExecutor(this).also { phoneTools = it }
         return SmartChatEngine(
             apiKey = key,
-            toolExecutor = { name, args -> tools.execute(name, args) }
+            toolExecutor = { name, args -> tools.execute(name, args) },
+            // Reuse the app-wide router so the chat path shares rpm/tpm pacing, attempt
+            // counters, cooldowns and gets cross-provider text failover.
+            router = AnyaApp.router
         ).also {
             chatEngine = it
             chatEngineKey = key

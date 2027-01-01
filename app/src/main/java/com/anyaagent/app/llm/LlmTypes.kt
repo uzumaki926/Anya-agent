@@ -16,7 +16,21 @@ data class LlmReply(
 
 enum class LlmFailure { RATE_LIMIT, AUTH, MODEL_MISSING, SERVER, NETWORK, BAD_RESPONSE, NOT_CONFIGURED }
 
-class LlmException(val failure: LlmFailure, message: String) : Exception(message)
+/**
+ * Provider/router failure.
+ *
+ * [retryAfterMs] carries a provider-advertised wait (Retry-After header or a quota
+ * reset hint) when one could be parsed, so cooldowns follow the provider's clock.
+ * [localDaily] is true only for Anya's own local rpd hard-stop in [RateLimiter];
+ * such an exception is not a provider failure and must not cool the provider down
+ * or block failover.
+ */
+class LlmException(
+    val failure: LlmFailure,
+    message: String,
+    val retryAfterMs: Long? = null,
+    val localDaily: Boolean = false
+) : Exception(message)
 
 interface LlmProvider {
     val id: String
