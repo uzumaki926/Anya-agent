@@ -384,6 +384,8 @@ class AgentController(
         var noChangeTapStreak = 0
         var staleTreeStreak = 0
         var coachMemo: String? = null
+        /** Per‑goal flag: once we have tried a screen spot for this goal, do not retry. */
+        var spotTriedForGoal: String? = null
         val budget = prefs.taskTokenBudget
         val timeLimit = prefs.taskTimeLimitSeconds
         val baseDeadline = if (timeLimit > 0) System.currentTimeMillis() + timeLimit * 1000L else Long.MAX_VALUE
@@ -401,6 +403,7 @@ class AgentController(
         } else {
             // A fresh run resets any leftover resume state.
             prefs.runStateJson = null
+            spotTriedForGoal = null
         }
         // Carried steps count toward the step cap.
         val stepLimit = (prefs.maxSteps - steps.size).coerceAtLeast(1)
@@ -1099,6 +1102,63 @@ class AgentController(
                 }
             } else if (changed || !AimCoach.isTap(action)) {
                 noChangeTapStreak = 0
+            }
+
+            // One‑shot screen spot: when the aim streak is >= 2 and we have not yet
+            // tried spotting for this goal, and a screenshot is still within budget,
+            // capture the screen and ask the model to identify the target cell or label.
+            val canSpot = ScreenSpotter.shouldSpot(
+                noChangeTapStreak,
+                spotTriedForGoal != planGoal,
+                prefs.visionEnabled && visionShots < MAX_VISION_SHOTS
+            )
+            if (canSpot) {
+                val b64 = withContext(Dispatchers.IO) {
+                    service.screenshotBase64(
+                        nodes = snapshot.nodes,
+                        screenWidth = snapshot.screenWidth,
+                        screenHeight = snapshot.screenHeight
+                    )
+                }
+                if (b64 != null) {
+                    visionShots++
+                    try {
+                        val reply = router.chat(
+                            system = ScreenSpotter.systemPrompt(),
+                            turns = listOf(LlmTurn(true, ScreenSpotter.userPrompt(planGoal, coachMemo))),
+                            image = LlmImage(b64),
+                            json = true
+                        )
+                        val spot = ScreenSpotter.parse(reply.text)
+                        val cell = spot?.cell
+                        val label = spot?.label
+                        when {
+                            cell != null -> {
+                                queued.add(AgentAction.TapGrid(cell))
+                                steps += "screen spot: cell $cell"
+                                noChangeTapStreak = 0
+                                spotTriedForGoal = planGoal
+                            }
+                            label != null -> {
+                                queued.add(AgentAction.TapLabel(label))
+                                steps += "screen spot: label $label"
+                                noChangeTapStreak = 0
+                                spotTriedForGoal = planGoal
+                            }
+                            else -> {
+                                // parse failed – mark as tried so we don't loop forever
+                                spotTriedForGoal = planGoal
+                            }
+                        }
+                    } catch (e: LlmException) {
+                        // ignore model failure, still set the tried flag so it never retries forever
+                        spotTriedForGoal = planGoal
+                    }
+                } else {
+                    // No screenshot possible (vision off, blocked screen, older Android):
+                    // do not keep trying for this goal.
+                    spotTriedForGoal = planGoal
+                }
             }
 
             // Check media playing on the settled snapshot directly (no extra sleep or tree walk).

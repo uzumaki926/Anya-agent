@@ -163,14 +163,20 @@ class CommandRouterTest {
         )
     }
 
+    /** Small talk may route to Chat (Anya answers it herself); it must never become a lookup. */
+    private fun assertConversational(text: String) {
+        val got = local(text)
+        assertTrue("$text must stay conversational, was $got", got == null || got is Intent.Chat)
+    }
+
     @Test
     fun askDoesNotHijackOrdinaryConversation() {
         // Generic conversational questions must fall through to Chat/brain, not AskInfo.
-        assertNull(local("tum kya kar rahi ho"))
-        assertNull(local("yeh kya hai"))
-        assertNull(local("what do you think"))
-        assertNull(local("kaise ho"))
-        assertNull(local("kya haal hai bhai"))
+        assertConversational("tum kya kar rahi ho")
+        assertConversational("yeh kya hai")
+        assertConversational("what do you think")
+        assertConversational("kaise ho")
+        assertConversational("kya haal hai bhai")
 
         // Genuine factual queries with a concrete entity still route to AskInfo.
         val india = local("india ki capital kya hai")

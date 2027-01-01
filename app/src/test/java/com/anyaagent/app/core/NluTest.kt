@@ -89,7 +89,7 @@ class NluTest {
     fun negationIsNotInvertedBySelfCorrection() {
         // A lone "nahi" between ordinary words is a prohibition, not a correction.
         val negation = Nlu.cleanSpokenFumbles("message nahi bhejo")
-        assertFalse(negation == "bhejo" || negation.endsWith(" bhejo"))
+        assertEquals("message nahi bhejo", negation)
         assertTrue(negation.contains("nahi"))
         assertTrue(negation.contains("bhejo"))
 
