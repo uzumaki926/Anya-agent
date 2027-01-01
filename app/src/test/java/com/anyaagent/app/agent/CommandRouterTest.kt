@@ -162,4 +162,74 @@ class CommandRouterTest {
             CommandRouter.splitCompound("satyam ko call karo aur bolo ki main aa raha hoon")
         )
     }
+
+    @Test
+    fun askDoesNotHijackOrdinaryConversation() {
+        // Generic conversational questions must fall through to Chat/brain, not AskInfo.
+        assertNull(local("tum kya kar rahi ho"))
+        assertNull(local("yeh kya hai"))
+        assertNull(local("what do you think"))
+        assertNull(local("kaise ho"))
+        assertNull(local("kya haal hai bhai"))
+
+        // Genuine factual queries with a concrete entity still route to AskInfo.
+        val india = local("india ki capital kya hai")
+        assertTrue(india is Intent.AskInfo)
+        val ipl = local("ipl score kya hai")
+        assertTrue(ipl is Intent.AskInfo)
+        val weather = local("weather delhi kaisa hai")
+        assertTrue(weather is Intent.AskInfo)
+    }
+
+    @Test
+    fun reportDoesNotHijackGenericRecap() {
+        // Bare recap without call/message context must not become Report.
+        assertNull(local("movie ki summary"))
+        assertNull(local("kal kya hua tha"))
+        assertNull(local("kya aaya tha"))
+
+        // With call/message context it still routes to Report.
+        assertEquals(Intent.Report, local("missed call batao"))
+        assertEquals(Intent.Report, local("kya message aaya"))
+        assertEquals(Intent.Report, local("report"))
+    }
+
+    @Test
+    fun listTabsDoesNotHijackCapabilityQuestions() {
+        // "what tasks can you do" is a capability question, not a list request.
+        assertNull(local("what tasks can you do"))
+        assertNull(local("kaun se kaam kar sakti ho"))
+        assertNull(local("which tasks do you support"))
+
+        // Explicit list/show requests still route to ListTabs.
+        assertEquals(Intent.ListTabs, local("dikhao mere tasks"))
+        assertEquals(Intent.ListTabs, local("kitne task hain"))
+        assertEquals(Intent.ListTabs, local("show my task list"))
+    }
+
+    @Test
+    fun isChitChatRecognisesDevanagariAndHinglishGreetings() {
+        // Devanagari greetings on their own are chat.
+        assertTrue(CommandRouter.isChitChat("नमस्ते"))
+        assertTrue(CommandRouter.isChitChat("नमस्कार"))
+        assertTrue(CommandRouter.isChitChat("हाय"))
+        assertTrue(CommandRouter.isChitChat("हेलो"))
+        assertTrue(CommandRouter.isChitChat("कैसे हो"))
+        assertTrue(CommandRouter.isChitChat("कैसी हो"))
+        assertTrue(CommandRouter.isChitChat("धन्यवाद"))
+
+        // Hinglish greetings are chat.
+        assertTrue(CommandRouter.isChitChat("namaste"))
+        assertTrue(CommandRouter.isChitChat("namaskar"))
+        assertTrue(CommandRouter.isChitChat("hi yaar"))
+        assertTrue(CommandRouter.isChitChat("kya haal hai"))
+        assertTrue(CommandRouter.isChitChat("kaise ho"))
+        assertTrue(CommandRouter.isChitChat("thank you"))
+        assertTrue(CommandRouter.isChitChat("thanks"))
+        assertTrue(CommandRouter.isChitChat("shukriya"))
+
+        // A greeting prefix before a real command is NOT chit-chat.
+        assertTrue(!CommandRouter.isChitChat("namaste whatsapp kholo"))
+        assertTrue(!CommandRouter.isChitChat("नमस्ते व्हाट्सएप खोलो"))
+    }
 }

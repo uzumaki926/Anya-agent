@@ -11,6 +11,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.anyaagent.app.voice.AsrLanguages
 import java.util.Locale
 
 /**
@@ -39,6 +40,10 @@ class VoiceChatController(
     private var listening = false
     private var released = false
     private var languageTag = "en-IN"
+    /** Ordered ASR language candidates from [AsrLanguages] — en-IN first for Hinglish. */
+    private var languageCandidates: List<String> = listOf(AsrLanguages.EN_IN, AsrLanguages.HI_IN)
+    /** Index into [languageCandidates] for the current/next listening attempt. */
+    private var languageAttempt = 0
     private var isHandsFreeMode = false
     private var utteranceSeq = 0L
     private var lastUtteranceId = ""
@@ -72,14 +77,17 @@ class VoiceChatController(
 
         cancelRecognitionSilently(speech)
         listening = false
+        val language = languageCandidates[languageAttempt.coerceIn(0, languageCandidates.lastIndex)]
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // Three alternatives let us pick the one that actually looks like a command.
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
         val started = runCatching { speech.startListening(intent) }.isSuccess
         if (!started) {
@@ -124,6 +132,8 @@ class VoiceChatController(
     /** Switches recognition language, e.g. "en-IN" or "hi-IN". */
     fun setLanguage(tag: String) {
         languageTag = tag.ifBlank { "en-IN" }
+        languageCandidates = AsrLanguages.candidates(languageTag).toList()
+        languageAttempt = 0
         main.post {
             if (released) return@post
             if (ttsReady) {
@@ -274,6 +284,18 @@ class VoiceChatController(
                 listening = false
                 if (released) return@post
                 if (SystemClock.uptimeMillis() < ignoreErrorsUntil) return@post
+                // Advance to the next ASR language on silence/no-match or language unavailable,
+                // then restart listening once/twice before surfacing the error to the UI.
+                val shouldAdvance = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+                if (shouldAdvance && languageAttempt < languageCandidates.lastIndex) {
+                    languageAttempt++
+                    startListeningInternal()
+                    return@post
+                }
+                // No more languages to try: reset for next session and report the error.
+                languageAttempt = 0
                 onError(errorMessage(error))
             }
         }

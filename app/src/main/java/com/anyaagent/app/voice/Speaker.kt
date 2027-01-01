@@ -24,14 +24,81 @@ import java.util.concurrent.atomic.AtomicLong
 private val DEVANAGARI_RANGE = 0x0900..0x097F
 
 /**
- * Strips markdown noise and collapses whitespace before the text reaches a TTS engine.
- * The spoken reply is capped so a huge screen dump can never be read out loud.
+ * Cleans a reply for safe TTS output (F17).
+ *
+ * (a) If the trimmed text looks like JSON ({...}), tries to extract `reply`/`say`/`message`
+ *     via org.json.JSONObject, falling back to stripping braces/quotes.
+ * (b) Removes markdown markers, bullet chars, leading list numbers, code fences.
+ * (c) Collapses whitespace.
+ * (d) Caps at ~900 chars on a sentence boundary (., !, ?, ।, newline) and only hard-cuts a
+ *     single unbroken token.
+ *
+ * The output keeps the `speak` queue/flush behavior intact and preserves
+ * `isSpeaking`/`currentText` used by echo detection.
  */
-private fun cleanForSpeech(text: String): String = text
-    .replace(Regex("[*_`#]"), " ")
-    .replace(Regex("\\s+"), " ")
-    .trim()
-    .take(600)
+private val MAX_SPEECH_CHARS = 900
+
+private fun cleanForSpeech(text: String): String {
+    val trimmed = text.trim()
+
+    // (a) JSON payloads: extract a speakable field instead of reading raw JSON.
+    val speakable = if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+        extractJsonSpeakable(trimmed)
+    } else {
+        trimmed
+    }
+
+    var clean = speakable
+        // Remove markdown fences and inline code markers.
+        .replace(Regex("```+[\\s\\S]*?```+"), " ")
+        .replace(Regex("`[^`]*`"), " ")
+        // Remove markdown emphasis/list markers and bullets.
+        .replace(Regex("^[\\s]*[-*+•]\\s+", RegexOption.MULTILINE), " ")
+        .replace(Regex("^[\\s]*\\d+\\.\\s+", RegexOption.MULTILINE), " ")
+        .replace(Regex("[*_#~>]+"), " ")
+        // Collapse repeated punctuation that would sound odd spoken aloud.
+        .replace(Regex("[.]{2,}"), ". ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    // (d) Cap at ~900 chars on a sentence boundary; only hard-cut a single unbroken token.
+    if (clean.length > MAX_SPEECH_CHARS) {
+        val limit = MAX_SPEECH_CHARS.coerceAtMost(clean.length)
+        val cutPoint = clean.substring(0, limit).lastIndexOfAny(charArrayOf('.', '!', '?', '।', '\n'))
+        val truncated = if (cutPoint > MAX_SPEECH_CHARS / 2) {
+            clean.substring(0, cutPoint + 1)
+        } else {
+            // Fall back to breaking at the last space so we never mid-word unless one
+            // token itself is longer than the budget.
+            val lastSpace = clean.substring(0, limit).lastIndexOf(' ')
+            if (lastSpace > 0) clean.substring(0, lastSpace) else clean.substring(0, limit)
+        }
+        clean = truncated.replace(Regex("\\s+$"), "")
+    }
+
+    return clean
+}
+
+/**
+ * Extracts a speakable field from a JSON utterance, falling back to stripping
+ * braces/quotes if the object parse fails.
+ */
+private fun extractJsonSpeakable(json: String): String {
+    return runCatching {
+        val obj = org.json.JSONObject(json)
+        listOf("reply", "say", "message", "text")
+            .mapNotNull { key ->
+                if (obj.has(key)) obj.optString(key) else null
+            }
+            .first { it.isNotBlank() }
+    }.getOrDefault("")
+        .takeIf { it.isNotBlank() }
+        ?: json
+            .replace(Regex("^[\\{\\}]+|[\\{\\}]+$"), "")
+            .replace(Regex("^\"|\"$"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+}
 
 /**
  * Reads Anya's answers out loud. The phone's own voice is used by default; if the user picks
