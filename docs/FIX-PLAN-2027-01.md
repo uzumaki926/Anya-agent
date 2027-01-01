@@ -55,3 +55,8 @@ Files: `llm/LlmTypes.kt`, `llm/GeminiProvider.kt`, `llm/OpenAiCompatProvider.kt`
 ## CI evidence
 - Run 53106903440 (safety commit 264130e): SUCCESS — :app:testDebugUnitTest + assembleDebug/Release.
 - Run 53107415921 (safety+quota b1e79a5): SUCCESS — same gates.
+
+### Wave 2/3 CI log (all runs on branch head, workflow_dispatch)
+- Run 53155363114 (cfe270c+c557cb7, 213 tests): 1 failure — `CompletionVerifierTest.terminalMetaActionsAreNeverAcceptedAsDone` (Invalid was still accepted as Done). Fixed in `AgentAction.isTerminal()` (Invalid is terminal); shipped in 1c41ffb.
+- Run 53155835595 (1c41ffb, Wave 3 polish): compile+test compilation OK, build died with `java.lang.OutOfMemoryError: Metaspace` during `:app:compileDebugUnitTestKotlin` — too many test sources for the old `-Xmx1024m -XX:MaxMetaspaceSize=384m`. Fixed in 1e935f8 (3 GiB heap / 1 GiB metaspace in `gradle.properties`; daemon off, workers.max=1 unchanged).
+- Run 53156744441 (1e935f8): see final result below.
