@@ -158,6 +158,7 @@ own code, strings and step lines; only the behaviour idea was adopted.
 - Local JVM check (repo `.toolchains/`, untracked, not committed): kotlinc 2.1.21 + JUnit on
   CommandRouter/Nlu/LastResult/ScreenSpotter with a check-only ReminderStore stub — 74/74 pass.
 - CI run 53166245623 (831ffd4): SUCCESS — unit tests green, debug + release APK assembled.
-- Release `anyaagent-v5.9` published from that run (target 831ffd4;
+- Release `anyaagent-v5.9` published from that run, then re-cut at 47adc0f after the spotter
+  gating fix (CI run 53171994336 green): target 47adc0f;
   `AnyaAgent-v5.9-release.apk` 11.9 MB / `AnyaAgent-v5.9-debug.apk` 23.5 MB).
 - Version bump 5.8 -> 5.9 (versionCode 15) + `SettingsTogglesTest` about label.
