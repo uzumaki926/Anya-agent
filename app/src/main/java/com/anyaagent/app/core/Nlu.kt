@@ -48,7 +48,12 @@ object Nlu {
         "kyun", "kyu", "kyon", "kaise", "matlab", "then", "why", "how",
         "dobara", "aur bhi", "aur zyada", "isko bhi", "waha", "wahan", "upar wala",
         "neeche wala", "pehla wala", "agla", "pichla", "same", "again", "that one",
-        "this one", "it", "that", "this", "those", "them"
+        "this one", "it", "that", "this", "those", "them",
+        // Hinglish command follow-ups that only name a thing the previous turn mentioned.
+        "unko", "unhe", "unse", "inko", "inhe", "inse", "usko", "unme", "inme",
+        "woh number", "wo number", "uska number", "uski number",
+        "usi wale", "usi wala", "upar wale", "neeche wale", "us wale", "is wale",
+        "woh wale", "yeh wale"
     )
 
     /** Questions about the conversation itself ("what did I say?", "maine kya kaha tha?"). */
@@ -174,7 +179,11 @@ object Nlu {
         val t = normalize(raw)
         return t.startsWith("aur ") || t.startsWith("and ") || t.startsWith("also ") ||
             t.startsWith("phir ") || t.startsWith("fir ") || t.startsWith("then ") ||
-            t.startsWith("uske baad ") || t.startsWith("iske baad ")
+            t.startsWith("uske baad ") || t.startsWith("iske baad ") ||
+            t.startsWith("achha ") || t.startsWith("accha ") || t.startsWith("ab ") ||
+            t.startsWith("theek hai ") || t.startsWith("ok ") || t.startsWith("okay ") ||
+            // Short spoken fragment ("tha ...") after an earlier clause.
+            t.startsWith("tha ")
     }
 
     /** True when the sentence asks what was said earlier, so it needs the chat history. */

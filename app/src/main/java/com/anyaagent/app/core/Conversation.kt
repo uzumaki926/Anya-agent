@@ -15,10 +15,16 @@ object Conversation {
     const val KEEP = 8
 
     /**
-     * Cap per message in the history. Old task results and long replies used to be
+     * Cap per message in the newest turns. Old task results and long replies used to be
      * resent word for word with every call — the main reason a free-tier key ran out.
      */
     const val MAX_TURN_CHARS = 600
+
+    /**
+     * Older turns only need to remind, not to replay: a single-line stub keeps the thread
+     * alive at a fraction of the tokens.
+     */
+    const val OLD_TURN_CHARS = 160
 
     /**
      * Cheap continuity floor: even a self-contained command carries this many most recent
@@ -29,17 +35,26 @@ object Conversation {
     /** Utterances at or below this word count are treated as short and get the full window. */
     private const val SHORT_UTTERANCE_WORDS = 6
 
-    /** History turns, oldest first, not including the message being handled now. */
+    /** How many of the newest turns keep the full [MAX_TURN_CHARS] budget. */
+    private const val NEWEST_FULL_TURNS = 2
+
+    /**
+     * History turns, oldest first, not including the message being handled now.
+     * Newest two turns keep up to [MAX_TURN_CHARS]; older turns are shortened to a
+     * [OLD_TURN_CHARS] stub so a long chat stays cheap.
+     */
     fun turns(limit: Int = KEEP): List<LlmTurn> {
         val all = AppState.messages.value
         if (all.size <= 1) return emptyList()
         // Drop the last message when it is the user's current line (it is added before the
         // prompt is built), so it is not sent twice.
         val list = if (all.last().fromUser) all.dropLast(1) else all
-        return list.takeLast(limit).map { m ->
-            val flat = m.text.replace("\n", " ").trim()
-            val text = if (flat.length <= MAX_TURN_CHARS) flat
-            else flat.take(MAX_TURN_CHARS - 1) + "…"
+        val selected = list.takeLast(limit)
+        val newestStart = selected.size - NEWEST_FULL_TURNS
+        return selected.mapIndexed { i, m ->
+            val flat = m.text.replace(Regex("\\s+"), " ").trim()
+            val cap = if (i >= newestStart) MAX_TURN_CHARS else OLD_TURN_CHARS
+            val text = if (flat.length <= cap) flat else flat.take(cap - 1) + "…"
             LlmTurn(fromUser = m.fromUser, text = text)
         }
     }

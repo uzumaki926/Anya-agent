@@ -31,6 +31,38 @@ class NluTest {
     }
 
     @Test
+    fun hinglishCommandFollowUpsAreBackReferences() {
+        assertTrue(Nlu.refersBack("unko bhej do"))
+        assertTrue(Nlu.refersBack("inko call karo"))
+        assertTrue(Nlu.refersBack("woh number par bhejo"))
+        assertTrue(Nlu.refersBack("uska number lagao"))
+        assertTrue(Nlu.isContinuation("achha aur batao"))
+        assertTrue(Nlu.isContinuation("ab kya karna hai"))
+    }
+
+    @Test
+    fun allNewHinglishBackReferencesAndContinuationOpeners() {
+        val refs = listOf(
+            "unko bhej do", "unhe batao", "unse poocho",
+            "inko call karo", "inhe message karo", "inse baat karo",
+            "woh number dial karo", "uska number par bhejo",
+            "usi wale par tap karo", "wahi wala lagao",
+            "upar wale option pe jao", "neeche wale ko kholo",
+            "us wale se karo", "is wale par tap karo"
+        )
+        refs.forEach { assertTrue(it, Nlu.refersBack(it)) }
+        assertFalse(Nlu.refersBack("torch on karo"))
+
+        val openers = listOf(
+            "aur volume badhao", "ab kya karna hai", "phir se bolo",
+            "uske baad kya hua", "achha aur batao", "theek hai batao",
+            "tha kya hua"
+        )
+        openers.forEach { assertTrue(it, Nlu.isContinuation(it)) }
+        assertFalse(Nlu.isContinuation("torch on karo"))
+    }
+
+    @Test
     fun commonAsrSplitsAreRewritten() {
         assertEquals("whatsapp kholo", Nlu.normalize("what's app kholo"))
         assertEquals("youtube chalao", Nlu.normalize("you tube chalao"))

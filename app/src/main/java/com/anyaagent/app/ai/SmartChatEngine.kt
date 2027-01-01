@@ -79,10 +79,8 @@ class SmartChatEngine(
         }
 
         val contents = JSONArray()
-        synchronized(history) {
-            history.forEach { (role, message) ->
-                contents.put(messageJson(role, message))
-            }
+        historyLines().forEach { (role, message) ->
+            contents.put(messageJson(role, message))
         }
         contents.put(messageJson("user", text))
 
@@ -227,8 +225,8 @@ class SmartChatEngine(
     private suspend fun routerTextFallback(userText: String): String? {
         val activeRouter = router ?: return null
         return try {
-            val prior = synchronized(history) {
-                history.map { (role, message) -> LlmTurn(role == "user", message) }
+            val prior = historyLines().map { (role, message) ->
+                LlmTurn(role == "user", message)
             }
             val turns = prior + LlmTurn(true, userText)
             val reply = activeRouter.chat(systemPrompt, turns, image = null, json = false)
@@ -238,6 +236,25 @@ class SmartChatEngine(
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * History as sent to the model: the newest exchanges keep their full text, older ones
+     * shrink to a one-line stub so a long voice chat stays cheap.
+     */
+    private fun historyLines(): List<Pair<String, String>> = synchronized(history) {
+        val newestStart = history.size - NEWEST_FULL_LINES
+        history.mapIndexed { i, (role, message) ->
+            val text = if (i >= newestStart) message else historyStub(message)
+            role to text
+        }
+    }
+
+    /** One-line <= [OLD_HISTORY_CHARS] stub, matching how Conversation trims older turns. */
+    private fun historyStub(message: String): String {
+        val flat = message.replace(Regex("\\s+"), " ").trim()
+        return if (flat.length <= OLD_HISTORY_CHARS) flat
+        else flat.take(OLD_HISTORY_CHARS - 1) + "…"
     }
 
     private fun rememberExchange(userText: String, reply: String) {
@@ -452,6 +469,8 @@ class SmartChatEngine(
         private const val MAX_OUTPUT_TOKENS = 900
         private const val MAX_USER_CHARS = 1500
         private const val MAX_HISTORY_CHARS = 700
+        private const val OLD_HISTORY_CHARS = 160
+        private const val NEWEST_FULL_LINES = 2
         private const val MAX_TOOL_ROUNDS = 5
         private const val MAX_TOOL_RESULT_CHARS = 1500
 
