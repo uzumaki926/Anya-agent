@@ -21,8 +21,8 @@ android {
         // older devices fall back to the accessibility tree and typed gestures.
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "5.6"
+        versionCode = 13
+        versionName = "5.7"
         vectorDrawables { useSupportLibrary = true }
         // Phone builds ship arm64 + 32-bit ARM only; dropping x86/x86_64 removes ~23 MB
         // of unused ML Kit OCR native libraries from the APK. For the absolute smallest
