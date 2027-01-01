@@ -32,6 +32,11 @@ object RecipeReplay {
     fun decode(code: String): AgentAction? {
         val c = code.trim()
         if (c.isEmpty()) return null
+        // A link carries its own "https://" colons, so it is read before the generic split.
+        if (c.startsWith("open_url:")) {
+            val url = c.removePrefix("open_url:").trim()
+            return if (isHttpUrl(url)) AgentAction.OpenUrl(url) else null
+        }
         val parts = c.split(":", limit = 3)
         return when (parts[0]) {
             "click" -> parts.getOrNull(1)?.toIntOrNull()?.takeIf { it >= 0 }?.let { AgentAction.Tap(it) }
@@ -60,7 +65,6 @@ object RecipeReplay {
             "enter" -> AgentAction.Enter
             "wait" -> parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..10_000 }?.let { AgentAction.Wait(it) }
             "open_app" -> parts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { AgentAction.OpenApp(it) }
-            "open_url" -> parts.getOrNull(1)?.takeIf { isHttpUrl(it) }?.let { AgentAction.OpenUrl(it) }
             else -> null
         }
     }
