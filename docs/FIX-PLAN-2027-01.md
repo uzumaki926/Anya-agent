@@ -127,3 +127,22 @@ own code, strings and step lines; only the behaviour idea was adopted.
 - Run 53161104494 (7c457b3): SUCCESS — unit tests green (all wave-4 tests included), debug +
   release APK assembled.
 - Version bump 5.7 -> 5.8 (versionCode 14) + docs: next run.
+
+### CI evidence (v5.8 release)
+- Run 53162049975 (47b14ff, version bump + docs): FAILED compile — the cancelled voice subagent's
+  half-done `VoiceListener.kt` / `VoiceChatController.kt` edits had been swept in again by
+  `git add -A`. Reverted in a0d9128 (`VoiceListener.kt`, `VoiceChatController.kt`, `Speaker.kt`
+  back to 6d5e710).
+- Run 53162362045 (a0d9128): SUCCESS — unit tests green, debug + release APK assembled.
+- Release `anyaagent-v5.8` published from that run (target a0d9128,
+  `AnyaAgent-v5.8-release.apk` 11.8 MB / `AnyaAgent-v5.8-debug.apk` 23.5 MB).
+- Working rule adopted after two repeat incidents: never `git add -A` from the orchestrator. When
+  subagents are idle/cancelled, add explicit file paths only and check `git status` first.
+
+### Pending (v5.9 candidates, voice/NLU polish)
+- Voice/NLU/history polish from the voice subagent: `voice/Speaker.kt` speech cleanup (JSON field
+  extraction, markdown/fence removal, ~900-char sentence cap), `voice/VoiceListener.kt` single
+  final flush per utterance, error-streak backoff without killing continuous mode, blank-result
+  language retry, `ai/VoiceChatController.kt` language candidates/advance, plus `CommandRouter`
+  hijack-guard and NLU negation tests. Reverted out of a0d9128; re-application in progress on the
+  branch, then CI + version bump 5.9 (versionCode 15).
