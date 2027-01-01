@@ -102,6 +102,7 @@ object Backup {
                     .put("at", r.at)
                     .put("actions", JSONArray(r.actions))
                     .put("plan", JSONArray(r.plan))
+                    .put("sig", r.sig)
             )
         }
         json.put("recipes", arr)
@@ -164,7 +165,8 @@ object Backup {
                     at = o.optLong("at").takeIf { it > 0 } ?: System.currentTimeMillis(),
                     plan = (0 until minOf(plan.length(), 8)).mapNotNull {
                         cleanText(plan.optString(it), 300).ifBlank { null }
-                    }
+                    },
+                    sig = cleanText(o.optString("sig"), 80)
                 )
             }
         }

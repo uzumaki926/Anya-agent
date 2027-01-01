@@ -504,7 +504,9 @@ class AgentForegroundService : Service() {
                 // Ask "did this work?" so the task can be saved as a recipe or a lesson.
                 if (result.actions.isNotEmpty()) {
                     AppState.setFeedback(
-                        com.anyaagent.app.core.FeedbackPrompt(goal, result.actions, controller.lastPlan)
+                        com.anyaagent.app.core.FeedbackPrompt(
+                            goal, result.actions, controller.lastPlan, controller.lastStartSig
+                        )
                     )
                     showFeedbackNotification(goal)
                 }
@@ -594,7 +596,10 @@ class AgentForegroundService : Service() {
     private fun answerFeedback(ok: Boolean) {
         val fb = AppState.feedback.value ?: return
         val recipes = com.anyaagent.app.core.RecipeStore(this)
-        recipes.save(fb.goal, fb.actions, ok = ok, note = if (ok) "" else "did not work", plan = fb.plan)
+        recipes.save(
+            fb.goal, fb.actions, ok = ok, note = if (ok) "" else "did not work",
+            plan = fb.plan, sig = if (ok) fb.sig else ""
+        )
         AppState.clearFeedback()
         runCatching {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager

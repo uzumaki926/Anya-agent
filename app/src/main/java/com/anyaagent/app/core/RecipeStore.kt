@@ -12,7 +12,9 @@ data class Recipe(
     val note: String = "",
     val at: Long = System.currentTimeMillis(),
     /** The planner's steps when the user said it worked: replay them next time, no call. */
-    val plan: List<String> = emptyList()
+    val plan: List<String> = emptyList(),
+    /** Fingerprint of the screen this task started on; a matching screen can be replayed. */
+    val sig: String = ""
 )
 
 /**
@@ -29,13 +31,25 @@ class RecipeStore(context: Context) {
 
     private val sp = context.getSharedPreferences("anya_recipes", Context.MODE_PRIVATE)
 
-    fun save(goal: String, actions: List<String>, ok: Boolean, note: String = "", plan: List<String> = emptyList()) {
+    fun save(
+        goal: String,
+        actions: List<String>,
+        ok: Boolean,
+        note: String = "",
+        plan: List<String> = emptyList(),
+        sig: String = ""
+    ) {
         if (goal.isBlank()) return
         val key = normalize(goal)
         val list = load()
             .filterNot { normalize(it.goal) == key }
             .toMutableList()
-        list.add(Recipe(goal.trim(), actions.take(12), ok, note.trim().take(160), plan = plan.take(8)))
+        list.add(
+            Recipe(
+                goal.trim(), actions.take(12), ok, note.trim().take(160),
+                plan = plan.take(8), sig = sig.take(80)
+            )
+        )
         persist(list.sortedByDescending { it.at }.take(MAX))
     }
 
@@ -112,7 +126,8 @@ class RecipeStore(context: Context) {
                 at = o.optLong("at"),
                 plan = (o.optJSONArray("plan") ?: JSONArray()).let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optString(it).ifBlank { null } }
-                }
+                },
+                sig = o.optString("sig")
             )
         }
     }.getOrDefault(emptyList())
@@ -128,6 +143,7 @@ class RecipeStore(context: Context) {
                     .put("at", r.at)
                     .put("actions", JSONArray(r.actions))
                     .put("plan", JSONArray(r.plan))
+                    .put("sig", r.sig)
             )
         }
         sp.edit().putString(KEY, arr.toString()).apply()

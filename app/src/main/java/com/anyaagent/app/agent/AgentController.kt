@@ -109,6 +109,9 @@ class AgentController(
     /** The planner steps of the current task, so a good run can be saved as a recipe. */
     var lastPlan: List<String> = emptyList()
 
+    /** Screen fingerprint of the first screen of the last run (for zero-token replay). */
+    var lastStartSig: String = ""
+
     /** Set when the next turn must see a complete, fresh screen. */
     private var forceFullUiDumpNextStep = false
 
@@ -155,6 +158,7 @@ class AgentController(
         initialTrustedAuthority: List<String> = emptyList()
     ): RunResult {
         taskStartedAt = SystemClock.elapsedRealtime()
+        lastStartSig = ""
         val steps = carrySteps.toMutableList()
         var pending: AgentAction? = resumeWith
         val queued = ArrayDeque<AgentAction>()
@@ -170,6 +174,8 @@ class AgentController(
         var planGoal = task
         var planList: List<String> = emptyList()
         var preRouted = false
+        var replayChecked = false
+        var replayCandidate: com.anyaagent.app.core.Recipe? = null
         // Frozen before any untrusted screen text is read. Only the user's original
         // request plus explicitly user-authored scene/skill/recipe text can justify
         // send/call/share/delete/open_url steps later in the run.
@@ -257,6 +263,10 @@ class AgentController(
                 if (savedRecipe != null && savedRecipe.ok && savedRecipe.plan.isNotEmpty()) {
                     planGoal = savedRecipe.goal
                     planList = savedRecipe.plan
+                    // Same starting screen next time -> the saved steps can run on their own.
+                    if (savedRecipe.actions.isNotEmpty() && savedRecipe.sig.isNotBlank()) {
+                        replayCandidate = savedRecipe
+                    }
                     // Recipe the user explicitly marked as working.
                     trustedAuthority += savedRecipe.goal
                     trustedAuthority += savedRecipe.plan
@@ -371,6 +381,9 @@ class AgentController(
         var lastAction = ""
         var repeat = 0
         var consecutiveInvalid = 0
+        var noChangeTapStreak = 0
+        var staleTreeStreak = 0
+        var coachMemo: String? = null
         val budget = prefs.taskTokenBudget
         val timeLimit = prefs.taskTimeLimitSeconds
         val baseDeadline = if (timeLimit > 0) System.currentTimeMillis() + timeLimit * 1000L else Long.MAX_VALUE
@@ -495,7 +508,55 @@ class AgentController(
                 return finish(refused, null, steps)
             }
 
+            // A readable tree from an app that gave one before is health evidence; zero
+            // nodes after a readable screen is usually a stale accessibility connection,
+            // not an unreadable page. The two get different coaching.
+            val healthNow = System.currentTimeMillis()
+            if (snapshot.nodes.isNotEmpty()) {
+                ScreenHealth.noteReadable(snapshot.packageName, healthNow)
+                staleTreeStreak = 0
+            } else {
+                when (ScreenHealth.diagnose(snapshot.packageName, 0, healthNow)) {
+                    ScreenHealth.Kind.STALE_CONNECTION -> {
+                        coachMemo = ScreenHealth.STALE_HINT
+                        staleTreeStreak += 1
+                        if (staleTreeStreak >= 3) {
+                            speak(ScreenHealth.STALE_ASK_LINE)
+                            return finish(ScreenHealth.STALE_ASK_LINE, null, steps)
+                        }
+                    }
+                    ScreenHealth.Kind.SELF_DRAWN -> {
+                        coachMemo = ScreenHealth.SELF_DRAWN_HINT
+                        staleTreeStreak = 0
+                    }
+                    ScreenHealth.Kind.OK -> Unit
+                }
+            }
+
             val beforeText = snapshot.asPrompt()
+            if (lastStartSig.isEmpty()) {
+                lastStartSig = RecipeReplay.screenSig(snapshot.packageName, beforeText)
+            }
+
+            // Saved recipe on the very same starting screen: run its steps from the queue —
+            // no model call at all. Any miss clears the queue and the model takes over.
+            if (!replayChecked && pending == null && queued.isEmpty()) {
+                replayChecked = true
+                val cand = replayCandidate
+                if (cand != null && cand.sig == lastStartSig) {
+                    val decoded = cand.actions.mapNotNull { RecipeReplay.decode(it) }
+                    if (decoded.size == cand.actions.size && decoded.isNotEmpty()) {
+                        queued.addAll(decoded)
+                        queuedDone = true
+                        queuedSay = ""
+                        steps += "replay: same screen as last time — running saved steps without the model"
+                        AppState.setCaption("Wahi screen hai — pichhla wala tareeka dohra rahi hoon.")
+                    } else {
+                        steps += "replay skipped: saved steps no longer decode"
+                    }
+                }
+            }
+
             val action: AgentAction
             var stepDoneFlag = false
             var stepSay = ""
@@ -577,8 +638,11 @@ class AgentController(
                         hint = hint,
                         userNote = memory.summaryForPrompt(400),
                         appsLine = AppCatalog.promptLine(context),
-                        appTip = AppTips.tipFor(beforeText)
+                        appTip = AppTips.tipFor(beforeText),
+                        coach = coachMemo
                     )
+                    // One-shot: the hint lives in the next prompt only.
+                    coachMemo = null
                     // Screen steps carry only goal + plan + last steps + the live screen.
                     // The chat history used to be resent with every step and was the
                     // biggest hidden token sink on a free-tier key.
@@ -839,6 +903,25 @@ class AgentController(
                 }
             }
 
+            // Stale node number: the screen changed since the model read it. Never tap a
+            // number that no longer exists — re-read the screen on the next round instead.
+            // TapListItem ka index 1-based row position hai (node id nahi), isliye use yahan
+            // check nahi karte; wo apna target khud dhoondta hai.
+            val staleNodeIndex = when (action) {
+                is AgentAction.Tap -> action.index.takeIf { it !in snapshot.nodes.indices }
+                is AgentAction.LongPress -> action.index.takeIf { it !in snapshot.nodes.indices }
+                else -> null
+            }
+            if (staleNodeIndex != null) {
+                steps += "stale element #$staleNodeIndex — screen changed, re-reading it"
+                // Queued steps (batch or recipe replay) were written for the old screen.
+                queued.clear()
+                failures += 1
+                forceFullUiDumpNextStep = true
+                delay(150L)
+                continue
+            }
+
             when (action) {
                 is AgentAction.Done -> {
                     speak(action.text)
@@ -1006,6 +1089,17 @@ class AgentController(
             val afterSnapshot = runCatching { service.snapshot() }.getOrNull()
             val afterText = afterSnapshot?.asPrompt() ?: beforeText
             val changed = ok && afterText != beforeText
+
+            // Same-spot taps that changed nothing get a way-out hint on the next prompt.
+            if (ok && !changed && AimCoach.isTap(action)) {
+                noChangeTapStreak += 1
+                AimCoach.hint(action, noChangeTapStreak)?.let { h ->
+                    coachMemo = h
+                    steps += h
+                }
+            } else if (changed || !AimCoach.isTap(action)) {
+                noChangeTapStreak = 0
+            }
 
             // Check media playing on the settled snapshot directly (no extra sleep or tree walk).
             if (ok && afterSnapshot != null && afterSnapshot.nodes.any {

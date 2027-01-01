@@ -1,5 +1,7 @@
 package com.anyaagent.app.agent
 
+import com.anyaagent.app.core.Nlu
+
 /**
  * Sabse bada token bachane wala hissa: fixed commands (alarm, volume, time,
  * app kholo) yahan solve hote hain aur model ko bhejе hi nahi jaate.
@@ -77,7 +79,16 @@ object CommandRouter {
         val parts = raw.split(Regex("\\s+(?:aur|and|then)\\s+|\\s*,\\s*", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-        return if (parts.size in 2..3) parts else listOf(raw)
+        if (parts.size !in 2..3) return listOf(raw)
+        // Split only when every part is a real local command. This keeps noun phrases like
+        // "SMS aur WhatsApp" together and leaves mixed chat+command sentences for the brain
+        // instead of turning them into nonsense routes.
+        val allLocal = parts.all { part ->
+            val routed = route(Nlu.normalize(part))
+            routed != null && routed.confidence >= THRESHOLD &&
+                routed.intent !is Intent.Chat && routed.intent !is Intent.AskInfo
+        }
+        return if (allLocal) parts else listOf(raw)
     }
 
     fun route(raw: String): Route? {
@@ -385,11 +396,23 @@ object CommandRouter {
         .removePrefix("for ")
 
     private fun dial(text: String): Route? {
+        // A chat opening before the command ("kaise ho, mummy ko call karo") must not become
+        // part of the contact name.
+        val command = text
+            .replace(
+                Regex(
+                    "^(?:(?:hi|hello|hey|namaste|namaskar|kaise ho|kaisi ho|kya haal(?: hai)?|" +
+                        "good morning|good evening|good night)[\\s,]+)+"
+                ),
+                ""
+            )
+            .replace(Regex("^(?:नमस्ते|नमस्कार|हैलो|हाय)\\s+"), "")
+            .trim()
         // "satyam ko call karo" aur "call karo satyam ko" — dono.
         val name = Regex("(.+?)\\s*(?:ko|se)?\\s*(?:call|phone) (?:karo|lagao|kar do)")
-            .find(text)?.groupValues?.get(1)
+            .find(command)?.groupValues?.get(1)
             ?: Regex("(?:call|phone)\\s*(?:karo|lagao|kar do)\\s+(.+?)(?:\\s+ko)?$")
-                .find(text)?.groupValues?.get(1)
+                .find(command)?.groupValues?.get(1)
             ?: return null
         val cleaned = name
             .replace(Regex("\\b(mujhe|mera|meri|please|zara|ko|se)\\b"), "")

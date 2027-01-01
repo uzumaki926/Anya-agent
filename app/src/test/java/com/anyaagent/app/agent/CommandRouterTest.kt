@@ -135,6 +135,19 @@ class CommandRouterTest {
     }
 
     @Test
+    fun compoundSplitterRequiresRoutablePartsAndKeepsMixedChat() {
+        // "aur" joining a noun phrase is not two commands.
+        assertEquals(listOf("SMS aur WhatsApp"), CommandRouter.splitCompound("SMS aur WhatsApp"))
+
+        // Mixed chat + command stays whole, so the command part is never dropped.
+        val mixed = "kaise ho, mummy ko call karo"
+        assertEquals(listOf(mixed), CommandRouter.splitCompound(mixed))
+        // The command still routes, and the greeting is not part of the contact name.
+        assertEquals(Intent.Dial("mummy"), local(mixed))
+        assertEquals(Intent.Dial("mummy"), local("hi, mummy ko call karo"))
+    }
+
+    @Test
     fun remindersAndContactMessagesRouteCleanly() {
         val rem = local("remind me in 10 minutes to take medicine")
         assertTrue(rem is Intent.SetReminder)
