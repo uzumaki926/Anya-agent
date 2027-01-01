@@ -24,10 +24,21 @@ class ConversationTest {
     }
 
     @Test
-    fun freshSelfContainedCommandSendsNoHistory() {
-        // Token saver: a standalone command does not need the last turns.
-        assertTrue(Conversation.turnsFor("torch on karo").isEmpty())
-        assertTrue(Conversation.turnsFor("WhatsApp kholo").isEmpty())
+    fun longSelfContainedCommandCarriesOnlyTheRecentFloor() {
+        AppState.addUser("pehla message")
+        AppState.addAnya("pehla jawab")
+        AppState.addUser("doosra message")
+        AppState.addAnya("doosra jawab")
+        val all = Conversation.turns()
+        assertTrue(all.size >= 4)
+
+        // Token saver: a long, self-contained command carries only the last two turns.
+        val long = "set an alarm for six in the morning tomorrow please"
+        assertEquals(2, Conversation.turnsFor(long).size)
+
+        // Short follow-ups still get the full window ("yeh kya hai", "kyun").
+        assertEquals(all.size, Conversation.turnsFor("torch on karo").size)
+        assertEquals(all.size, Conversation.turnsFor("yeh kya hai").size)
     }
 
     @Test

@@ -478,8 +478,9 @@ object CommandRouter {
     }
 
     private val CHIT_CHAT = listOf(
-        "hello", "hi", "hey", "namaste", "kaise ho", "kya haal", "kya chal raha", "thanks",
-        "thank you", "shukriya", "good morning", "good night", "good evening", "tum kaun",
+        "hello", "hi", "hey", "namaste", "namaskar", "kaise ho", "kya haal", "kya hal",
+        "kya chal raha", "hi yaar", "thanks", "thank you", "shukriya",
+        "good morning", "good night", "good evening", "tum kaun",
         "tumhara naam", "kya kar rahi ho", "kya kar rahi", "kaisi ho", "how are you",
         "who are you", "your name"
     )
@@ -497,14 +498,33 @@ object CommandRouter {
      * "hi, open whatsapp" is a command with a greeting in front, not small talk.
      */
     private val CHIT_DEVANAGARI = listOf(
-        "नमस्ते", "नमस्कार", "हैलो", "हाय", "कैसे हो", "क्या हाल", "कैसी हो", "थैंक्स", "धन्यवाद"
+        "नमस्ते", "नमस्कार", "हैलो", "हेलो", "हाय", "कैसे हो", "क्या हाल", "कैसी हो",
+        "थैंक्स", "धन्यवाद", "शुक्रिया", "गुड मॉर्निंग", "गुड नाइट", "गुड इवनिंग"
+    )
+
+    /**
+     * Device-action words in Devanagari. A greeting that also contains one of these is a
+     * command with a polite prefix ("नमस्ते ... व्हाट्सएप खोलो"), not small talk.
+     */
+    private val DEVANAGARI_ACTION_CUES = listOf(
+        "खोलो", "खोल दो", "खोल", "बंद करो", "बंद कर", "चलाओ", "चला दो", "बजाओ",
+        "भेजो", "भेज दो", "कॉल करो", "कॉल", "लगाओ", "लगा दो", "दिखाओ", "रुको",
+        "स्क्रीनशॉट", "अलार्म", "टाइमर", "टॉर्च", "वाईफाई", "ब्लूटूथ", "कैमरा",
+        "फोटो", "व्हाट्सएप", "यूट्यूब", "गाना", "मैसेज", "संदेश", "खोजो", "सर्च",
+        "रिमाइंडर", "सेट करो", "डायल"
     )
 
     fun isChitChat(text: String): Boolean {
         val t = text.lowercase().trim()
         if (t.isEmpty() || t.length > 40) return false
+        val hasLatin = t.any { it in 'a'..'z' }
         // A greeting written in Devanagari, on its own (no Latin command in the sentence).
-        if (CHIT_DEVANAGARI.any { t.contains(it) } && t.none { it in 'a'..'z' }) return true
+        // A polite prefix in front of a real command must still reach the router.
+        if (!hasLatin) {
+            val greeting = CHIT_DEVANAGARI.any { t.contains(it) }
+            val action = DEVANAGARI_ACTION_CUES.any { t.contains(it) }
+            if (greeting && !action) return true
+        }
         val words = t.split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return false
         if (words.any { it !in CHIT_FILLER }) return false
@@ -519,11 +539,109 @@ object CommandRouter {
         return Route(Intent.Chat(text), 0.9)
     }
 
-    /** "tasks", "kaam list", "kya chal raha hai" — the tab list. */
+    /**
+     * The task/tab list. A bare mention of "tasks" is not enough: the user must ask to
+     * actually show/list/open it. Capability questions ("what tasks can you do?") are
+     * conversation and fall through to the brain instead of opening the list.
+     */
     private fun listTabs(text: String): Route? {
-        val words = listOf("tasks", "task list", "kaam list", "kaam kya", "mere tasks", "kitne task", "tab list")
-        if (words.none { text.contains(it) }) return null
+        val mentionsTasks = Regex("(tasks?|task list|kaam|tab list|tabs?)").containsMatchIn(text)
+        if (!mentionsTasks) return null
+
+        // Explicit list/show intent: an imperative verb or a phrase that itself requests
+        // the list ("task list", "mere tasks", "kitne task").
+        val wantsList = Regex(
+            "(dikhao|dikha\\s*do|dikha|\\blist\\b|show|open\\s+(?:the\\s+)?tasks?|" +
+                "tasks?\\s+open|batao\\s+kitne|kitne\\s+(?:tasks?|kaam)|" +
+                "mere\\s+(?:tasks?|kaam)|task\\s+list|kaam\\s+list|tab\\s+list)"
+        ).containsMatchIn(text)
+        if (!wantsList) return null
+
+        // "what tasks can you do" / "which tasks do you support" — a capability question.
+        val capabilityQuestion = Regex(
+            "(can you|could you|do you|what\\s+(?:all\\s+)?(?:tasks?|kaam)|" +
+                "which\\s+(?:tasks?|kaam)|kaun\\s+(?:se\\s+)?(?:tasks?|kaam)|" +
+                "kya\\s+kya\\s+(?:kar|sak|tasks?)|kar\\s+sakte?\\s+ho|sakti\\s+ho)"
+        ).containsMatchIn(text)
+        if (capabilityQuestion) return null
+
         return Route(Intent.ListTabs, 0.9)
+    }
+
+    /**
+     * Explicit lookup/news cues. A question carrying one of these is a real information
+     * request even if the rest is short ("IPL score kya hai", "weather kaisa hai").
+     */
+    private val INFO_LOOKUP_CUES = listOf(
+        "search", "google", "news", "score", "match", "weather", "price", "rating",
+        "kisne jeeta", "khabar", "खबर", "मौसम", "तापमान", "खोज"
+    )
+
+    /**
+     * Words that name no searchable entity of their own: question words, pronouns and
+     * deictics, auxiliaries, light conversational verbs, particles and time deictics.
+     * After removing these, a genuine factual question still names its subject
+     * ("india capital", "ipl score"), while a purely conversational/deictic question
+     * ("yeh kya hai", "what do you think", "kal kya hua tha") leaves nothing behind.
+     */
+    private val ASK_LIGHT_WORDS: Set<String> = setOf(
+        // question words
+        "kya", "kaun", "kab", "kahan", "kaha", "kitne", "kitna", "kitni", "kaise", "kaisa",
+        "kaisi", "kyun", "kyu", "kyon", "kyuki", "what", "who", "whom", "whose", "when",
+        "where", "why", "how", "which", "info", "information",
+        // pronouns / deictics
+        "yeh", "ye", "yah", "yahi", "woh", "wo", "vah", "vahi", "this", "that", "these",
+        "those", "it", "its", "here", "there", "yahan", "wahan", "yaha", "waha",
+        "tum", "tumhara", "tumhari", "tumhe", "tumko", "tumne", "tumse", "tu", "tera",
+        "teri", "tujhe", "aap", "aapka", "aapki", "aapko", "aapne", "apna", "apni", "apne",
+        "main", "mein", "mujhe", "mujhko", "mera", "meri", "mere", "hum", "humne", "humein",
+        "humara", "humari", "you", "your", "yours", "me", "my", "mine", "i", "we", "our",
+        "ours", "he", "she", "they", "them", "his", "her", "hers", "their", "theirs", "us",
+        // Hindi auxiliaries / light verbs
+        "hai", "hain", "ho", "hoon", "hoga", "hogi", "honge", "tha", "thi", "the", "hua",
+        "hui", "hue", "huye", "hona", "hota", "hoti", "hote", "hoke", "kar", "karo", "karna",
+        "karte", "karti", "kiya", "kiye", "raha", "rahi", "rahe", "rha", "rhi", "rhe",
+        "gaya", "gayi", "gaye", "ja", "jao", "jaa", "do", "de", "dena", "diya", "di", "dene",
+        "le", "lo", "lena", "liya", "lene", "batao", "bata", "batana", "bolo", "bol", "kaho",
+        "chahiye", "lagta", "lagti", "lagte", "lage",
+        // English auxiliaries / light conversational verbs
+        "is", "am", "are", "was", "were", "be", "been", "being", "do", "does", "did",
+        "doing", "done", "have", "has", "had", "having", "will", "would", "shall", "should",
+        "can", "could", "may", "might", "must", "need", "think", "thought", "mean", "meant",
+        "know", "knew", "known", "say", "said", "saying", "tell", "told", "telling", "go",
+        "going", "went", "gone", "get", "got", "getting", "make", "made", "making", "want",
+        "wanted",
+        // particles / conjunctions / generic fillers
+        "ki", "ka", "ke", "ko", "se", "par", "pe", "per", "me", "and", "or", "but", "if",
+        "then", "than", "to", "of", "in", "on", "at", "by", "for", "from", "with", "about",
+        "into", "onto", "up", "down", "out", "off", "over", "under", "again", "also", "just",
+        "only", "very", "too", "so", "as", "no", "yes", "na", "nahi", "nahin", "not", "ek",
+        "please", "plz", "bhai", "yaar", "yar", "dost", "bro", "ji", "sir",
+        // time deictics (not concrete subjects on their own)
+        "aaj", "kal", "abhi", "ab", "tab", "jab", "kabhi", "phir", "fir", "baad", "pehle",
+        "aage", "piche", "time", "day", "today", "tomorrow", "yesterday", "now", "later",
+        "before", "after",
+        // generic things/people that do not name a lookup target
+        "naam", "baat", "cheez", "cheezein", "chiz", "tarah", "type", "kind", "way",
+        "thing", "stuff", "something", "anything", "nothing", "someone", "anyone",
+        "everyone", "kuch", "sab", "sabhi", "log", "people", "person", "insan", "aadmi"
+    )
+
+    /**
+     * True when the question names a concrete subject after stripping question words,
+     * pronouns, auxiliaries and generic nouns. Pure-digit tokens do not count, so a lone
+     * number cannot masquerade as an entity.
+     */
+    private fun hasConcreteInformationSubject(text: String): Boolean {
+        val tokens = text.lowercase()
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        return tokens.any { token ->
+            token.length > 1 &&
+                token !in ASK_LIGHT_WORDS &&
+                !token.all { it.isDigit() }
+        }
     }
 
     /** "aaj ka match kya hai", "kisne jeeta" — a question, answered by a web search. */
@@ -540,6 +658,15 @@ object CommandRouter {
             Regex("\\b" + Regex.escape(w) + "\\b").containsMatchIn(text)
         }
         if (!hit) return null
+
+        val explicitLookup = INFO_LOOKUP_CUES.any { cue ->
+            if (cue.any { it.code > 127 }) text.contains(cue)
+            else Regex("\\b" + Regex.escape(cue) + "\\b").containsMatchIn(text)
+        }
+        // Without an explicit search/news cue, require a real entity. Generic conversational
+        // questions ("yeh kya hai", "what do you think") fall through to Chat/the brain.
+        if (!explicitLookup && !hasConcreteInformationSubject(text)) return null
+
         val query = text
             .replace(
                 Regex("\\b(mujhe|muje|batao|bata do|bata|please|zara|kuch|info|jankari|do|de|de do|dena|ke bare me|ke baare me|about|kaam|ki|ka|ke|hai|hain|tha|thi|bhai|yaar|chahiye|ek|baat|cheez|cheezon|ke liye)\\b", RegexOption.IGNORE_CASE),
@@ -557,13 +684,37 @@ object CommandRouter {
         return Route(Intent.AskInfo(query), 0.85)
     }
 
-    /** "report", "kya aaya tha", "missed call batao" — the local call/message summary. */
+    /**
+     * The local call/message digest ("missed call batao", "kya messages aaye").
+     *
+     * Generic recap words ("summary", "kya hua tha", "kya aaya") are only a report when
+     * call/message context is present, so "movie ki summary" or "kal kya hua tha" are not
+     * hijacked away from conversation. Phrases that already name calls/messages are strong
+     * enough on their own, as is the explicit "report" feature word.
+     */
     private fun report(text: String): Route? {
-        val words = listOf(
-            "report", "missed call", "who called", "kisne call", "call aaya", "kya aaya",
-            "message aaya", "msg aaya", "kya message", "summary", "batao kya aaya", "kya hua tha"
+        val strongPhrases = listOf(
+            "report", "missed call", "missed calls", "who called", "kisne call",
+            "call aaya", "calls aaye", "call aaye", "kisne phone", "kiska call",
+            "message aaya", "messages aaye", "message aaye", "msg aaya", "msgs aaye",
+            "kya message", "kya messages", "kya msg", "kya calls", "call summary",
+            "message summary", "missed call list"
         )
-        return if (words.any { text.contains(it) }) Route(Intent.Report, 0.9) else null
+        if (strongPhrases.any { text.contains(it) }) return Route(Intent.Report, 0.9)
+
+        val recapPhrases = listOf(
+            "summary", "kya hua tha", "kya hua", "kya aaya", "batao kya aaya",
+            "aaj kya hua", "kal kya hua", "kya news", "update do"
+        )
+        val hasRecap = recapPhrases.any { text.contains(it) }
+        if (!hasRecap) return null
+
+        // The recap must be about calls/messages, not a movie, day or general life.
+        val callMessageContext = Regex(
+            "(call|calls|called|calling|missed|sms|message|messages|msg|msgs|phone|" +
+                "who called|कॉल|मिस्ड|मैसेज|संदेश|फोन)"
+        ).containsMatchIn(text)
+        return if (callMessageContext) Route(Intent.Report, 0.9) else null
     }
 
     /** "wifi on/off", "bluetooth on/off", "connect <name>" — local, no model call. */

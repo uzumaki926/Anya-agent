@@ -11,14 +11,23 @@ import com.anyaagent.app.llm.LlmTurn
  */
 object Conversation {
 
-    /** How many messages (user + Anya) go with a prompt. */
-    const val KEEP = 6
+    /** How many messages (user + Anya) can go with a prompt for a follow-up/short turn. */
+    const val KEEP = 8
 
     /**
      * Cap per message in the history. Old task results and long replies used to be
      * resent word for word with every call — the main reason a free-tier key ran out.
      */
-    const val MAX_TURN_CHARS = 400
+    const val MAX_TURN_CHARS = 600
+
+    /**
+     * Cheap continuity floor: even a self-contained command carries this many most recent
+     * turns, so "yeh kya hai" / "kyun" / "phir kya hua" still have the immediate thread.
+     */
+    private const val ALWAYS_RECENT_TURNS = 2
+
+    /** Utterances at or below this word count are treated as short and get the full window. */
+    private const val SHORT_UTTERANCE_WORDS = 6
 
     /** History turns, oldest first, not including the message being handled now. */
     fun turns(limit: Int = KEEP): List<LlmTurn> {
@@ -36,21 +45,27 @@ object Conversation {
     }
 
     /**
-     * History only when the sentence actually points back at an earlier turn.
+     * History selection for the next prompt.
      *
-     * Sending six turns with every command was a big hidden token cost on free keys; a
-     * fresh self-contained command ("torch on", "Riya ko message bhejo") does not need them.
-     * Back-references ("iska", "phir se"), continuations ("aur volume badhao") and
-     * one-word replies ("haan") still get the thread.
+     * Continuity fix: the two most recent turns are ALWAYS included when any history exists,
+     * because short follow-ups such as "yeh kya hai", "kyun" or "phir kya hua" do not always
+     * contain a recognised back-reference. The full [KEEP]-turn window is sent when the
+     * sentence points back, continues, is a one-word reply, asks about an earlier turn, or is
+     * simply short (<= [SHORT_UTTERANCE_WORDS] words). Long, self-contained commands only pay
+     * for the cheap two-turn floor.
      */
     fun turnsFor(rawUtterance: String, limit: Int = KEEP): List<LlmTurn> {
         val text = rawUtterance.trim()
         if (text.isEmpty()) return emptyList()
         val normalized = Nlu.normalize(text)
-        val oneWord = normalized.split(" ").count { it.isNotBlank() } <= 1
+        val wordCount = normalized.split(" ").count { it.isNotBlank() }
+        val oneWord = wordCount <= 1
+        val short = wordCount <= SHORT_UTTERANCE_WORDS
         val needsHistory = Nlu.refersBack(text) || Nlu.isContinuation(text) || oneWord ||
             Nlu.asksAboutEarlierTurn(text)
-        return if (needsHistory) turns(limit) else emptyList()
+        val recent = turns(limit)
+        if (recent.isEmpty()) return emptyList()
+        return if (needsHistory || short) recent else recent.takeLast(ALWAYS_RECENT_TURNS)
     }
 
     /** Older conversation lines outside the active [KEEP] window, compressed into one brief line. */
@@ -58,10 +73,11 @@ object Conversation {
         val all = AppState.messages.value
         val list = if (all.isNotEmpty() && all.last().fromUser) all.dropLast(1) else all
         if (list.size <= limit) return ""
-        val older = list.dropLast(limit).takeLast(6)
-        return older.joinToString(" | ") { m ->
-            (if (m.fromUser) "U" else "A") + ": " + m.text.replace("\n", " ").take(55)
+        val older = list.dropLast(limit).takeLast(8)
+        val summary = older.joinToString(" | ") { m ->
+            (if (m.fromUser) "U" else "A") + ": " + m.text.replace("\n", " ").take(120)
         }
+        return summary.take(400)
     }
 
     /** The last thing the user said that is not the current message. */
@@ -79,7 +95,7 @@ object Conversation {
             append("conversation: ")
             append(
                 recent.joinToString(" | ") { m ->
-                    (if (m.fromUser) "user" else "anya") + ": " + m.text.replace("\n", " ").take(90)
+                    (if (m.fromUser) "user" else "anya") + ": " + m.text.replace("\n", " ").take(140)
                 }
             )
             append(". ")

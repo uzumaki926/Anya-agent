@@ -58,19 +58,20 @@ class VoiceListener(
     private var pendingAlternatives: List<String> = emptyList()
     private var turnFlush: Runnable? = null
 
-    /** Preferred language first, then the other Indian language for Hinglish accuracy. */
-    private val languages: List<String> = buildLanguages()
+    /** Language last used to decode a real utterance; preferred on the next start. */
+    private var lastGoodLanguage: String? = null
 
-    private fun buildLanguages(): List<String> {
-        val primary = preferredLanguage()
-        val list = when {
-            primary.startsWith("hi", true) -> listOf("hi-IN", "en-IN")
-            primary.startsWith("en-IN", true) -> listOf("en-IN", "hi-IN")
-            primary.startsWith("en", true) -> listOf(primary, "en-IN", "hi-IN")
-            else -> listOf(primary, "en-IN", "hi-IN")
-        }
-        return list.distinct().take(3)
-    }
+    /** Language of the attempt in progress (reported back into [lastGoodLanguage] on success). */
+    private var currentLanguage: String = AsrLanguages.EN_IN
+
+    /**
+     * Ordered recognition languages: Indian English first for Hinglish, Hindi next, and the
+     * device tag when it differs — see [AsrLanguages.candidates].
+     */
+    private var languages: List<String> = buildLanguages()
+
+    private fun buildLanguages(): List<String> =
+        AsrLanguages.candidates(preferredLanguage(), lastGoodLanguage)
 
     private fun cancelRestart() {
         restartRunnable?.let { main.removeCallbacks(it) }
@@ -151,6 +152,7 @@ class VoiceListener(
     }
 
     private fun startWith(language: String) {
+        currentLanguage = language
         main.post {
             if (destroyed) return@post
             val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -298,10 +300,14 @@ class VoiceListener(
                 override fun onError(error: Int) {
                     if (destroyed) return
                     listening = false
-                    if (usingOnDevice) {
-                        // On-device recogniser unusable on this ROM: fall back to the system one.
+                    // Only a genuine recogniser failure justifies switching away from
+                    // on-device recognition; silence (NO_MATCH / SPEECH_TIMEOUT) and a busy
+                    // engine must never permanently disable it.
+                    if (usingOnDevice && AsrLanguages.isRecognizerUnavailable(error)) {
                         forceSystemRecognizer = true
                         usingOnDevice = false
+                        runCatching { recognizer?.destroy() }
+                        recognizer = null
                     }
                     // 11 = ERROR_SERVER_DISCONNECTED, 14 = ERROR_SERVER_BUSY, 4 = ERROR_SERVER,
                     // 5 = ERROR_CLIENT, 8 = ERROR_RECOGNIZER_BUSY, 1/2 = network.
@@ -318,8 +324,7 @@ class VoiceListener(
                         }, 450L)
                         return
                     }
-                    val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    val retryable = AsrLanguages.isSilenceOrNoMatch(error)
                     if (retryable) {
                         if (languageAttempt < languages.lastIndex) {
                             // Same words, other language: this is the cheapest accuracy win there is.
@@ -357,6 +362,10 @@ class VoiceListener(
                         if (continuous) restartQuietly(80L)
                     } else {
                         languageAttempt = 0
+                        if (currentLanguage != lastGoodLanguage) {
+                            lastGoodLanguage = currentLanguage
+                            languages = buildLanguages()
+                        }
                         handleFinal(text, candidates.take(3))
                         if (continuous) restartQuietly(40L)
                     }

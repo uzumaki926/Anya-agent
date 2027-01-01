@@ -20,6 +20,19 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+/** Devanagari block; used to pick the TTS language from the script of the text. */
+private val DEVANAGARI_RANGE = 0x0900..0x097F
+
+/**
+ * Strips markdown noise and collapses whitespace before the text reaches a TTS engine.
+ * The spoken reply is capped so a huge screen dump can never be read out loud.
+ */
+private fun cleanForSpeech(text: String): String = text
+    .replace(Regex("[*_`#]"), " ")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+    .take(600)
+
 /**
  * Reads Anya's answers out loud. The phone's own voice is used by default; if the user picks
  * an online voice in Settings (VoiceRSS / Google / ElevenLabs) and pastes a key, that voice
@@ -60,6 +73,12 @@ class Speaker(context: Context) {
 
     private var lastUtteranceId: String = ""
 
+    /**
+     * Language tag last applied to the shared TTS engine ("hi-IN"/"en-IN"). Cached so
+     * [android.speech.tts.TextToSpeech.setLanguage] is only called when the script changes.
+     */
+    private var appliedLanguageTag: String? = null
+
     private val audioManager: AudioManager? by lazy {
         runCatching { appContext.getSystemService(AudioManager::class.java) }.getOrNull()
     }
@@ -71,6 +90,8 @@ class Speaker(context: Context) {
     private fun createTts() {
         if (shutdownDone) return
         initFailed = false
+        // A fresh engine starts on its own default language.
+        appliedLanguageTag = null
         val created = runCatching {
             TextToSpeech(appContext) { status ->
                 runOnMain {
@@ -126,6 +147,7 @@ class Speaker(context: Context) {
                     val pendingId = lastUtteranceId.ifBlank { "anya-${generation.get()}" }
                     pendingText = null
                     if (!pending.isNullOrBlank()) {
+                        applyLanguageForText(engine, pending)
                         requestFocus()
                         val queued = engine.speak(pending, TextToSpeech.QUEUE_FLUSH, null, pendingId)
                         if (queued == TextToSpeech.ERROR) {
@@ -159,6 +181,50 @@ class Speaker(context: Context) {
             val result = runCatching { engine.setLanguage(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) return
         }
+    }
+
+    /**
+     * Picks the TTS language from the SCRIPT of the text about to be spoken (F16).
+     *
+     * A phone set to English used to read Hindi replies with English phonetics because the
+     * language was chosen once from the device locale. Devanagari text -> hi-IN; everything
+     * else (including Latin-script Hinglish) -> en-IN first, which handles Hinglish better.
+     * The result is cached per desired tag; if Hindi data is missing the engine default is
+     * kept and speaking continues — this never throws.
+     */
+    private fun applyLanguageForText(engine: TextToSpeech, text: String) {
+        val hasDevanagari = text.any { ch -> ch.code in DEVANAGARI_RANGE }
+        val desiredTag = if (hasDevanagari) "hi-IN" else "en-IN"
+        if (desiredTag == appliedLanguageTag) return
+
+        val candidates: List<Locale> = if (hasDevanagari) {
+            listOf(
+                Locale.forLanguageTag("hi-IN"),
+                Locale.getDefault(),
+                Locale.forLanguageTag("en-IN"),
+                Locale.ENGLISH
+            )
+        } else {
+            listOf(
+                Locale.forLanguageTag("en-IN"),
+                Locale.getDefault(),
+                Locale.ENGLISH,
+                Locale.forLanguageTag("hi-IN")
+            )
+        }
+        for (locale in candidates) {
+            val result = runCatching { engine.setLanguage(locale) }
+                .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (result != TextToSpeech.LANG_MISSING_DATA &&
+                result != TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                appliedLanguageTag = desiredTag
+                return
+            }
+        }
+        // Nothing explicit was usable: leave the engine default and remember the request so
+        // we do not re-run this fallback for every sentence in the same script.
+        appliedLanguageTag = desiredTag
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -226,11 +292,7 @@ class Speaker(context: Context) {
 
     @Synchronized
     fun speak(text: String) {
-        val clean = text
-            .replace(Regex("[*_`#]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .take(600)
+        val clean = cleanForSpeech(text)
         if (clean.isEmpty() || shutdownDone) return
 
         val gen = generation.incrementAndGet()
@@ -277,6 +339,7 @@ class Speaker(context: Context) {
                 return@runOnMain
             }
             stopPlayerLocked()
+            applyLanguageForText(engine, clean)
             requestFocus()
             val queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "anya-$gen")
             if (queued == TextToSpeech.ERROR) {
