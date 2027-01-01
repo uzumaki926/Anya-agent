@@ -1107,12 +1107,18 @@ class AgentController(
             // One‑shot screen spot: when the aim streak is >= 2 and we have not yet
             // tried spotting for this goal, and a screenshot is still within budget,
             // capture the screen and ask the model to identify the target cell or label.
-            val canSpot = ScreenSpotter.shouldSpot(
+            // ok sirf tab hi spot karo jab aaya hua tap screen nahi badla (aim miss) —
+            // warna vision call kharch kar ke queued tap batch-clear me chala jaata.
+            // strictPrivacy + sensitive screen par screenshot capture bhi nahi hota.
+            val canSpot = ok && ScreenSpotter.shouldSpot(
                 noChangeTapStreak,
-                spotTriedForGoal != planGoal,
-                prefs.visionEnabled && visionShots < MAX_VISION_SHOTS
+                spotTriedForGoal == planGoal,
+                prefs.visionEnabled && visionShots < MAX_VISION_SHOTS &&
+                    !snapshot.blocked &&
+                    !(prefs.strictPrivacy && snapshot.nodes.any { it.sensitive })
             )
             if (canSpot) {
+                // Screenshot nahi ban paaya to kuch mat karo — normal loop hi chalega.
                 val b64 = withContext(Dispatchers.IO) {
                     service.screenshotBase64(
                         nodes = snapshot.nodes,
@@ -1122,41 +1128,49 @@ class AgentController(
                 }
                 if (b64 != null) {
                     visionShots++
+                    val spotPrompt = ScreenSpotter.userPrompt(planGoal, coachMemo)
                     try {
                         val reply = router.chat(
                             system = ScreenSpotter.systemPrompt(),
-                            turns = listOf(LlmTurn(true, ScreenSpotter.userPrompt(planGoal, coachMemo))),
+                            turns = listOf(LlmTurn(fromUser = true, text = spotPrompt)),
                             image = LlmImage(b64),
                             json = true
                         )
+                        // Is vision call ka kharcha bhi task budget me count karo.
+                        spentTokens += reply.tokens.takeIf { it > 0 }
+                            ?: ((ScreenSpotter.systemPrompt().length + spotPrompt.length) / 4 +
+                                40 + IMAGE_TOKEN_ESTIMATE)
                         val spot = ScreenSpotter.parse(reply.text)
-                        val cell = spot?.cell
-                        val label = spot?.label
+                        val spotCell = spot?.cell
+                        val spotLabel = spot?.label
+                        // Cell ho to grid tap, label ho to label tap — dono queue me daal
+                        // kar agle step par chala jayega. Reply bekaar ho to kuch nahi.
                         when {
-                            cell != null -> {
-                                queued.add(AgentAction.TapGrid(cell))
-                                steps += "screen spot: cell $cell"
+                            spotCell != null -> {
+                                // Purana done-flag hamare naye tap par na chipke.
+                                queuedDone = false
+                                queued.addFirst(AgentAction.TapGrid(spotCell))
+                                steps += "screen spot: cell $spotCell"
                                 noChangeTapStreak = 0
-                                spotTriedForGoal = planGoal
                             }
-                            label != null -> {
-                                queued.add(AgentAction.TapLabel(label))
-                                steps += "screen spot: label $label"
+                            spotLabel != null -> {
+                                queuedDone = false
+                                queued.addFirst(AgentAction.TapLabel(spotLabel))
+                                steps += "screen spot: label $spotLabel"
                                 noChangeTapStreak = 0
-                                spotTriedForGoal = planGoal
-                            }
-                            else -> {
-                                // parse failed – mark as tried so we don't loop forever
-                                spotTriedForGoal = planGoal
                             }
                         }
                     } catch (e: LlmException) {
-                        // ignore model failure, still set the tried flag so it never retries forever
-                        spotTriedForGoal = planGoal
+                        // Model call fail: chup-chaap normal loop par wapas; DebugDump
+                        // me sirf diagnosis ke liye likha, user ko kuch nahi bolte.
+                        DebugDump.write(
+                            context,
+                            "screen spot model error",
+                            "goal: $planGoal\nerror: ${e.message}"
+                        )
                     }
-                } else {
-                    // No screenshot possible (vision off, blocked screen, older Android):
-                    // do not keep trying for this goal.
+                    // Ek hi vision call per goal — cell mile, label mile ya reply bekaar,
+                    // is goal par aage dobara spot kabhi nahi.
                     spotTriedForGoal = planGoal
                 }
             }
