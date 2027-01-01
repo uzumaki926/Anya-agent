@@ -38,6 +38,16 @@ import java.util.Locale
 private const val MAX_VISION_SHOTS = 4
 private const val IMAGE_TOKEN_ESTIMATE = 1200
 
+// Warm Hinglish safety copy. The block itself never changes — these only change how the
+// refusal is spoken. Keep each line short enough for TTS, no markdown/JSON.
+private const val PAYMENT_STEP_LINE = "Ye payment/UPI wala step main nahi kar sakti — aap please khud complete kar do. Baaki ka kaam main kar dungi."
+private const val BLOCKED_APP_LINE = "Ye banking/UPI ya password-manager app private hai — main yahan kaam nahi kar sakti. Aap khud use kar lo."
+private const val BLOCKED_SECTION_LINE = "Ye app ya section main use nahi kar sakti."
+private const val SECRET_OUTGOING_LINE = "OTP, password, PIN, CVV ya card details main message/type karke send nahi karti — please aap khud daal do."
+private const val SECRET_FIELD_LINE = "Ye password/PIN/CVV/card wala field hai — main yahan type nahi kar sakti. Aap khud fill kar do, phir mujhe bolo."
+private const val UNSAFE_LINK_LINE = "Ye link safe nahi lag raha (sirf https aur public websites allowed hain), isliye main ise open nahi karungi."
+private const val STALE_TARGET_LINE = "Screen badal gayi — dobara dekh kar try karti hoon."
+
 data class RunResult(
     val text: String,
     val pendingAction: AgentAction? = null,
@@ -382,7 +392,7 @@ class AgentController(
                 snapshot = service.snapshot()
             }
             if (!snapshot.blocked && service.looksLocked()) {
-                speak("This app is locked. Please unlock it — I will continue after that.")
+                speak("Ye app lock hai — please unlock kar dijiye, uske baad main aage badhungi.")
                 AppState.setCaption("Waiting for you to unlock the app…")
                 var waited = 0
                 while (waited < 90) {
@@ -392,7 +402,7 @@ class AgentController(
                     if (!service.looksLocked()) break
                 }
                 if (service.looksLocked()) {
-                    return finish("The app is still locked. Unlock it, then say the task again.", null, steps)
+                    return finish("App abhi bhi locked hai. Unlock karke task dobara bol dijiye.", null, steps)
                 }
                 steps += "app lock opened by the user — continuing"
                 delay(500L)
@@ -408,7 +418,12 @@ class AgentController(
                 }
             }
             if (snapshot.blocked) {
-                return finish(snapshot.blockedReason ?: "This app is blocked.", null, steps)
+                // blockedReason is the concise user-facing Hinglish line from the service
+                // (the same text is also embedded in the model prompt); make sure it is
+                // actually spoken, not only returned as chat text.
+                val refused = snapshot.blockedReason ?: BLOCKED_SECTION_LINE
+                speak(refused)
+                return finish(refused, null, steps)
             }
 
             val beforeText = snapshot.asPrompt()
@@ -573,7 +588,7 @@ class AgentController(
             // Money is never sent by Anya, whatever the settings say.
             val reason = action.permissionReason(snapshot)
             if (reason != null) {
-                val refused = "I won't do a payment step (${action.describe()}). Please pay yourself."
+                val refused = PAYMENT_STEP_LINE
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -582,7 +597,7 @@ class AgentController(
             // other ordinary requests run naturally without an extra authority gate.
             val stepKind = Policy.kindOf(Policy.labelOf(action, snapshot))
             if (Policy.isHardBlocked(stepKind)) {
-                val refused = "I won't do a payment step (${action.describe()}). Please pay yourself."
+                val refused = PAYMENT_STEP_LINE
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -593,14 +608,17 @@ class AgentController(
                 else -> null
             }
             if (outgoingText != null && Redactor.containsSensitiveData(outgoingText)) {
-                val refused = "I won't send OTP, password or card-like sensitive text. Please send it yourself."
+                val refused = SECRET_OUTGOING_LINE
                 speak(refused)
                 return finish(refused, null, steps)
             }
-            // A model-proposed link is opt-in from the user's own sentence, never from
-            // text planted on the screen. This blocks injected phishing URLs.
+            // Named-host authority: when the user named a host, the proposed URL must match
+            // it (or a subdomain). With no host named, any public host is allowed; scheme
+            // and private-address safety is enforced by ActionParser/WebUrlPolicy.
             if (action is AgentAction.OpenUrl && !goalLock.allowsOpenUrl(action.url)) {
-                val refused = "You didn't ask me to open that link (or the host didn't match), so I won't open it."
+                // Safety (scheme/private IP) is enforced by ActionParser/WebUrlPolicy and
+                // at the openUrl boundary; this branch is the named-host authority refusal.
+                val refused = goalLock.openUrlMismatchLine(action.url)
                 speak(refused)
                 return finish(refused, null, steps)
             }
@@ -660,14 +678,23 @@ class AgentController(
                     Redactor.looksSecret(hintLabel, typedText) ||
                     Redactor.looksSecret("", typedText)
                 val sensitivePayload = Redactor.containsSensitiveData(typedText)
-                val blockedTyping = missingTarget ||
-                    ((secretBlocked || sensitivePayload) && !otpEntry &&
-                        !(otpShape && !outgoingSurface && !secretBlocked))
-                if (blockedTyping) {
-                    return finish(
-                        "This is a password/card-like sensitive field or data — I won't type there. Please fill it yourself, then try again.",
-                        null, steps
-                    )
+                val secretTypingBlocked =
+                    (secretBlocked || sensitivePayload) && !otpEntry &&
+                        !(otpShape && !outgoingSurface && !secretBlocked)
+                if (secretTypingBlocked) {
+                    val refused = SECRET_FIELD_LINE
+                    speak(refused)
+                    return finish(refused, null, steps)
+                }
+                // A stale/missing node index after the screen changed is NOT a secret
+                // problem: skip this one action and let the next loop re-read the screen,
+                // instead of ending the task with the password-field refusal.
+                if (missingTarget) {
+                    speak(STALE_TARGET_LINE)
+                    steps += "type target missing/stale (idx=$idx) — re-reading screen before typing"
+                    failures += 1
+                    delay(250L)
+                    continue
                 }
             }
 
@@ -898,6 +925,13 @@ class AgentController(
 
             if (action is AgentAction.OpenApp && !ok) {
                 openAppFailures++
+                // A blocklisted banking/UPI/password app refuses to launch by design:
+                // say so immediately instead of retrying into a misleading "not installed".
+                val blockedPkg = ScreenAgentService.instance?.lastOpenBlockedPackage
+                if (blockedPkg != null) {
+                    speak(BLOCKED_APP_LINE)
+                    return finish(BLOCKED_APP_LINE, null, steps)
+                }
                 if (openAppFailures >= 2) {
                     return finish(
                         "\"${action.name}\" is not installed on this phone. Say the name correctly, or install it from the Play Store and try again.",
@@ -1063,7 +1097,7 @@ class AgentController(
             return b64?.let { DeviceActions.saveScreenshot(context, it) }
         }
         if (intent is Intent.Message && Redactor.containsSensitiveData(intent.body)) {
-            return "I won't send OTP, password or card-like sensitive text. Please send it yourself."
+            return SECRET_OUTGOING_LINE
         }
         if (intent is Intent.Message && intent.whatsapp) {
             AutoReply.noteUserReply(context)
@@ -1119,7 +1153,7 @@ class AgentController(
                 is DirectOp.OpenUrl -> {
                     // Defense in depth: only http(s)/bare hosts, normalized to https.
                     if (!ActionParser.isSafeUrl(op.url)) {
-                        notes += "That link was not safe."
+                        notes += UNSAFE_LINK_LINE
                     } else {
                         val trimmed = op.url.trim()
                         val safeUrl = when {
@@ -1153,7 +1187,7 @@ class AgentController(
                 }
                 is DirectOp.SendWhatsApp -> {
                     if (Redactor.containsSensitiveData(op.text)) {
-                        notes += "I won't send OTP, password or card-like sensitive text."
+                        notes += SECRET_OUTGOING_LINE
                         continue
                     }
                     AutoReply.noteUserReply(context)
@@ -1178,7 +1212,7 @@ class AgentController(
                 }
                 is DirectOp.SendSms -> {
                     if (Redactor.containsSensitiveData(op.text)) {
-                        notes += "I won't send OTP, password or card-like sensitive text."
+                        notes += SECRET_OUTGOING_LINE
                         continue
                     }
                     val digits = op.to.filter { it.isDigit() }.ifBlank {

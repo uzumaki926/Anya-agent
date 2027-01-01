@@ -56,22 +56,57 @@ class DirectOpGuardTest {
     }
 
     @Test
-    fun openUrlRequiresHostMatch() {
-        val evil = DirectOp.OpenUrl("https://evil.example")
-        assertNotNull(DirectOpGuard.violation("open WhatsApp", listOf(evil)))
-        assertNull(DirectOpGuard.violation("open example.com", listOf(DirectOp.OpenUrl("https://www.example.com/x"))))
-        assertNotNull(DirectOpGuard.violation("open example.com", listOf(evil)))
+    fun privateAndLoopbackUrlsAreRejectedEvenWithOpenLinkIntent() {
+        listOf(
+            "https://127.0.0.1/",
+            "https://10.0.0.1/",
+            "https://192.168.1.1/",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/",
+            "https://2130706433/"
+        ).forEach { url ->
+            assertNotNull("expected private/unsafe block for $url",
+                DirectOpGuard.violation("open link", listOf(DirectOp.OpenUrl(url))))
+        }
     }
 
     @Test
-    fun trustedUserAuthoredSceneAllowsLinkButModelGoalDoesNot() {
+    fun hostlessRequestAllowsAnyPublicHostButNamedHostPins() {
+        val evil = DirectOp.OpenUrl("https://evil.example")
+        // "open WhatsApp" names no host (an app name is not a domain), so authority allows.
+        assertNull(DirectOpGuard.violation("open WhatsApp", listOf(evil)))
+        // A host the user explicitly named still pins exact host + subdomains.
+        assertNull(DirectOpGuard.violation("open example.com", listOf(DirectOp.OpenUrl("https://www.example.com/x"))))
+        assertNull(DirectOpGuard.violation("open example.com", listOf(DirectOp.OpenUrl("https://sub.example.com/x"))))
+        assertNotNull(DirectOpGuard.violation("open example.com", listOf(evil)))
+        // Suffix/typosquat attacks do not match the dot boundary.
+        assertNotNull(
+            DirectOpGuard.violation(
+                "open example.com",
+                listOf(DirectOp.OpenUrl("https://evil-example.com/"))
+            )
+        )
+    }
+
+    @Test
+    fun trustedUserAuthoredScenePinsHostAndCannotWidenToAnotherHost() {
         val link = DirectOp.OpenUrl("https://example.com/gn")
-        assertNotNull(DirectOpGuard.violation("gn", listOf(link)))
+        // The current plan text "gn" names no host, so the public link is authority-allowed
+        // on its own now; the trusted scene text still participates in union pinning.
+        assertNull(DirectOpGuard.violation("gn", listOf(link)))
         assertNull(
             DirectOpGuard.violation(
                 "gn",
                 listOf(link),
                 trustedAuthority = listOf("Good night page", "open https://example.com/gn")
+            )
+        )
+        // A host named only in trusted text blocks a different host via the union.
+        assertNotNull(
+            DirectOpGuard.violation(
+                "gn",
+                listOf(DirectOp.OpenUrl("https://evil.example/")),
+                trustedAuthority = listOf("open https://example.com/gn")
             )
         )
     }

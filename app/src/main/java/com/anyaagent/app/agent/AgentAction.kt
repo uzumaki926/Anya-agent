@@ -328,7 +328,12 @@ object ActionParser {
             }
             "open_url" -> {
                 val url = json.optString("url").trim()
-                if (!isSafeUrl(url)) bad("unsafe or empty url") else AgentAction.OpenUrl(url)
+                // Safety refusal is spoken verbatim by the loop; keep it warm Hinglish.
+                if (!isSafeUrl(url)) {
+                    AgentAction.Stop("Ye link safe nahi lag raha (sirf https aur public websites allowed hain), isliye main ise open nahi karungi.")
+                } else {
+                    AgentAction.OpenUrl(url)
+                }
             }
             "wait" -> AgentAction.Wait(json.optInt("ms", 800).coerceIn(200, 5000))
             "ask", "question" -> {
@@ -407,7 +412,13 @@ object ActionParser {
         if (hostPart.isBlank() || hostPart.startsWith(".") || hostPart.endsWith(".")) return false
         if (hostPart.contains('@')) return false
         val host = hostPart.substringBefore(':')
-        return host.matches(Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"))
+        if (!host.matches(Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"))) return false
+        // The shape regex also accepts raw IP literals (127.0.0.1, 169.254.169.254) and
+        // local mDNS names; reject loopback/private/link-local targets here so a model-
+        // proposed or screen-injected URL cannot probe the local network. Plain http
+        // public hosts stay parseable; only the address class is rejected.
+        if (WebUrlPolicy.isPrivateHost(host)) return false
+        return true
     }
 
     /** Finds the outermost JSON object even when the model added text around it. */

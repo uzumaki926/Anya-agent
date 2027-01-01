@@ -424,7 +424,13 @@ object DeviceActions {
 
     private fun openApp(name: String): String? {
         val service = ScreenAgentService.instance ?: return null
-        return if (service.openApp(name)) "$name  opened." else "$name  not found."
+        if (service.openApp(name)) return "$name  opened."
+        // A blocklisted banking/UPI/password app refuses to launch by design; say why
+        // instead of reporting a misleading "not found".
+        service.lastOpenBlockedPackage?.let {
+            return "Ye banking/UPI ya password-manager app private hai — main yahan kaam nahi kar sakti. Aap khud use kar lo."
+        }
+        return "$name  not found."
     }
 
     // ------------------------------------------------------- offline commands
@@ -457,7 +463,7 @@ object DeviceActions {
     private fun message(context: Context, target: String, body: String, whatsapp: Boolean): String {
         // Hard outgoing-secret guard: this is also the fallback path for local routes.
         if (Redactor.containsSensitiveData(body)) {
-            return "I won't send OTP, password or card-like sensitive text. Please send it yourself."
+            return "OTP, password, PIN, CVV ya card details main message/type karke send nahi karti — please aap khud daal do."
         }
         var digits = target.filter { it.isDigit() }
         if (digits.length < 10) {

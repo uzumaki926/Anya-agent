@@ -20,8 +20,9 @@ object Policy {
 
     /**
      * Label classification order. OPEN is deliberately not here: a generic "Open"
-     * button inside an app is not an irreversible action, while model-proposed
-     * open_url steps are gated explicitly with [Kind.OPEN] against the user request.
+     * button inside an app is not an irreversible action, and model-proposed open_url
+     * steps are governed by URL safety plus named-host pinning ([openUrlAllowed]), not
+     * by an OPEN vocabulary match.
      */
     private val ORDER = listOf(Kind.PAY, Kind.DELETE, Kind.UPLOAD, Kind.GRANT, Kind.RUN, Kind.SEND, Kind.CALL)
 
@@ -97,16 +98,10 @@ object Policy {
         ),
         Kind.CALL to listOf(
             "call", "dial", "फोन", "कॉल", "call karo", "phone karo"
-        ),
-        // Opening a URL must be asked for explicitly: generic "open app" verbs
-        // (open/kholo/khol/chrome/browser/page/site/load) are NOT link intent.
-        Kind.OPEN to listOf(
-            "link", "links", "url", "website", "web site", "browse", "visit",
-            "open link", "open the link", "open url", "open website",
-            "link kholo", "link khol", "website kholo", "website khol",
-            "browse karo", "visit karo",
-            "लिंक", "वेबसाइट", "लिंक खोलो", "वेबसाइट खोलो"
         )
+        // OPEN intentionally has no ASKED vocabulary: opening links/apps is an ordinary
+        // action that runs without an "open verb" gate. Link authority is instead the
+        // named-host pinning in [openUrlAllowed], plus the URL safety layer.
     )
 
     private val FILE_EXTENSIONS = setOf(
@@ -151,16 +146,81 @@ object Policy {
     }
 
     /**
-     * True when the user's own sentence both asks to open a link and (if a host was
-     * mentioned) the proposed URL is for that host. "open WhatsApp" never authorises
-     * an open_url step; "open example.com" authorises example.com / www.example.com only.
+     * Host of a proposed URL for authority matching. Unlike [hostOf] this keeps numeric
+     * IP literals (the safety layer decides whether an address is public/private) and
+     * strips userinfo, so `https://evil@good.com` is matched against `good.com`.
+     *
+     * Returns null for non-http(s) schemes and explicit `scheme:...` forms, which carry
+     * no host authority.
      */
-    fun askedForOpenUrl(task: String, url: String): Boolean {
-        if (!askedFor(task, Kind.OPEN)) return false
-        val target = hostOf(url) ?: return false
-        val mentioned = hostsIn(task)
-        if (mentioned.isEmpty()) return true
-        return mentioned.any { it == target }
+    private fun targetHostOf(url: String): String? {
+        val raw = url.trim().lowercase(Locale.ROOT)
+        if (raw.isEmpty() || raw.any { it.isWhitespace() }) return null
+        val rest = when (val marker = raw.indexOf("://")) {
+            in 1..Int.MAX_VALUE -> {
+                val scheme = raw.substring(0, marker)
+                if (scheme != "http" && scheme != "https") return null
+                raw.substring(marker + 3)
+            }
+            else -> {
+                // No authority marker: reject explicit scheme:name forms such as
+                // javascript:alert(1) or data:text/html,... while accepting bare hosts.
+                val colon = raw.indexOf(':')
+                if (colon > 0 && raw.substring(0, colon)
+                        .all { it.isLetter() || it == '+' || it == '-' || it == '.' }
+                ) {
+                    return null
+                }
+                raw
+            }
+        }
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isBlank()) return null
+        // userinfo ends at the last '@'; the real host follows it.
+        val hostPart = authority.substringAfterLast('@', authority)
+        val host = when {
+            hostPart.startsWith('[') ->
+                hostPart.substringAfter('[').substringBefore(']')
+            else -> hostPart.substringBefore(':')
+        }.trimEnd('.').removePrefix("www.")
+        return host.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Link authority from the user's own words plus any trusted user-authored scene/
+     * skill/recipe texts (the UNION matters: one trusted text naming a host pins it).
+     *
+     *  - No host named in any source -> any target host is allowed ("link kholo" works
+     *    without a confirmation step).
+     *  - One or more hosts named -> the target must equal one or be a dot-boundary
+     *    subdomain of one, so `evil-example.com` cannot match `example.com`.
+     *
+     * Scheme/SSRF safety is intentionally not checked here; callers run the URL safety
+     * gate first. This answers only "does a host the user named cover this target?".
+     */
+    fun openUrlAllowed(url: String, userTexts: List<String>): Boolean {
+        val target = targetHostOf(url) ?: return false
+        val named = userTexts.flatMap { hostsIn(it) }.toSet()
+        if (named.isEmpty()) return true
+        return named.any { it == target || target.endsWith(".$it") }
+    }
+
+    /** Back-compat single-task wrapper around [openUrlAllowed]. */
+    fun askedForOpenUrl(task: String, url: String): Boolean = openUrlAllowed(url, listOf(task))
+
+    /**
+     * Warm Hinglish explanation for a host-authority refusal. Names the host the user
+     * gave and the actual target when both are parseable; otherwise uses the generic line.
+     */
+    fun hostMismatchLine(url: String, userTexts: List<String>): String {
+        val actual = targetHostOf(url)
+        val namedHost = userTexts.flatMap { hostsIn(it) }.firstOrNull()
+        return if (namedHost != null && actual != null) {
+            "Aapne $namedHost kaha tha, lekin ye link $actual ka hai — " +
+                "isliye main ise open nahi kar rahi."
+        } else {
+            "Ye link aapke bataye gaye host se match nahi karta, isliye nahi khol rahi."
+        }
     }
 
     /** Terminal lines that delete for good, give away control or publish. */
@@ -216,7 +276,10 @@ object Policy {
     fun askedFor(task: String, kind: Kind): Boolean {
         val t = normalize(task)
         if (t.isEmpty()) return false
-        if (kind == Kind.OPEN && hostsIn(t).isNotEmpty()) return true
+        // OPEN is never vocabulary-gated: a bare domain in an informational question
+        // ("example.com ka rate kya hai") must not grant an open step. Link authority is
+        // decided by [openUrlAllowed] against named hosts and the URL safety layer.
+        if (kind == Kind.OPEN) return false
         return ASKED.getValue(kind).any { containsPhrase(t, it) }
     }
 

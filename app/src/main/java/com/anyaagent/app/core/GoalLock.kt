@@ -5,12 +5,15 @@ import java.security.MessageDigest
 /**
  * Frozen user goal ("Goal-Lock"): the user's own request is captured once, before any
  * screen text, web page or model output is seen. It fingerprints the request for
- * audit/debug output and keeps link-opening authority for the user's own words.
+ * audit/debug output and keeps named-host link authority for the user's own words.
  *
- * Ordinary actions (messages, calls, sharing, deletion, media, app control) run
- * naturally from the current conversation. Payment is always refused elsewhere.
- * Only opening a model-proposed URL still needs the user's own link intent and a
- * matching host, so a screen injection cannot make Anya open a phishing link.
+ * Ordinary actions (messages, calls, opening apps/links, sharing, deletion, media,
+ * app control) run naturally from the current conversation. Payment is always refused
+ * elsewhere. Opening a model-proposed URL is no longer vocabulary-gated: any target host
+ * is allowed when the user named no host ("link kholo" just works), while a host the
+ * user explicitly named pins the target to that host or its subdomains. Dangerous
+ * schemes and private/loopback addresses are blocked by the URL safety layer
+ * (ActionParser/WebUrlPolicy) before this authority is even consulted.
  *
  * Two kinds of text are trusted as authority:
  *  - the user's original utterance (captured once and persisted with checkpoints), and
@@ -27,20 +30,22 @@ class GoalLock private constructor(
         if (trustedAuthority.isEmpty()) listOf(request) else listOf(request) + trustedAuthority
 
     /**
-     * Payment is never allowed for the agent. Ordinary actions are allowed for natural
-     * conversation; OPEN stays limited to explicit link intent in a trusted source.
+     * Payment is never allowed for the agent. Every other kind — including OPEN — runs
+     * naturally; link safety and named-host pinning are enforced separately.
      */
-    fun allows(kind: Policy.Kind): Boolean = when (kind) {
-        Policy.Kind.PAY -> false
-        Policy.Kind.OPEN -> allowsOpen()
-        else -> true
-    }
+    fun allows(kind: Policy.Kind): Boolean = kind != Policy.Kind.PAY
 
-    /** Opening a URL is opt-in: a screen injection cannot make Anya open a phishing link. */
-    fun allowsOpen(): Boolean = sources().any { Policy.askedFor(it, Policy.Kind.OPEN) }
+    /** Links are no longer vocabulary-gated; kept as an API for callers/tests. */
+    fun allowsOpen(): Boolean = true
 
-    /** Opening a URL also has to match any host the user mentioned. */
-    fun allowsOpenUrl(url: String): Boolean = sources().any { Policy.askedForOpenUrl(it, url) }
+    /**
+     * Link authority over the UNION of the frozen request and trusted scene/skill/recipe
+     * texts: a host named in any trusted source pins the target for the whole union.
+     */
+    fun allowsOpenUrl(url: String): Boolean = Policy.openUrlAllowed(url, sources())
+
+    /** Warm Hinglish host-mismatch line built from the same union sources. */
+    fun openUrlMismatchLine(url: String): String = Policy.hostMismatchLine(url, sources())
 
     fun allowsSend(): Boolean = allows(Policy.Kind.SEND)
     fun allowsCall(): Boolean = allows(Policy.Kind.CALL)

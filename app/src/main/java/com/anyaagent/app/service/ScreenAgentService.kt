@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.anyaagent.app.agent.Redactor
 import com.anyaagent.app.agent.ScreenSnapshot
 import com.anyaagent.app.agent.UiNode
+import com.anyaagent.app.agent.WebUrlPolicy
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
@@ -228,9 +229,9 @@ class ScreenAgentService : AccessibilityService() {
                 blockedReason = if (pkg.contains("permissioncontroller") || pkg.contains("packageinstaller") ||
                     pkg.contains("systemui")
                 ) {
-                    "A system dialog is on screen — please handle it yourself; I cannot tap system dialogs."
+                    "Screen par system dialog (permission/installer) aa gaya hai — use aap khud handle karo, main system dialogs tap nahi karti."
                 } else {
-                    "This app is private (banking/UPI/password) — Anya will not work here."
+                    "Ye banking/UPI ya password-manager app private hai — main yahan kaam nahi kar sakti. Aap khud use kar lo."
                 },
                 screenWidth = screenWidth,
                 screenHeight = screenHeight
@@ -852,7 +853,18 @@ class ScreenAgentService : AccessibilityService() {
         return false
     }
 
+    /**
+     * Package refused by [launchPackage] during the latest [openApp] attempt because it
+     * is on the blocklist. The controller/DeviceActions read this to explain the real
+     * reason instead of reporting "not installed". Cleared on every new [openApp].
+     */
+    @Volatile
+    var lastOpenBlockedPackage: String? = null
+        private set
+
     fun openApp(name: String): Boolean {
+        // Reset per attempt so a previous blocked launch cannot mislabel a later failure.
+        lastOpenBlockedPackage = null
         val wanted = name.trim().lowercase()
         if (wanted.isEmpty()) return false
         KNOWN_PACKAGES[wanted]?.let { pkg ->
@@ -875,7 +887,15 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     private fun launchPackage(pkg: String): Boolean {
-        if (pkg.isBlank() || Redactor.isBlockedPackage(pkg)) return false
+        if (pkg.isBlank()) return false
+        if (Redactor.isBlockedPackage(pkg)) {
+            // Recorded so the caller can speak the blocked-banking reason rather than
+            // treating the refusal as a missing/uninstalled app. No launch is attempted.
+            lastOpenBlockedPackage = pkg
+            return false
+        }
+        // A normal package attempt supersedes any earlier blocked resolution in this call.
+        lastOpenBlockedPackage = null
         val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val first = runCatching { startActivity(intent); true }.getOrDefault(false)
@@ -898,7 +918,8 @@ class ScreenAgentService : AccessibilityService() {
     }
 
     fun openUrl(url: String): Boolean {
-        // Bare hosts get https://; only https is accepted (no javascript:/file:/intent:/http).
+        // Bare hosts and http:// are upgraded to https://; non-http schemes are rejected.
+        // WebUrlPolicy below additionally blocks private/loopback/link-local targets.
         val raw = url.trim()
         if (raw.isEmpty() || raw.length > 2048) return false
         if (raw.any { it.isWhitespace() || it.code < 32 || it.code == 127 }) return false
@@ -917,6 +938,10 @@ class ScreenAgentService : AccessibilityService() {
         if (uri.scheme != "https" || host.isBlank() || !host.contains('.') ||
             host.contains('@') || uri.userInfo != null
         ) return false
+        // Final SSRF/private-address guard at the real ACTION_VIEW boundary. The action
+        // parser already rejects these, but this launch path must stay safe on its own:
+        // no loopback/private/link-local/raw-IP targets and no non-public hosts.
+        if (!WebUrlPolicy.isSafeFetchUrl(fixed)) return false
         return runCatching {
             startActivity(
                 Intent(Intent.ACTION_VIEW, uri)
