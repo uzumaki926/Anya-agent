@@ -65,3 +65,65 @@ Files: `llm/LlmTypes.kt`, `llm/GeminiProvider.kt`, `llm/OpenAiCompatProvider.kt`
 
 ### Release v5.7
 - `anyaagent-v5.7` published on GitHub targeting `e7bdf3a` with `AnyaAgent-v5.7-release.apk` (11.85 MB) and `AnyaAgent-v5.7-debug.apk` (23.47 MB). Branch still unmerged; merge to `main` awaits user approval.
+
+## Wave 4 — research adoption (v5.8, own implementation, no copying)
+
+Source list: `docs/COMPARISON-AGENTS-ROX-BHAVISHYA-ANDEE-2027.md` §6. Everything below is Anya's
+own code, strings and step lines; only the behaviour idea was adopted.
+
+### Grounding loop
+- `agent/AimCoach.kt` (new): tap-kind check + a way-out hint after 2+ taps that changed nothing
+  (grid/coordinate tap vs element-id tap get different hints; label tap / `scroll_to_text` /
+  `look_at_screen`).
+- `agent/ContextManager.kt`: `buildPrompt(..., coach)` renders one `HINT:` line (capped 220,
+  sanitized) and nothing when null — one-shot, cleared after the prompt is sent.
+- `agent/AgentController.kt`:
+  - `coachMemo` + `noChangeTapStreak`; hint also appended to `steps`.
+  - stale node-number guard: `Tap`/`LongPress` on an index outside the current snapshot never
+    executes (note, failures++, full UI dump next, queued batch cleared, 150 ms, re-read).
+    `TapListItem` is a 1-based row position, not a node id, so it is deliberately not checked.
+  - `ScreenHealth` wiring: readable tree notes the package; empty tree diagnoses
+    `SELF_DRAWN` (screenshot/grid coach) vs `STALE_CONNECTION` (coach + at 3 in a row a warm
+    Hinglish line telling the user to switch Anya off/on in Accessibility, then finish).
+- `agent/ScreenHealth.kt` (new): in-memory package -> last readable time, 30 min window,
+  testable via injected `now`.
+
+### Recipe replay without the model
+- `core/RecipeStore.kt`: `Recipe.sig` (starting-screen fingerprint, saved with the recipe on
+  "haan, chal gaya"); `agent/RecipeReplay.kt` (new) builds the signature and decodes saved action
+  codes (`click:3`, `type:2:text`, `grid:B2`, ...); links must be plain http(s), unknown codes
+  return null.
+- `AgentController.runInner`: when a saved ok recipe matches the current starting screen and
+  every code decodes, its actions are queued and run round by round with **zero model calls**;
+  a failed/stale step clears the queue and the normal model loop continues with the saved plan.
+- `FeedbackPrompt.sig` carries the run's starting signature from the service to the feedback
+  dialog; backup JSON stores it too.
+
+### Chat + command understanding
+- `agent/Prompts.kt`: BRAIN rules for mixed chat+task in one reply, mid-chat corrections applied
+  to the same task, follow-ups resolved from EARLIER history, clarify only when guessing wrong
+  has a real cost, phone facts answerable from NOW/CURRENT_SCREEN; CHAT prompt asks for varied
+  phrasing (no greeting every turn, no question every turn, never claim an action that did not
+  run).
+- `core/Conversation.kt`: newest two turns keep 600 chars, older turns become a 160-char stub.
+- `ai/SmartChatEngine.kt`: same 160-char stub for older history lines (voice chat).
+- `core/Nlu.kt`: more Hinglish command follow-ups (`unko`, `inko`, `woh number`, `uska number`,
+  `upar wale`, `is wale`, ...) and continuation openers (`achha`, `ab`, `theek hai`, `ok`).
+
+### Tests added
+- `AimCoachTest` (4), `ScreenHealthTest` (5), `RecipeReplayTest` (3),
+  `ContextManagerTest.coachHintIsRenderedOnlyWhenPresent`,
+  `ConversationTest.olderTurnsAreStubbedWhileNewestStayFull`,
+  `NluTest.hinglishCommandFollowUpsAreBackReferences`.
+
+### CI evidence (wave 4)
+- Run 53160271605 (6d5e710): FAILED — 1 test: `RecipeReplayTest.unknownOrUnsafeCodesAreRejected`
+  (open_url code was split at the `https:` colon). Fixed in 6864be2 (read `open_url:` before the
+  generic split).
+- Run 53160697695 (6864be2): compile FAILED — not from this wave: a cancelled subagent's
+  half-done voice edits (`Speaker.kt` `const val` in a class, `VoiceListener.kt`
+  `kotlin.math.minOf`) had been swept in by `git add -A`. Reverted in 7c457b3
+  (`Speaker.kt`, `VoiceListener.kt`, `VoiceChatController.kt` back to 6d5e710).
+- Run 53161104494 (7c457b3): SUCCESS — unit tests green (all wave-4 tests included), debug +
+  release APK assembled.
+- Version bump 5.7 -> 5.8 (versionCode 14) + docs: next run.
