@@ -153,23 +153,36 @@ class Prefs(context: Context) {
         get() = sp.getString("cf_account", "") ?: ""
         set(value) = sp.edit().putString("cf_account", value.trim()).apply()
 
-    /** Maximum model calls per goal. Kept modest so a stuck loop cannot burn a free day. */
+    /** Maximum model calls per goal (steps). Clamped to 6..300; generous so long tasks fit. */
     var maxSteps: Int
-        get() = sp.getInt("max_steps", DEFAULT_MAX_STEPS).coerceIn(6, 200)
-        set(value) = sp.edit().putInt("max_steps", value.coerceIn(6, 200)).apply()
+        get() = sp.getInt("max_steps", DEFAULT_MAX_STEPS).coerceIn(6, 300)
+        set(value) = sp.edit().putInt("max_steps", value.coerceIn(6, 300)).apply()
 
     /**
      * Per-goal token budget. 0 means no explicit cap (the default is finite so a broken
      * loop stops cleanly before the free daily quota is gone).
      */
     var taskTokenBudget: Int
-        get() = sp.getInt("task_token_budget", DEFAULT_TOKEN_BUDGET).coerceIn(0, 200_000)
-        set(value) = sp.edit().putInt("task_token_budget", value.coerceIn(0, 200_000)).apply()
+        get() = sp.getInt("task_token_budget", DEFAULT_TOKEN_BUDGET).coerceIn(0, 500_000)
+        set(value) = sp.edit().putInt("task_token_budget", value.coerceIn(0, 500_000)).apply()
 
     /** Per-goal time limit in seconds. 0 means no explicit cap. */
     var taskTimeLimitSeconds: Int
         get() = sp.getInt("task_time_limit", DEFAULT_TIME_LIMIT_SECONDS).coerceIn(0, 3600)
         set(value) = sp.edit().putInt("task_time_limit", value.coerceIn(0, 3600)).apply()
+
+    /**
+     * Resume state of an interrupted task, as one JSON string:
+     * {"fingerprint", "spentTokens", "visionShots", "failures", "remainingMs"}.
+     * Null clears it.
+     */
+    var runStateJson: String?
+        get() = sp.getString(RUN_STATE_KEY, null)
+        set(value) {
+            val edit = sp.edit()
+            if (value == null) edit.remove(RUN_STATE_KEY).apply()
+            else edit.putString(RUN_STATE_KEY, value).apply()
+        }
 
     fun requestCount(provider: String, day: String): Int =
         sp.getInt("req_${provider}_$day", 0)
@@ -190,17 +203,15 @@ class Prefs(context: Context) {
     }
 
     companion object {
-        /**
-         * Rounds (not taps) per goal. Kept at 20 so multi-step tasks still finish in one
-         * go; token savings come from smaller prompts/history and the per-task token
-         * budget, which stops a stuck loop before the free daily quota is gone.
-         */
-        const val DEFAULT_MAX_STEPS = 20
-        const val DEFAULT_TOKEN_BUDGET = 30_000
-        const val DEFAULT_TIME_LIMIT_SECONDS = 180
+        const val DEFAULT_MAX_STEPS = 40
+        const val DEFAULT_TOKEN_BUDGET = 120_000
+        const val DEFAULT_TIME_LIMIT_SECONDS = 600
 
         // One free key path first (Gemini, Groq, OpenRouter, DeepSeek); keyless trial
         // providers (Kilo, GrexLabs) stay off unless the user explicitly opts in.
         const val DEFAULT_ORDER = "gemini,groq,openrouter,deepseek,kilo,grexlabs"
     }
 }
+
+/** SharedPreferences key for the resume run state (one JSON string). */
+private const val RUN_STATE_KEY = "run_state_v1"

@@ -115,11 +115,11 @@ class PrefsTest {
         prefs.maxSteps = 1
         assertEquals(6, prefs.maxSteps)
         prefs.maxSteps = 999
-        assertEquals(200, prefs.maxSteps)
+        assertEquals(300, prefs.maxSteps)
         prefs.taskTokenBudget = -5
         assertEquals(0, prefs.taskTokenBudget)
         prefs.taskTokenBudget = 999_999
-        assertEquals(200_000, prefs.taskTokenBudget)
+        assertEquals(500_000, prefs.taskTokenBudget)
         prefs.taskTimeLimitSeconds = -1
         assertEquals(0, prefs.taskTimeLimitSeconds)
         prefs.taskTimeLimitSeconds = 99999

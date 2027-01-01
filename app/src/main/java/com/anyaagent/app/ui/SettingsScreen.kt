@@ -245,7 +245,58 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(LocalSpacing.current.sm))
             Text(
-                text = if (prefs.taskTokenBudget == 0) "Token budget: no limit" else "Token budget: ${prefs.taskTokenBudget} per task",
+                text = "Steps per task: ${prefs.maxSteps}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = LocalSpacing.current.sm)
+            )
+            androidx.compose.material3.Slider(
+                value = prefs.maxSteps.toFloat(),
+                onValueChange = {
+                    prefs.maxSteps = (it / 2).toInt() * 2
+                    refresh++
+                },
+                valueRange = 6f..300f,
+                steps = 147
+            )
+            Text(
+                text = "When the step cap runs out the task stops until you say continue.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = LocalSpacing.current.xs)
+            )
+            Spacer(Modifier.height(LocalSpacing.current.sm))
+            Text(
+                text = if (prefs.taskTimeLimitSeconds == 0) {
+                    "Time limit: no limit"
+                } else {
+                    "Time limit: ${prefs.taskTimeLimitSeconds}s per task"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = LocalSpacing.current.sm)
+            )
+            androidx.compose.material3.Slider(
+                value = if (prefs.taskTimeLimitSeconds == 0) 30f else prefs.taskTimeLimitSeconds.toFloat(),
+                onValueChange = {
+                    prefs.taskTimeLimitSeconds = (it / 30).toInt() * 30
+                    refresh++
+                },
+                valueRange = 30f..1800f,
+                steps = 59
+            )
+            ToggleRow(
+                title = "Time limit: Unlimited (off)",
+                body = "Turn off the time limit: the task runs until done or another limit.",
+                checked = prefs.taskTimeLimitSeconds == 0
+            ) { prefs.taskTimeLimitSeconds = 0; refresh++ }
+            Spacer(Modifier.height(LocalSpacing.current.sm))
+            Text(
+                text = if (prefs.taskTokenBudget == 0) {
+                    "Token budget: no limit"
+                } else {
+                    "Token budget: ${prefs.taskTokenBudget} per task"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = LocalSpacing.current.sm)
@@ -253,13 +304,19 @@ fun SettingsScreen(
             androidx.compose.material3.Slider(
                 value = prefs.taskTokenBudget.toFloat(),
                 onValueChange = {
-                    prefs.taskTokenBudget = (it / 2000).toInt() * 2000
+                    prefs.taskTokenBudget = (it / 10000).toInt() * 10000
                     refresh++
                 },
-                valueRange = 0f..60000f
+                valueRange = 0f..500000f,
+                steps = 50
             )
+            ToggleRow(
+                title = "Token budget: Unlimited (off)",
+                body = "Turn off the budget: the task runs until done or another limit.",
+                checked = prefs.taskTokenBudget == 0
+            ) { prefs.taskTokenBudget = 0; refresh++ }
             Text(
-                text = "When the budget runs out Anya stops cleanly instead of leaving work half done.",
+                text = "When a limit runs out Anya stops cleanly instead of leaving work half done.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = LocalSpacing.current.xs)

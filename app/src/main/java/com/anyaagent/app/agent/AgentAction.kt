@@ -1,5 +1,6 @@
 package com.anyaagent.app.agent
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** One thing Anya can do on the screen or directly on the device. */
@@ -23,6 +24,13 @@ sealed interface AgentAction {
     data class Ask(val question: String) : AgentAction
     data class Done(val text: String) : AgentAction
     data class Stop(val reason: String) : AgentAction
+
+    /**
+     * The model reply could not be turned into an executable action (malformed JSON,
+     * say-only object with done=false, ...). Non-terminal: the loop records it and asks
+     * for a valid action on the next turn instead of ending the task.
+     */
+    data class Invalid(val note: String) : AgentAction
     data object Enter : AgentAction
     data object ReadScreen : AgentAction
 
@@ -99,6 +107,7 @@ sealed interface AgentAction {
         is Ask -> "ask you"
         is Done -> "done"
         is Stop -> "stop"
+        is Invalid -> "invalid action"
         Enter -> "enter"
         ReadScreen -> "read screen"
         is SmsRead -> "read sms"
@@ -189,7 +198,9 @@ data class AgentStep(
     /** Steps the model planned; executed sequentially until screen/id invalidation or finish. */
     val next: List<AgentAction> = emptyList(),
     /** True when the model marked the top-level JSON `"done": true`. */
-    val done: Boolean = false
+    val done: Boolean = false,
+    /** Number of planned actions past MAX_PLAN_STEPS that were dropped this turn. */
+    val droppedActions: Int = 0
 )
 
 object ActionParser {
@@ -202,7 +213,7 @@ object ActionParser {
     } catch (e: Exception) {
         AgentStep(
             "",
-            AgentAction.Done("Could not read the model reply (${e.javaClass.simpleName}). Say it again?")
+            AgentAction.Invalid("malformed reply: ${e.javaClass.simpleName}")
         )
     }
 
@@ -227,30 +238,72 @@ object ActionParser {
                 }
                 val batch = parsed.optJSONArray("actions")
                 if (batch != null && batch.length() > 0) {
-                    val planned = (0 until minOf(batch.length(), MAX_PLAN_STEPS))
+                    val total = batch.length()
+                    val planned = (0 until minOf(total, MAX_PLAN_STEPS))
                         .mapNotNull { i -> batch.optJSONObject(i)?.let { toAction(it, say) } }
                     val cut = planned.indexOfFirst { it.isTerminal() }
                     val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
                     if (trimmed.isNotEmpty()) {
-                        return AgentStep(say, trimmed.first(), trimmed.drop(1), done = doneFlag)
+                        val dropped = (total - planned.size).coerceAtLeast(0)
+                        return AgentStep(
+                            say, trimmed.first(), trimmed.drop(1),
+                            done = doneFlag, droppedActions = dropped
+                        )
                     }
                 }
                 val stepsArr = parsed.optJSONArray("steps")
                 if (stepsArr != null && stepsArr.length() > 0) {
-                    val planned = (0 until minOf(stepsArr.length(), MAX_PLAN_STEPS))
+                    val total = stepsArr.length()
+                    val planned = (0 until minOf(total, MAX_PLAN_STEPS))
                         .mapNotNull { i -> stepsArr.optJSONObject(i)?.let { toAction(it, say) } }
                     val cut = planned.indexOfFirst { it.isTerminal() }
                     val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
                     if (trimmed.isNotEmpty()) {
-                        return AgentStep(say, trimmed.first(), trimmed.drop(1), done = doneFlag)
+                        val dropped = (total - planned.size).coerceAtLeast(0)
+                        return AgentStep(
+                            say, trimmed.first(), trimmed.drop(1),
+                            done = doneFlag, droppedActions = dropped
+                        )
                     }
                 }
                 if (say.isNotBlank()) {
-                    return AgentStep(say, AgentAction.Done(say), done = true)
+                    // A say-only object with done=false is a protocol miss, not a finished task:
+                    // narrate the line but ask for an action on the next turn.
+                    return if (doneFlag) AgentStep(say, AgentAction.Done(say), done = true)
+                    else AgentStep(say, AgentAction.Invalid("say-only reply without action"), done = false)
                 }
             }
         }
-        val plain = cleaned.ifBlank { "I didn't understand that. Say it again?" }
+        // A bare top-level JSON array is accepted: wrap it as an actions batch.
+        if (json == null) {
+            val arr = extractArray(cleaned)
+            if (arr != null) {
+                val batch = runCatching { JSONArray(arr) }.getOrNull()
+                if (batch != null && batch.length() > 0) {
+                    val planned = (0 until minOf(batch.length(), MAX_PLAN_STEPS))
+                        .mapNotNull { i -> batch.optJSONObject(i)?.let { toAction(it, "") } }
+                    val cut = planned.indexOfFirst { it.isTerminal() }
+                    val trimmed = if (cut >= 0) planned.take(cut + 1) else planned
+                    if (trimmed.isNotEmpty()) {
+                        val total = batch.length()
+                        val dropped = (total - planned.size).coerceAtLeast(0)
+                        return AgentStep("", trimmed.first(), trimmed.drop(1), done = false, droppedActions = dropped)
+                    }
+                }
+            }
+        }
+        val plain = cleaned.trim()
+        if (plain.isBlank()) {
+            return AgentStep("", AgentAction.Invalid("empty model reply"))
+        }
+        // Genuine prose is a valid final answer; text that still looks like a broken
+        // JSON payload must never be spoken verbatim — request a valid action instead.
+        if (plain.contains('{') || plain.contains('}') || plain.contains('[') || plain.contains('"')) {
+            return AgentStep(
+                "",
+                AgentAction.Invalid("malformed reply: unparseable JSON-like payload")
+            )
+        }
         return AgentStep(plain, AgentAction.Done(plain), done = true)
     }
 
@@ -421,10 +474,22 @@ object ActionParser {
         return true
     }
 
-    /** Finds the outermost JSON object even when the model added text around it. */
+    /**
+     * Finds the first balanced JSON object that actually parses, even when the model
+     * added prose/braces around it or the first brace candidate is malformed.
+     */
     private fun extractObject(text: String): String? {
-        val start = text.indexOf('{')
-        if (start < 0) return null
+        var from = 0
+        while (true) {
+            val start = text.indexOf('{', from)
+            if (start < 0) return null
+            val candidate = balancedSubstring(text, start, '{', '}')
+            if (candidate != null && runCatching { JSONObject(candidate) }.isSuccess) return candidate
+            from = start + 1
+        }
+    }
+
+    private fun balancedSubstring(text: String, start: Int, open: Char, close: Char): String? {
         var depth = 0
         var inString = false
         var escaped = false
@@ -435,13 +500,25 @@ object ActionParser {
                 c == '\\' && inString -> escaped = true
                 c == '"' -> inString = !inString
                 inString -> Unit
-                c == '{' -> depth++
-                c == '}' -> {
+                c == open -> depth++
+                c == close -> {
                     depth--
                     if (depth == 0) return text.substring(start, i + 1)
                 }
             }
         }
         return null
+    }
+
+    /** Finds the first top-level array that actually parses, or null. */
+    private fun extractArray(text: String): String? {
+        var from = 0
+        while (true) {
+            val start = text.indexOf('[', from)
+            if (start < 0) return null
+            val candidate = balancedSubstring(text, start, '[', ']')
+            if (candidate != null && runCatching { JSONArray(candidate) }.isSuccess) return candidate
+            from = start + 1
+        }
     }
 }

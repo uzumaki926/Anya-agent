@@ -49,4 +49,16 @@ class ActionParserToolTest {
         assertEquals(AgentAction.Tap(3), step.action)
         assertEquals(listOf(AgentAction.Enter), step.next)
     }
+
+    @Test
+    fun malformedRepliesBecomeInvalidNotDone() {
+        // Blank / broken JSON must ask for a valid action instead of ending the task.
+        assertTrue(ActionParser.parse("   ").action is AgentAction.Invalid)
+        assertTrue(ActionParser.parse("""{"say":"x","actions":[""").action is AgentAction.Invalid)
+        assertTrue(ActionParser.parse("""{"say":"ek second","done":false}""").action is AgentAction.Invalid)
+        // A say-only object IS a finish when the model explicitly marked done.
+        assertTrue(ActionParser.parse("""{"say":"ho gaya","done":true}""").action is AgentAction.Done)
+        // Plain prose without JSON is still a final answer.
+        assertTrue(ActionParser.parse("Ho gaya, WhatsApp khul gaya.").action is AgentAction.Done)
+    }
 }

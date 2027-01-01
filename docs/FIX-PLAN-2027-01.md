@@ -42,3 +42,16 @@ Method: read-only audits (voice/conversation, agent-loop/quota, safety gates) + 
 - Rox v1.0.5/1.0.6: hybrid WebView + remote React, Gemini Live-style WS via own proxy (key sent to server — anti-pattern), Vosk offline wake + pre-roll, settle-and-verify + versioned taps, native SensitiveAppBlocklist + payment regex + OTP masking, failure messages written for the model, resumeHandle + backoff [1,2,4,8,10s], keyword-gated grounding.
 - Andee (kuafuai/andee, Apache-2.0): accessibility outline + labelled 8x12 grid, screenshot fallback, per-action permission denials, private notebook/scenes, stops before final payment/send.
 - Bhavishya/Momo: learned-task replay to cut tokens; off in banking/UPI; asks before pay.
+
+## Wave 3 — final polish brief (after voice + loop waves land)
+Files: `llm/LlmTypes.kt`, `llm/GeminiProvider.kt`, `llm/OpenAiCompatProvider.kt`, `llm/ModelRouter.kt`, `agent/Prompts.kt`, `MainActivity.kt`, `app/build.gradle.kts`, optionally `agent/MemoryCommand.kt`.
+
+1. **JSON-mode transport flag (F14):** add `json: Boolean = true` to `LlmProvider.chat` and `ModelRouter.chat` (default keeps all structured callers). Gemini: only put `responseMimeType=application/json` when json=true. OpenAI-compat: only put `response_format` when json=true. Plain-text callers pass `json=false`: AgentController CHAT route (~1023/1046), busy chit-chat in AgentForegroundService (~438), SmartChatEngine.routerTextFallback (~233), DECISION YES/NO call (~968), LINK_READER if it uses router.chat. BRAIN/SYSTEM/PLANNER/action calls stay json=true.
+2. **Prompt naturalness (F18/F33/F37):** CHAT/BRAIN reply allowance 2-4 natural sentences (not hard 1-2); SYSTEM `say`/`why` limits raised to complete spoken sentences (~20-25 words); keep JSON envelope for BRAIN/SYSTEM only; reinforce Hinglish matching and warm tone; safety lines already aligned (do not weaken).
+3. **BuildConfig key removal (M8):** delete `buildConfigField("String","GEMINI_API_KEY",...)` and the localProps/env key embedding in `app/build.gradle.kts` (keep comments about runtime key); simplify `MainActivity.resolveGeminiKey()` to SecureStore only; grep no other `BuildConfig.GEMINI` refs.
+4. **MemoryCommand refusal (~102):** warm Hinglish copy only.
+5. **Release:** after final CI green, bump versionName 5.6 -> 5.7 and versionCode 12 -> 13 (only if user wants a new APK), generate CHANGELOG entry, update README status if needed. Merge to main only after explicit user approval.
+
+## CI evidence
+- Run 53106903440 (safety commit 264130e): SUCCESS — :app:testDebugUnitTest + assembleDebug/Release.
+- Run 53107415921 (safety+quota b1e79a5): SUCCESS — same gates.

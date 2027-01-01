@@ -47,3 +47,18 @@ class LoopGuard(
     @Synchronized
     fun reset() = recent.clear()
 }
+
+/**
+ * Stable loop key for an action. [AgentAction.describe] is human-facing and collapses
+ * different typed text in the same field into one key, which made the guard treat
+ * legitimate corrections (type "a", then "b" in the same box) as a repeat. Typing and
+ * raw-id actions therefore include the target and a hash of the text.
+ */
+fun loopActionKey(action: AgentAction): String = when (action) {
+    is AgentAction.TypeText -> "type#${action.index}:${action.text.hashCode()}"
+    is AgentAction.TypeAndSubmit -> "submit#${action.index}:${action.text.hashCode()}"
+    is AgentAction.TypeLabel -> "typeLabel:${action.label}:${action.text.hashCode()}"
+    is AgentAction.TypeAndSubmitLabel ->
+        "submitLabel:${action.label}:${action.text.hashCode()}"
+    else -> action.describe()
+}

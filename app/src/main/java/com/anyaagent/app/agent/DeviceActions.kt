@@ -58,7 +58,7 @@ object DeviceActions {
         // Handled by the controller (screenshot capture is a suspend-friendly path).
         Intent.Screenshot -> null
         Intent.ListTabs -> com.anyaagent.app.core.TaskTabs.summary(context)
-        is Intent.Chat -> chatReply(intent.text)
+        is Intent.Chat -> null
         is Intent.ReadLink -> null
         is Intent.ShareFile -> shareFile(context, intent.kind, intent.text)
         is Intent.Navigate -> navigate(context, intent.place)
@@ -291,25 +291,6 @@ object DeviceActions {
         return file
     }
 
-    /** Canned answers for the common friendly lines: no API call at all. */
-    private fun chatReply(text: String): String? {
-        val t = text.lowercase()
-        return when {
-            t.contains("thank") || t.contains("shukriya") -> "Anytime."
-            t.contains("kaise ho") || t.contains("kaisi ho") || t.contains("kya haal") ||
-                t.contains("how are you") -> "I'm fine — what should I do?"
-            t.contains("tum kaun") || t.contains("your name") || t.contains("tumhara naam") ->
-                "I'm Anya, your phone agent."
-            t.contains("good morning") -> "Good morning."
-            t.contains("good night") -> "Good night."
-            t.contains("good evening") -> "Good evening."
-            t.contains("kya kar rahi") -> "Just waiting for your next task."
-            t.contains("hello") || t.contains("hi") || t.contains("hey") || t.contains("namaste") ||
-                t.contains("नमस्ते") || t.contains("हैलो") || t.contains("हाय") ->
-                "Hello! What should I do?"
-            else -> null
-        }
-    }
 
     /** Screenshot ko Gallery me save karta hai (Pictures/Anya). */
     fun saveScreenshot(context: Context, base64Jpeg: String): String? = runCatching {
