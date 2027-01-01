@@ -60,3 +60,8 @@ Files: `llm/LlmTypes.kt`, `llm/GeminiProvider.kt`, `llm/OpenAiCompatProvider.kt`
 - Run 53155363114 (cfe270c+c557cb7, 213 tests): 1 failure — `CompletionVerifierTest.terminalMetaActionsAreNeverAcceptedAsDone` (Invalid was still accepted as Done). Fixed in `AgentAction.isTerminal()` (Invalid is terminal); shipped in 1c41ffb.
 - Run 53155835595 (1c41ffb, Wave 3 polish): compile+test compilation OK, build died with `java.lang.OutOfMemoryError: Metaspace` during `:app:compileDebugUnitTestKotlin` — too many test sources for the old `-Xmx1024m -XX:MaxMetaspaceSize=384m`. Fixed in 1e935f8 (3 GiB heap / 1 GiB metaspace in `gradle.properties`; daemon off, workers.max=1 unchanged).
 - Run 53156744441 (1e935f8): see final result below.
+- Run 53156744441 (1e935f8, heap/metaspace fix): SUCCESS — `:app:testDebugUnitTest` green (1m46s) and debug+release APK assembled (2m55s).
+- Run 53157478322 (e7bdf3a, v5.7 / versionCode 13): SUCCESS — unit tests green, debug+release APK built; artifacts `AnyaAgent-v5.7-apks` downloaded.
+
+### Release v5.7
+- `anyaagent-v5.7` published on GitHub targeting `e7bdf3a` with `AnyaAgent-v5.7-release.apk` (11.85 MB) and `AnyaAgent-v5.7-debug.apk` (23.47 MB). Branch still unmerged; merge to `main` awaits user approval.
