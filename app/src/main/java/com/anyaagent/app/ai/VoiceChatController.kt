@@ -72,18 +72,14 @@ class VoiceChatController(
 
         cancelRecognitionSilently(speech)
         listening = false
-        val language = languageCandidates[languageAttempt.coerceIn(0, languageCandidates.lastIndex)]
-        currentLanguageTag = language
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, preferredLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // Three alternatives let us pick the one that actually looks like a command.
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, MAX_RESULTS)
         }
         val started = runCatching { speech.startListening(intent) }.isSuccess
         if (!started) {
@@ -128,22 +124,11 @@ class VoiceChatController(
     /** Switches recognition language, e.g. "en-IN" or "hi-IN". */
     fun setLanguage(tag: String) {
         languageTag = tag.ifBlank { "en-IN" }
-        languageCandidates = AsrLanguages.candidates(languageTag).toList()
-        languageAttempt = 0
         main.post {
             if (released) return@post
             if (ttsReady) {
                 runCatching { tts?.language = Locale.forLanguageTag(languageTag) }
             }
-        }
-    }
-
-    /** Device/locale tag used as EXTRA_LANGUAGE_PREFERENCE; falls back to the primary candidate. */
-    private fun preferredLanguageTag(): String {
-        val tag = Locale.getDefault().toLanguageTag()
-        return when {
-            tag.startsWith("hi", true) -> AsrLanguages.HI_IN
-            else -> languageCandidates.firstOrNull() ?: AsrLanguages.EN_IN
         }
     }
 
@@ -289,17 +274,6 @@ class VoiceChatController(
                 listening = false
                 if (released) return@post
                 if (SystemClock.uptimeMillis() < ignoreErrorsUntil) return@post
-                // Advance to the next ASR language on silence/no-match or language unavailable,
-                // then restart listening once/twice before surfacing the error to the UI.
-                val shouldAdvance = AsrLanguages.isSilenceOrNoMatch(error) ||
-                    error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
-                if (shouldAdvance && languageAttempt < languageCandidates.lastIndex) {
-                    languageAttempt++
-                    startListeningInternal()
-                    return@post
-                }
-                // No more languages to try: reset for next session and report the error.
-                languageAttempt = 0
                 onError(errorMessage(error))
             }
         }
