@@ -10,8 +10,6 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.minOf
 
 /**
  * Wraps Android's own speech recogniser. No audio ever leaves the phone through
