@@ -139,10 +139,25 @@ own code, strings and step lines; only the behaviour idea was adopted.
 - Working rule adopted after two repeat incidents: never `git add -A` from the orchestrator. When
   subagents are idle/cancelled, add explicit file paths only and check `git status` first.
 
-### Pending (v5.9 candidates, voice/NLU polish)
-- Voice/NLU/history polish from the voice subagent: `voice/Speaker.kt` speech cleanup (JSON field
-  extraction, markdown/fence removal, ~900-char sentence cap), `voice/VoiceListener.kt` single
-  final flush per utterance, error-streak backoff without killing continuous mode, blank-result
-  language retry, `ai/VoiceChatController.kt` language candidates/advance, plus `CommandRouter`
-  hijack-guard and NLU negation tests. Reverted out of a0d9128; re-application in progress on the
-  branch, then CI + version bump 5.9 (versionCode 15).
+### v5.9 — voice polish, command coverage, one-shot screen spotter
+- `voice/Speaker.kt`: spoken text cleanup (extracts the spoken field from JSON, strips markdown /
+  code fences, caps long replies around 900 chars).
+- `voice/VoiceListener.kt`: AtomicBoolean `starting` guard, error backoff that keeps continuous
+  mode alive, one `onFinal` flush per utterance, blank-result retry, `start()` rebuilds languages.
+- `ai/VoiceChatController.kt`: ASR language candidates with advance + `EXTRA_MAX_RESULTS=3`.
+- `agent/CommandRouter.kt`: Devanagari/Hinglish coverage (alarms, timers, reminders, dial/SMS,
+  Wi‑Fi/Bluetooth toggles, connect device, settings display/storage, navigate, camera, screenshot,
+  media `lagao`, volume full, time/battery) plus conversation guards so capability/opinion
+  questions, generic recaps and no-subject questions fall through to chat/model (`ABOUT_ANYA`,
+  `hasConcreteInformationSubject`, `isChitChat` Devanagari, weather cue in `ask()`).
+- `agent/ScreenSpotter.kt` (new): pure `systemPrompt` / `userPrompt` / `parse` / `shouldSpot`
+  (no org.json — tolerant balanced-JSON scan, grid A1–D6, label fallback), wired into
+  `AgentController.runInner` as a per-goal one-shot after a 2+ no-change-tap streak.
+- Tests: `ScreenSpotterTest` (21), `CommandCoverageTest` (15), `CommandRouterTest` conversational
+  helper + guard cases, `NluTest` exact negation-safe cleanup.
+- Local JVM check (repo `.toolchains/`, untracked, not committed): kotlinc 2.1.21 + JUnit on
+  CommandRouter/Nlu/LastResult/ScreenSpotter with a check-only ReminderStore stub — 74/74 pass.
+- CI run 53166245623 (831ffd4): SUCCESS — unit tests green, debug + release APK assembled.
+- Release `anyaagent-v5.9` published from that run (target 831ffd4;
+  `AnyaAgent-v5.9-release.apk` 11.9 MB / `AnyaAgent-v5.9-debug.apk` 23.5 MB).
+- Version bump 5.8 -> 5.9 (versionCode 15) + `SettingsTogglesTest` about label.

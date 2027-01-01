@@ -79,9 +79,9 @@ AnyaAgent 5.7 source in this repo.
 
 ## 6. Concrete gaps worth adopting (cheapest first)
 
-> Status (v5.8, branch `fix/anya-reliability-fluency`): items 1–5 are implemented in Anya's own
-> code and wording; item 6 (one-shot vision locator) is not done yet. Nothing was copied from
-> Rox/Andee/Bhavishya — only the behaviour, re-built on Anya's own action names and step lines.
+> Status (v5.9, branch `fix/anya-reliability-fluency`): items 1–6 are implemented in Anya's own
+> code and wording. Nothing was copied from Rox/Andee/Bhavishya — only the behaviour, re-built on
+> Anya's own action names and step lines.
 > - 1 -> `agent/AimCoach.kt` + `ContextManager.buildPrompt(coach=)` (HINT line, one-shot)
 > - 2 -> stale node-number guard in `AgentController.runInner` (Tap/LongPress index outside the
 >   live snapshot never executes; queued batch/recipe steps cleared; screen re-read)
@@ -90,6 +90,9 @@ AnyaAgent 5.7 source in this repo.
 > - 4 -> `Conversation` and `SmartChatEngine` stub older turns to 160 chars (newest two stay full)
 > - 5 -> `Recipe.sig` + `agent/RecipeReplay.kt`: same starting screen -> saved steps run from the
 >   action queue with zero model calls; any miss drops the queue and the model takes over
+> - 6 -> `agent/ScreenSpotter.kt` + one-shot block in `AgentController.runInner`: after 2+ taps
+>   that change nothing, one screenshot -> JSON grid cell (A1–D6) or visible label, once per goal,
+>   only inside the existing vision-shot budget
 
 1. **Device-side aim hint** (Andee `AimHints`): after 2 coordinate/grid taps with no screen change,
    append "the grid keeps landing beside it — try tap_label with the visible text or zoom" to the tool
