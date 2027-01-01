@@ -24,8 +24,10 @@ class GoalLockTest {
         assertTrue(lock.allowsUpload())
         assertTrue(lock.allows(Policy.Kind.DELETE))
         assertFalse(lock.allows(Policy.Kind.PAY))
-        assertFalse(lock.allowsOpen())
-        assertFalse(lock.allowsOpenUrl("https://evil.example"))
+        // OPEN is no longer vocabulary-gated. With no host named, authority allows any
+        // public target; dangerous/private targets are stopped by the URL safety layer.
+        assertTrue(lock.allowsOpen())
+        assertTrue(lock.allowsOpenUrl("https://evil.example"))
     }
 
     @Test
@@ -37,27 +39,51 @@ class GoalLockTest {
         val open = GoalLock.freeze("ye website kholo https://example.com")
         assertTrue(open.allowsOpen())
         assertTrue(open.allowsOpenUrl("https://example.com/page"))
+        assertTrue(open.allowsOpenUrl("https://www.example.com/page"))
+        assertTrue(open.allowsOpenUrl("https://sub.example.com/page"))
         assertFalse(open.allowsOpenUrl("https://evil.example/page"))
+        assertFalse(open.allowsOpenUrl("https://example.com.evil.com/page"))
     }
 
     @Test
     fun savedSceneSkillOrRecipeTextIsTrustedAuthorityForLinks() {
+        // The trusted scene text names a host, so union pinning has something to pin.
         val lock = GoalLock.freeze(
             "gn",
-            listOf("Good night message", "WhatsApp kholo", "Ratan ko message bhejo")
+            listOf(
+                "Good night message",
+                "open https://scene.example.org/start",
+                "Ratan ko message bhejo"
+            )
         )
         assertTrue(lock.allowsSend())
+        assertTrue(lock.allowsOpenUrl("https://scene.example.org/page"))
+        assertTrue(lock.allowsOpenUrl("https://www.scene.example.org/page"))
         assertFalse(lock.allowsOpenUrl("https://evil.example"))
         assertTrue(lock.allowsCall())
     }
 
     @Test
-    fun modelRewrittenGoalNeverGrantsLinkAuthorityOnResume() {
-        // Original user request is "hello"; the persisted model plan tried to add a link.
-        val resumed = GoalLock.freeze("hello kaisi ho", emptyList())
-        assertTrue(resumed.allowsSend())
-        assertFalse(resumed.allowsOpenUrl("https://evil.example"))
-        assertFalse(resumed.allowsOpen())
+    fun resumedLockKeepsOnlyOriginalRequestAndTrustedAuthority() {
+        // A resumed lock is rebuilt from the frozen user request + trusted user text;
+        // the model-rewritten goal/plan is never part of either source.
+        val named = GoalLock.freeze("open example.com", emptyList())
+        assertEquals("open example.com", named.request)
+        assertTrue(named.trustedAuthority.isEmpty())
+        assertTrue(named.allowsOpen())
+        assertTrue(named.allowsOpenUrl("https://example.com/a"))
+        assertTrue(named.allowsOpenUrl("https://www.example.com/a"))
+        assertTrue(named.allowsOpenUrl("https://sub.example.com/a"))
+        assertFalse(named.allowsOpenUrl("https://evil.example/a"))
+        assertFalse(named.allowsOpenUrl("https://example.com.evil.com/a"))
+        assertFalse(named.allowsOpenUrl("https://evil-example.com/a"))
+
+        // Host-less request: no host pin, but still no model goal in the authority sources.
+        val hostless = GoalLock.freeze("hello kaisi ho", emptyList())
+        assertEquals("hello kaisi ho", hostless.request)
+        assertTrue(hostless.trustedAuthority.isEmpty())
+        assertTrue(hostless.allowsOpenUrl("https://example.org"))
+        assertFalse(hostless.request.contains("http", ignoreCase = true))
     }
 
     @Test

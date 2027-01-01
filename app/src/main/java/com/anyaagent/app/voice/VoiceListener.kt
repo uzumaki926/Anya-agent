@@ -10,6 +10,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Wraps Android's own speech recogniser. No audio ever leaves the phone through
@@ -58,19 +59,23 @@ class VoiceListener(
     private var pendingAlternatives: List<String> = emptyList()
     private var turnFlush: Runnable? = null
 
-    /** Preferred language first, then the other Indian language for Hinglish accuracy. */
-    private val languages: List<String> = buildLanguages()
+    /** Language last used to decode a real utterance; preferred on the next start. */
+    private var lastGoodLanguage: String? = null
 
-    private fun buildLanguages(): List<String> {
-        val primary = preferredLanguage()
-        val list = when {
-            primary.startsWith("hi", true) -> listOf("hi-IN", "en-IN")
-            primary.startsWith("en-IN", true) -> listOf("en-IN", "hi-IN")
-            primary.startsWith("en", true) -> listOf(primary, "en-IN", "hi-IN")
-            else -> listOf(primary, "en-IN", "hi-IN")
-        }
-        return list.distinct().take(3)
-    }
+    /** Language of the attempt in progress (reported back into [lastGoodLanguage] on success). */
+    private var currentLanguage: String = AsrLanguages.EN_IN
+
+    /** Guards [start]/[startWith] so overlapping callers cannot open two recognition sessions. */
+    private val starting = AtomicBoolean(false)
+
+    /**
+     * Ordered recognition languages: Indian English first for Hinglish, Hindi next, and the
+     * device tag when it differs — see [AsrLanguages.candidates].
+     */
+    private var languages: List<String> = buildLanguages()
+
+    private fun buildLanguages(): List<String> =
+        AsrLanguages.candidates(preferredLanguage(), lastGoodLanguage)
 
     private fun cancelRestart() {
         restartRunnable?.let { main.removeCallbacks(it) }
@@ -80,17 +85,21 @@ class VoiceListener(
     /**
      * Real error recovery: bind a fresh recogniser after a short backoff. Silence
      * (NO_MATCH / SPEECH_TIMEOUT) is NOT an error and must never consume this budget.
+     *
+     * Repeated real errors no longer kill hands-free mode permanently: continuous stays
+     * true and the listener restarts with an increasing backoff capped at ~8s
+     * (400 ms * 2^min(streak, 4)). One onError note is surfaced the first time the streak
+     * reaches 4 so the UI can show "voice restarting".
      */
     private fun restartSoon(delayOverrideMs: Long? = null) {
         if (destroyed) return
         errorStreak++
-        if (errorStreak >= 4) {
-            continuous = false
-            onError("Voice input stopped after repeated errors.")
-            return
+        if (errorStreak == 4) {
+            onError("Voice input restarting after repeated errors.")
         }
         cancelRestart()
-        val delay = delayOverrideMs ?: (350L * errorStreak)
+        val streakCap = if (errorStreak < 4) errorStreak else 4
+        val delay = delayOverrideMs ?: (400L * (1L shl streakCap).coerceAtMost(8000))
         val runnable = Runnable {
             restartRunnable = null
             if (continuous && !listening && !destroyed) {
@@ -122,6 +131,9 @@ class VoiceListener(
     fun start() {
         main.post {
             if (destroyed) return@post
+            // Rebuild the candidate list so the last successful language leads on the next
+            // start (language memory across utterances).
+            languages = buildLanguages()
             cancelRestart()
             cancelTurnFlush()
             pendingTurn = ""
@@ -151,13 +163,20 @@ class VoiceListener(
     }
 
     private fun startWith(language: String) {
+        // No-op if we are already listening for the same language — prevents two sessions.
+        // The check runs before currentLanguage is updated, otherwise a language switch while
+        // listening would be recorded and then skipped.
+        if (listening && currentLanguage == language) return
+        if (starting.getAndSet(true)) return
+        currentLanguage = language
         main.post {
-            if (destroyed) return@post
+            if (destroyed) { starting.set(false); return@post }
             val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }
                     .getOrDefault(false)
             if (!SpeechRecognizer.isRecognitionAvailable(context) && !onDeviceAvailable) {
                 listening = false
+                starting.set(false)
                 onError("This phone has no speech recogniser.")
                 return@post
             }
@@ -180,6 +199,7 @@ class VoiceListener(
             }
             listening = true
             val started = runCatching { recognizer?.startListening(intent) }.isSuccess
+            starting.set(false)
             if (!started) {
                 listening = false
                 onError("Mic did not start.")
@@ -235,11 +255,15 @@ class VoiceListener(
                 pendingTurn = ""
                 pendingAlternatives = emptyList()
             } else {
+                // Pending turn is complete: flush it once and hold the new text as the next
+                // pending fragment, so one handleFinal never emits two onFinal callbacks.
                 val old = pendingTurn
                 val oldAlts = pendingAlternatives
-                pendingTurn = ""
-                pendingAlternatives = emptyList()
+                pendingTurn = combined
+                pendingAlternatives = alternatives
                 onFinal(old, oldAlts)
+                scheduleTurnFlush()
+                return
             }
         }
 
@@ -298,10 +322,14 @@ class VoiceListener(
                 override fun onError(error: Int) {
                     if (destroyed) return
                     listening = false
-                    if (usingOnDevice) {
-                        // On-device recogniser unusable on this ROM: fall back to the system one.
+                    // Only a genuine recogniser failure justifies switching away from
+                    // on-device recognition; silence (NO_MATCH / SPEECH_TIMEOUT) and a busy
+                    // engine must never permanently disable it.
+                    if (usingOnDevice && AsrLanguages.isRecognizerUnavailable(error)) {
                         forceSystemRecognizer = true
                         usingOnDevice = false
+                        runCatching { recognizer?.destroy() }
+                        recognizer = null
                     }
                     // 11 = ERROR_SERVER_DISCONNECTED, 14 = ERROR_SERVER_BUSY, 4 = ERROR_SERVER,
                     // 5 = ERROR_CLIENT, 8 = ERROR_RECOGNIZER_BUSY, 1/2 = network.
@@ -318,8 +346,7 @@ class VoiceListener(
                         }, 450L)
                         return
                     }
-                    val retryable = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    val retryable = AsrLanguages.isSilenceOrNoMatch(error)
                     if (retryable) {
                         if (languageAttempt < languages.lastIndex) {
                             // Same words, other language: this is the cheapest accuracy win there is.
@@ -353,10 +380,23 @@ class VoiceListener(
                         .filter { it.isNotBlank() }
                     val text = candidates.maxByOrNull { score(it) }.orEmpty()
                     if (text.isBlank()) {
-                        if (!continuous) onError("Heard nothing.")
-                        if (continuous) restartQuietly(80L)
+                        // Blank result in continuous mode: try the next language once before
+                        // returning to idle, since a Hinglish utterance may decode as blank
+                        // under the wrong acoustic model.
+                        if (continuous && languageAttempt < languages.lastIndex) {
+                            languageAttempt++
+                            startWith(languages[languageAttempt])
+                        } else if (!continuous) {
+                            onError("Heard nothing.")
+                        } else {
+                            restartQuietly(80L)
+                        }
                     } else {
                         languageAttempt = 0
+                        if (currentLanguage != lastGoodLanguage) {
+                            lastGoodLanguage = currentLanguage
+                            languages = buildLanguages()
+                        }
                         handleFinal(text, candidates.take(3))
                         if (continuous) restartQuietly(40L)
                     }

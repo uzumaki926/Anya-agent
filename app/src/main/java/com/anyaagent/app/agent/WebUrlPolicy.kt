@@ -15,6 +15,9 @@ object WebUrlPolicy {
     private val HOST_LABEL = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
     private val DOTTED_IPV4 = Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")
     private val NUMERIC_HOST = Regex("^[0-9.]+$")
+    private val CANONICAL_IPV4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+    private val HEX_IPV4_LABEL = Regex("(?i)^0x[0-9a-f]{1,2}$")
+    private val HEX_INTEGER_HOST = Regex("(?i)^0x[0-9a-f]{1,8}$")
 
     fun isSafeFetchUrl(raw: String): Boolean {
         val trimmed = raw.trim()
@@ -57,12 +60,37 @@ object WebUrlPolicy {
         }
 
         if (DOTTED_IPV4.matches(host)) {
-            val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return true
-            return isPrivateAddress(addr)
+            // Parse the literal ourselves instead of relying on resolver octal quirks.
+            val bytes = parseCanonicalIpv4(host) ?: return true
+            return isPrivateAddress(InetAddress.getByAddress(bytes))
         }
-        // All-numeric short forms ("127.1", "10.1") are ambiguous: treat as private.
-        if (NUMERIC_HOST.matches(host)) return true
+        // Hex-encoded dotted literals such as 0x7f.0.0.1 are non-canonical: block them.
+        if (isHexDottedIpv4(host)) return true
+        // All-numeric short forms ("127.1", "10.1", "2130706433") and single hex
+        // integers ("0x7f000001") are ambiguous: treat as private.
+        if (NUMERIC_HOST.matches(host) || HEX_INTEGER_HOST.matches(host)) return true
         return false
+    }
+
+    /**
+     * Strict canonical dotted-decimal IPv4 parser. Rejects leading-zero octets (some
+     * resolvers read them as octal) and values above 255. Returns null when the literal
+     * is not a safe canonical quad.
+     */
+    private fun parseCanonicalIpv4(host: String): ByteArray? {
+        val match = CANONICAL_IPV4.matchEntire(host) ?: return null
+        val labels = host.split('.')
+        if (labels.any { it.length > 1 && it.startsWith('0') }) return null
+        val octets = match.groupValues.drop(1).map { it.toIntOrNull() ?: return null }
+        if (octets.any { it !in 0..255 }) return null
+        return ByteArray(4) { octets[it].toByte() }
+    }
+
+    /** True only for a 4-label dotted literal whose labels are decimal or 0x-hex. */
+    private fun isHexDottedIpv4(host: String): Boolean {
+        val labels = host.split('.')
+        if (labels.size != 4 || labels.none { HEX_IPV4_LABEL.matches(it) }) return false
+        return labels.all { it.toIntOrNull() != null || HEX_IPV4_LABEL.matches(it) }
     }
 
     /** True for any address that is not a normal public unicast address. */

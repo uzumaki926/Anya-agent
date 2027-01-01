@@ -181,8 +181,10 @@ class SmartChatEngineTest {
 
         val reply = engine.ask("torch chalao", useTools = true)
 
-        assertEquals(3, toolCalls)
-        assertEquals(4, requests.size)
+        // MAX_TOOL_ROUNDS was raised 3 -> 5, so five tools run and the sixth model
+        // response (still a tool call) hits the round-limit stop.
+        assertEquals(5, toolCalls)
+        assertEquals(6, requests.size)
         assertTrue(reply.contains("poora confirm nahi", ignoreCase = true))
     }
 
@@ -291,6 +293,47 @@ class SmartChatEngineTest {
         val reply = engine.ask("C# me 5*3 kitna hoga", useTools = false)
 
         assertEquals("C# me 5*3 = 15 hota hai.", reply)
+    }
+
+    @Test
+    fun olderHistoryLinesAreStubbedAndNewestTwoStayFull() = runBlocking {
+        val requests = mutableListOf<JSONObject>()
+        val longReply = "jawab ".repeat(160).trim()
+        val client = fakeClient(requests) {
+            """{"candidates":[{"content":{"role":"model","parts":[{"text":"$longReply"}]}}]}"""
+        }
+        val engine = SmartChatEngine(
+            apiKey = "test-key",
+            client = client,
+            baseUrl = BASE_URL
+        )
+        val longQuestion = "sawaal\n  detail " + "q".repeat(400)
+        engine.ask(longQuestion, useTools = false)
+        engine.ask("doosra sawal", useTools = false)
+        engine.ask("teesra sawal", useTools = false)
+
+        val contents = requests[2].getJSONArray("contents")
+        // [older user, older model, recent user, recent model, current user]
+        assertEquals(5, contents.length())
+        val oldUser = contents.getJSONObject(0).getJSONArray("parts")
+            .getJSONObject(0).getString("text")
+        val oldModel = contents.getJSONObject(1).getJSONArray("parts")
+            .getJSONObject(0).getString("text")
+        val recentUser = contents.getJSONObject(2).getJSONArray("parts")
+            .getJSONObject(0).getString("text")
+        val recentModel = contents.getJSONObject(3).getJSONArray("parts")
+            .getJSONObject(0).getString("text")
+
+        assertEquals(160, oldUser.length)
+        assertEquals(160, oldModel.length)
+        assertTrue(oldUser.endsWith("…"))
+        assertTrue(oldModel.endsWith("…"))
+        assertFalse(oldUser.contains('\n'))
+        assertFalse(oldUser.contains("  "))
+
+        // Newest two history entries keep their full text.
+        assertEquals("doosra sawal", recentUser)
+        assertTrue(recentModel.length > 500)
     }
 
     private fun fakeClient(

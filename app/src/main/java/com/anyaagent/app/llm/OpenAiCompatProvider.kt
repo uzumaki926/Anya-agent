@@ -59,7 +59,9 @@ class OpenAiCompatProvider(
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw mapError(response.code, body)
+            if (!response.isSuccessful) {
+                throw mapError(response.code, body, response.header("Retry-After"))
+            }
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
             (0 until data.length()).mapNotNull { i ->
                 data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }
@@ -71,7 +73,8 @@ class OpenAiCompatProvider(
         model: String,
         system: String,
         turns: List<LlmTurn>,
-        image: LlmImage?
+        image: LlmImage?,
+        json: Boolean
     ): LlmReply = withContext(Dispatchers.IO) {
         val messages = JSONArray()
         messages.put(JSONObject().put("role", "system").put("content", system))
@@ -100,8 +103,9 @@ class OpenAiCompatProvider(
             .put("messages", messages)
             .put("temperature", 0.2)
             .put("max_tokens", 600)
-        // JSON mode keeps the agent protocol parseable on providers that support it.
-        if (id == "groq" || id == "openrouter" || id == "kilo" || id == "grexlabs") {
+        // JSON mode keeps the agent protocol parseable on providers that support it;
+        // plain-text callers disable it so a spoken reply is not forced into braces.
+        if (json && (id == "groq" || id == "openrouter" || id == "kilo" || id == "grexlabs")) {
             payload.put("response_format", JSONObject().put("type", "json_object"))
         }
 
@@ -114,7 +118,9 @@ class OpenAiCompatProvider(
 
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw mapError(response.code, body)
+            if (!response.isSuccessful) {
+                throw mapError(response.code, body, response.header("Retry-After"))
+            }
             val root = JSONObject(body)
             val choices = root.optJSONArray("choices")
                 ?: throw LlmException(LlmFailure.BAD_RESPONSE, "$label returned no choices")
@@ -136,13 +142,23 @@ class OpenAiCompatProvider(
         }
     }
 
-    private fun mapError(code: Int, body: String): LlmException = when (code) {
+    private fun mapError(
+        code: Int,
+        body: String,
+        retryAfterHeader: String? = null
+    ): LlmException = when (code) {
         // The provider's own words matter here: "key is not allowed" and "quota" look the same
         // to a user, so the status and a slice of the body are shown.
         401, 403 -> LlmException(LlmFailure.AUTH, "$label key not allowed ($code): ${GeminiProvider.short(body)}")
         402 -> LlmException(LlmFailure.AUTH, "$label needs credit ($code): ${GeminiProvider.short(body)}")
         404 -> LlmException(LlmFailure.MODEL_MISSING, "$label model not found ($code): ${GeminiProvider.short(body)}")
-        429 -> LlmException(LlmFailure.RATE_LIMIT, "$label 429: ${GeminiProvider.short(body)}")
+        // The response is in scope at the throw site, so honor Retry-After / retry_after
+        // instead of always applying the fixed 90s cooldown.
+        429 -> LlmException(
+            LlmFailure.RATE_LIMIT,
+            "$label 429: ${GeminiProvider.short(body)}",
+            retryAfterMs = extractRetryAfterMs(retryAfterHeader, body)
+        )
         in 500..599 -> LlmException(LlmFailure.SERVER, "$label server error $code: ${GeminiProvider.short(body)}")
         else -> LlmException(LlmFailure.BAD_RESPONSE, "$label error $code: ${GeminiProvider.short(body)}")
     }

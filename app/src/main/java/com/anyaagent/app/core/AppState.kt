@@ -11,7 +11,9 @@ enum class AnyaStatus { IDLE, LISTENING, THINKING, ACTING, SPEAKING, ERROR }
 data class FeedbackPrompt(
     val goal: String,
     val actions: List<String>,
-    val plan: List<String> = emptyList()
+    val plan: List<String> = emptyList(),
+    /** Signature of the screen the task started on, for zero-token replay next time. */
+    val sig: String = ""
 )
 
 /** A step that waits for the user's yes before it runs. */

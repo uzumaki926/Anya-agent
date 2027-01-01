@@ -144,6 +144,10 @@ object BrainParser {
  */
 object DirectOpGuard {
 
+    /** Warm Hinglish safety lines; kept here so every direct-op refusal sounds the same. */
+    private const val UNSAFE_LINK_LINE = "Ye link safe nahi lag raha (sirf https aur public websites allowed hain), isliye main ise open nahi karungi."
+    private const val SECRET_OUTGOING_LINE = "OTP, password, PIN, CVV ya card details main message/type karke send nahi karti — please aap khud daal do."
+
     /**
      * [task] is the current plan text; [trustedAuthority] holds user-authored scene/skill/
      * recipe goals and steps. Model-rewritten goals are never passed here as authority.
@@ -153,28 +157,31 @@ object DirectOpGuard {
         ops: List<DirectOp>,
         trustedAuthority: List<String> = emptyList()
     ): String? {
+        // Union of the current plan text and explicitly user-authored scene/skill/recipe
+        // text. Host pinning is evaluated over the whole union, not per-source.
         val sources = (listOf(task) + trustedAuthority).filter { it.isNotBlank() }
-        fun askedOpen(url: String): Boolean = sources.any { Policy.askedForOpenUrl(it, url) }
 
         for (op in ops) {
             when (op) {
                 is DirectOp.OpenUrl -> {
+                    // Safety first: dangerous schemes/private addresses get the unsafe line.
                     if (!ActionParser.isSafeUrl(op.url)) {
-                        return "That link is not safe, so I won't open it."
+                        return UNSAFE_LINK_LINE
                     }
-                    if (!askedOpen(op.url)) {
-                        return "You didn't ask me to open that link (or the host didn't match), so I won't open it."
+                    // Then named-host authority (no host named -> any public host allowed).
+                    if (!Policy.openUrlAllowed(op.url, sources)) {
+                        return Policy.hostMismatchLine(op.url, sources)
                     }
                 }
                 is DirectOp.SendWhatsApp -> if (Redactor.containsSensitiveData(op.text)) {
-                    return "I won't send OTP, password or card-like sensitive text."
+                    return SECRET_OUTGOING_LINE
                 }
                 is DirectOp.SendSms -> if (Redactor.containsSensitiveData(op.text)) {
-                    return "I won't send OTP, password or card-like sensitive text."
+                    return SECRET_OUTGOING_LINE
                 }
                 is DirectOp.RunIntent -> when (val intent = op.intent) {
                     is Intent.Message -> if (Redactor.containsSensitiveData(intent.body)) {
-                        return "I won't send OTP, password or card-like sensitive text."
+                        return SECRET_OUTGOING_LINE
                     }
                     else -> Unit
                 }

@@ -556,10 +556,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun resolveGeminiKey(): String =
-        BuildConfig.GEMINI_API_KEY.ifBlank {
-            AnyaApp.secure.get("gemini").orEmpty()
-        }
+    /** The Gemini key comes only from the encrypted runtime store (never the APK). */
+    private fun resolveGeminiKey(): String = AnyaApp.secure.get("gemini").orEmpty()
 
     private fun smartChatEngine(key: String): SmartChatEngine {
         val current = chatEngine
@@ -567,7 +565,10 @@ class MainActivity : ComponentActivity() {
         val tools = phoneTools ?: PhoneToolExecutor(this).also { phoneTools = it }
         return SmartChatEngine(
             apiKey = key,
-            toolExecutor = { name, args -> tools.execute(name, args) }
+            toolExecutor = { name, args -> tools.execute(name, args) },
+            // Reuse the app-wide router so the chat path shares rpm/tpm pacing, attempt
+            // counters, cooldowns and gets cross-provider text failover.
+            router = AnyaApp.router
         ).also {
             chatEngine = it
             chatEngineKey = key

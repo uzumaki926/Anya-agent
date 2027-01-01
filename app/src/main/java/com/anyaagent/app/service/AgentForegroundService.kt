@@ -16,6 +16,7 @@ import com.anyaagent.app.MainActivity
 import com.anyaagent.app.R
 import com.anyaagent.app.agent.AgentAction
 import com.anyaagent.app.agent.AgentController
+import com.anyaagent.app.agent.isInformationalTask
 import com.anyaagent.app.core.AppState
 import com.anyaagent.app.core.AnyaStatus
 import com.anyaagent.app.core.PendingRun
@@ -426,31 +427,23 @@ class AgentForegroundService : Service() {
         // the goal at the next step. The task is never cancelled: a background voice must
         // not be able to stop Anya's work.
         if (busy) {
-            // A friendly line while working is answered, not treated as a new instruction.
-            if (com.anyaagent.app.agent.CommandRouter.isChitChat(text)) {
+            // A friendly line while working is answered immediately via the shared
+            // chat path (history + earlier summary), not treated as a new instruction.
+            if (com.anyaagent.app.agent.CommandRouter.isChitChat(text) || isInformationalTask(text)) {
                 if (echoUser) AppState.addUser(text)
                 scope.launch {
-                    val canned = com.anyaagent.app.agent.DeviceActions.run(
-                        this@AgentForegroundService,
-                        com.anyaagent.app.agent.Intent.Chat(text)
-                    )
-                    val line = canned ?: runCatching {
-                        AnyaApp.router.chat(
-                            system = com.anyaagent.app.agent.Prompts.withUserMemory(
-                                com.anyaagent.app.agent.Prompts.CHAT, AnyaApp.prefs.userNote
-                            ),
-                            turns = listOf(com.anyaagent.app.llm.LlmTurn(fromUser = true, text = text)),
-                            image = null
-                        ).text.trim()
-                    }.getOrNull().orEmpty()
+                    val line = controller.answerChat(text).ifBlank { "Hello! What should I do?" }
                     if (line.isNotBlank()) {
                         AppState.addAnya(line)
-                        speaker.speak(line)
+                        // Respect the speak setting: no TTS while muted or in a real call.
+                        if (AnyaApp.prefs.speakReplies || AppState.inCall.value) {
+                            speaker.speak(line)
+                        }
                     }
                 }
                 return
             }
-            if (text.isNotBlank()) controller.pendingCorrection = text
+            if (text.isNotBlank()) controller.addCorrection(text)
             if (echoUser) AppState.addUser(text)
             AppState.addAnya("Noted — I will apply that from the next step.")
             return
@@ -511,7 +504,9 @@ class AgentForegroundService : Service() {
                 // Ask "did this work?" so the task can be saved as a recipe or a lesson.
                 if (result.actions.isNotEmpty()) {
                     AppState.setFeedback(
-                        com.anyaagent.app.core.FeedbackPrompt(goal, result.actions, controller.lastPlan)
+                        com.anyaagent.app.core.FeedbackPrompt(
+                            goal, result.actions, controller.lastPlan, controller.lastStartSig
+                        )
                     )
                     showFeedbackNotification(goal)
                 }
@@ -531,7 +526,11 @@ class AgentForegroundService : Service() {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                AppState.addAnya("Something went wrong: ${e.message ?: "unknown error"}", error = true)
+                val line = "Kuch gadbad hui — ${e.message ?: "unknown error"}"
+                AppState.addAnya(line)
+                if (AnyaApp.prefs.speakReplies || AppState.inCall.value) {
+                    speaker.speak(line)
+                }
             } finally {
                 busy = false
                 bluetooth.endSession()
@@ -597,7 +596,10 @@ class AgentForegroundService : Service() {
     private fun answerFeedback(ok: Boolean) {
         val fb = AppState.feedback.value ?: return
         val recipes = com.anyaagent.app.core.RecipeStore(this)
-        recipes.save(fb.goal, fb.actions, ok = ok, note = if (ok) "" else "did not work", plan = fb.plan)
+        recipes.save(
+            fb.goal, fb.actions, ok = ok, note = if (ok) "" else "did not work",
+            plan = fb.plan, sig = if (ok) fb.sig else ""
+        )
         AppState.clearFeedback()
         runCatching {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager

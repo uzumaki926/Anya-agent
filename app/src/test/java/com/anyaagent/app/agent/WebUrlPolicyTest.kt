@@ -57,4 +57,20 @@ class WebUrlPolicyTest {
         assertFalse(WebUrlPolicy.isSafeFetchUrl("https://[fc00::1]/"))
         assertFalse(WebUrlPolicy.isSafeFetchUrl("https://[::ffff:127.0.0.1]/"))
     }
+
+    @Test
+    fun rejectsOctalAndHexEncodedIpv4Literals() {
+        // Leading-zero octets are ambiguous (some resolvers treat them as octal).
+        assertFalse(WebUrlPolicy.isSafeFetchUrl("https://0177.0.0.1/"))
+        assertFalse(WebUrlPolicy.isSafeFetchUrl("https://010.0.0.1/"))
+        // Hex-encoded dotted and single-integer forms.
+        assertFalse(WebUrlPolicy.isSafeFetchUrl("https://0x7f.0.0.1/"))
+        assertFalse(WebUrlPolicy.isSafeFetchUrl("https://0x7f000001/"))
+        // The host helper itself classifies these as non-public.
+        assertTrue(WebUrlPolicy.isPrivateHost("0177.0.0.1"))
+        assertTrue(WebUrlPolicy.isPrivateHost("0x7f.0.0.1"))
+        assertTrue(WebUrlPolicy.isPrivateHost("0x7f000001"))
+        // Canonical public IPv4 stays public.
+        assertFalse(WebUrlPolicy.isPrivateHost("8.8.8.8"))
+    }
 }

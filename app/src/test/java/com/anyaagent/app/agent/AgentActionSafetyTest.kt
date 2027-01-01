@@ -33,7 +33,14 @@ class AgentActionSafetyTest {
             "https://example.com/\nsecond-line",
             "ftp://example.com/file",
             "https://",
-            "https://localhost"
+            "https://localhost",
+            // SSRF/private-address targets must be rejected by the parser too.
+            "https://127.0.0.1/",
+            "https://10.0.0.5/",
+            "https://192.168.0.1/",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/",
+            "https://2130706433/"
         ).forEach { url ->
             val a = action("""{"say":"x","actions":[{"op":"open_url","url":${org.json.JSONObject.quote(url)}}]}""")
             assertTrue("expected Stop for $url", a is AgentAction.Stop)

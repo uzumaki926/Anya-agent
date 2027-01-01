@@ -39,12 +39,21 @@ object Nlu {
 
     private val BACK_REFERENCES = listOf(
         "iska", "iski", "iske", "isko", "uska", "uski", "uske", "usko", "inka", "unki",
-        "usi", "isi", "us number", "is number", "usi number", "isi number",
+        "usi", "isi", "usme", "isme", "us number", "is number", "usi number", "isi number",
         "wahi", "wahi wala", "vahi", "yehi", "ye wala", "wo wala", "yeh wala", "woh wala",
-        "phir se", "fir se",
+        // Bare deictic pronouns: "yeh kya hai", "woh batao", "usme kya hai".
+        "yeh", "ye", "woh", "wo", "yeh wala", "woh wala",
+        "phir se", "fir se", "phir", "fir",
+        // Common follow-up fragments that only make sense with the previous turn.
+        "kyun", "kyu", "kyon", "kaise", "matlab", "then", "why", "how",
         "dobara", "aur bhi", "aur zyada", "isko bhi", "waha", "wahan", "upar wala",
         "neeche wala", "pehla wala", "agla", "pichla", "same", "again", "that one",
-        "this one", "it", "that", "those", "them"
+        "this one", "it", "that", "this", "those", "them",
+        // Hinglish command follow-ups that only name a thing the previous turn mentioned.
+        "unko", "unhe", "unse", "inko", "inhe", "inse", "usko", "unme", "inme",
+        "woh number", "wo number", "uska number", "uski number",
+        "usi wale", "usi wala", "upar wale", "neeche wale", "us wale", "is wale",
+        "woh wale", "yeh wale"
     )
 
     /** Questions about the conversation itself ("what did I say?", "maine kya kaha tha?"). */
@@ -87,36 +96,94 @@ object Nlu {
         return t.replace(Regex("\\s+"), " ").trim()
     }
 
+    // Clock/unit words that count as "time tokens" for a numeric self-correction.
+    // Calendar words such as "aaj"/"kal" are deliberately excluded: "aaj nahi karna"
+    // is a negation, not a correction.
+    private const val TIME_UNIT =
+        "(?:baje|bajkar|minute|minutes|min|second|seconds|sec|am|pm|बजे|मिनट|सेकंड)"
+
+    // One side of a numeric/time correction: a number (optionally with its unit) or a
+    // bare time unit ("minute nahi second").
+    private const val TIME_VALUE =
+        "(?:\\d[\\d:]*(?:\\s*$TIME_UNIT)?|$TIME_UNIT)"
+
+    // "<wrong> ko/se/par/pe/baje nahi <right> <same connector>" -> "<right> <connector>".
+    private val CORRECTION_KO = Regex(
+        "\\b[\\p{L}\\d]+\\s+(ko|se|par|pe|baje)\\s+(?:nahi|nai|na)\\s+([\\p{L}\\d]+\\s+\\1)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    // A lone "nahi" between two ordinary words is a negation and must be preserved.
+    // The single-nahi rewrite is therefore limited to numeric/time slips:
+    // "7 nahi 8 baje" -> "8 baje", "8 baje nahi 9 baje" -> "9 baje".
+    private val CORRECTION_TIME = Regex(
+        "\\b$TIME_VALUE\\s+(?:nahi|nai|na)\\s+($TIME_VALUE)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Explicit correction cues may retract an ordinary word:
+    // "<wrong> nahi nahi/no wait/i mean/sorry <right>" -> "<right>".
+    // A bare "nahi" is intentionally NOT one of these cues.
+    private val CORRECTION_CUE_MID = Regex(
+        "\\b[\\p{L}\\d]+\\s+(?:nahi\\s+nahi|no\\s+wait|i\\s+mean|sorry)\\s+([\\p{L}\\d]+)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
+    // A cue at the start of the utterance has no wrong token before it; just drop the cue:
+    // "nahi nahi 8 baje" -> "8 baje", "no wait Ratan ko call" -> "Ratan ko call".
+    private val CORRECTION_CUE_LEAD = Regex(
+        "^\\s*(?:nahi\\s+nahi|no\\s+wait|i\\s+mean|sorry)\\b[\\s,]*",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
-     * Resolves simple inline speech corrections:
-     *  - "satyam ko nahi ratan ko call karo" -> "ratan ko call karo"
-     *  - "no wait 8 am" / "i mean Ratan" -> drops the retracted token right before the marker.
+     * Resolves simple inline speech corrections WITHOUT inverting real negations.
+     *
+     *  - "satyam ko nahi ratan ko call karo" -> "ratan ko call karo" (connector pattern)
+     *  - "7 nahi 8 baje" -> "8 baje" (numeric/time slip only)
+     *  - "nahi nahi 8 baje" / "no wait 8 am" -> "8 baje" / "8 am" (explicit cue)
+     *  - "message nahi bhejo", "aaj nahi karna", "phone nahi chal raha" stay intact:
+     *    a lone "nahi" between ordinary words is a prohibition/negation, not a correction.
      */
     fun extractSelfCorrection(text: String): String {
         var t = text
-        // Pattern: "<wrong> ko nahi <right> ko" -> "<right> ko"
-        t = t.replace(
-            Regex("\\b[\\p{L}\\d]+\\s+(ko|se|par|pe|baje)\\s+(?:nahi|nai|na)\\s+([\\p{L}\\d]+\\s+\\1)\\b", RegexOption.IGNORE_CASE),
-            "$2"
-        )
-        // Pattern: "<wrong> nahi <right>" (single-token slip like "7 nahi 8 baje")
-        t = t.replace(
-            Regex("\\b[\\p{L}\\d]+\\s+(?:nahi\\s+nahi|nahi|no\\s+wait|i\\s+mean|sorry)\\s+([\\p{L}\\d]+)\\b", RegexOption.IGNORE_CASE),
-            "$1"
-        )
+        // 1. "<wrong> ko nahi <right> ko" connector form (kept from the original).
+        t = CORRECTION_KO.replace(t, "$2")
+        // 2. Explicit cue with a retracted word before the cue ("Riya nahi nahi Ratan").
+        t = CORRECTION_CUE_MID.replace(t, "$1")
+        // 3. Explicit cue leading the utterance ("nahi nahi 8 baje").
+        t = CORRECTION_CUE_LEAD.replace(t, "")
+        // 4. Numeric/time-only single "nahi" slip ("7 nahi 8 baje").
+        t = CORRECTION_TIME.replace(t, "$1")
         return t.replace(Regex("\\s+"), " ").trim()
     }
 
-    /** True when the sentence only makes sense with the previous turn. */
+    /**
+     * True when the sentence only makes sense with the previous turn. Matching uses
+     * word boundaries (not padded substring checks) so punctuation and edges are handled
+     * and short forms such as "ye"/"phir" never match inside a longer word.
+     */
     fun refersBack(raw: String): Boolean {
-        val t = " " + normalize(raw) + " "
-        return BACK_REFERENCES.any { ref -> t.contains(" $ref ") }
+        val t = normalize(raw)
+        if (t.isEmpty()) return false
+        return BACK_REFERENCES.any { ref ->
+            Regex("\\b" + Regex.escape(ref) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
+        }
     }
 
-    /** "aur" / "and" at the start: the user is adding to the last task. */
+    /**
+     * "aur" / "and" / "phir" / "then" at the start: the user is adding to the last task
+     * or asking what happens next.
+     */
     fun isContinuation(raw: String): Boolean {
         val t = normalize(raw)
-        return t.startsWith("aur ") || t.startsWith("and ") || t.startsWith("also ")
+        return t.startsWith("aur ") || t.startsWith("and ") || t.startsWith("also ") ||
+            t.startsWith("phir ") || t.startsWith("fir ") || t.startsWith("then ") ||
+            t.startsWith("uske baad ") || t.startsWith("iske baad ") ||
+            t.startsWith("achha ") || t.startsWith("accha ") || t.startsWith("ab ") ||
+            t.startsWith("theek hai ") || t.startsWith("ok ") || t.startsWith("okay ") ||
+            // Short spoken fragment ("tha ...") after an earlier clause.
+            t.startsWith("tha ")
     }
 
     /** True when the sentence asks what was said earlier, so it needs the chat history. */

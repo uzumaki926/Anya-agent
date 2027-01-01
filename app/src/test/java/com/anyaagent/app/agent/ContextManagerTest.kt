@@ -49,6 +49,28 @@ class ContextManagerTest {
     }
 
     @Test
+    fun coachHintIsRenderedOnlyWhenPresent() {
+        val withCoach = ContextManager.buildPrompt(
+            goal = "send a message",
+            plan = emptyList(),
+            steps = listOf("tap:2 no visible change"),
+            screen = "[1] btn \"Send\"",
+            vision = false,
+            coach = "grid taps keep missing — tap by the visible label text"
+        )
+        assertTrue(withCoach.contains("HINT: grid taps keep missing — tap by the visible label text"))
+
+        val withoutCoach = ContextManager.buildPrompt(
+            goal = "send a message",
+            plan = emptyList(),
+            steps = listOf("tap:2 ok"),
+            screen = "[1] btn \"Send\"",
+            vision = false
+        )
+        assertFalse(withoutCoach.contains("HINT:"))
+    }
+
+    @Test
     fun cacheKeyIsStableTrimmedLowercaseAndCollisionResistant() {
         val a = ContextManager.cacheKey("Open WhatsApp", "Screen A")
         val b = ContextManager.cacheKey("  open whatsapp  ", "screen a")

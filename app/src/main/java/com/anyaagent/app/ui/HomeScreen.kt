@@ -100,7 +100,10 @@ fun HomeScreen(
                             "Only partly done"
                         ).forEach { reason ->
                             TextButton(onClick = {
-                                recipes.save(feedback!!.goal, feedback!!.actions, ok = false, note = reason, plan = feedback!!.plan)
+                                recipes.save(
+                                    feedback!!.goal, feedback!!.actions, ok = false, note = reason,
+                                    plan = feedback!!.plan, sig = ""
+                                )
                                 AppState.clearFeedback()
                                 askWhy = false
                             }) { Text(reason) }
@@ -111,7 +114,10 @@ fun HomeScreen(
             confirmButton = {
                 if (!askWhy) {
                     TextButton(onClick = {
-                        recipes.save(feedback!!.goal, feedback!!.actions, ok = true, plan = feedback!!.plan)
+                        recipes.save(
+                            feedback!!.goal, feedback!!.actions, ok = true,
+                            plan = feedback!!.plan, sig = feedback!!.sig
+                        )
                         AppState.clearFeedback()
                     }) { Text("Yes") }
                 }

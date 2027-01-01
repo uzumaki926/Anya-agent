@@ -80,7 +80,7 @@ class BackupApplyTest {
         Backup.applyJson(ctx, json.toString())
         val prefs = Prefs(ctx)
         assertEquals("system", prefs.ttsProvider)
-        assertEquals(200, prefs.maxSteps)
+        assertEquals(300, prefs.maxSteps)
         assertEquals(0, prefs.taskTokenBudget)
     }
 

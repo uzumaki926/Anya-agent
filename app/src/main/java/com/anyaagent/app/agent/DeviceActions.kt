@@ -58,7 +58,7 @@ object DeviceActions {
         // Handled by the controller (screenshot capture is a suspend-friendly path).
         Intent.Screenshot -> null
         Intent.ListTabs -> com.anyaagent.app.core.TaskTabs.summary(context)
-        is Intent.Chat -> chatReply(intent.text)
+        is Intent.Chat -> null
         is Intent.ReadLink -> null
         is Intent.ShareFile -> shareFile(context, intent.kind, intent.text)
         is Intent.Navigate -> navigate(context, intent.place)
@@ -291,25 +291,6 @@ object DeviceActions {
         return file
     }
 
-    /** Canned answers for the common friendly lines: no API call at all. */
-    private fun chatReply(text: String): String? {
-        val t = text.lowercase()
-        return when {
-            t.contains("thank") || t.contains("shukriya") -> "Anytime."
-            t.contains("kaise ho") || t.contains("kaisi ho") || t.contains("kya haal") ||
-                t.contains("how are you") -> "I'm fine — what should I do?"
-            t.contains("tum kaun") || t.contains("your name") || t.contains("tumhara naam") ->
-                "I'm Anya, your phone agent."
-            t.contains("good morning") -> "Good morning."
-            t.contains("good night") -> "Good night."
-            t.contains("good evening") -> "Good evening."
-            t.contains("kya kar rahi") -> "Just waiting for your next task."
-            t.contains("hello") || t.contains("hi") || t.contains("hey") || t.contains("namaste") ||
-                t.contains("नमस्ते") || t.contains("हैलो") || t.contains("हाय") ->
-                "Hello! What should I do?"
-            else -> null
-        }
-    }
 
     /** Screenshot ko Gallery me save karta hai (Pictures/Anya). */
     fun saveScreenshot(context: Context, base64Jpeg: String): String? = runCatching {
@@ -424,7 +405,13 @@ object DeviceActions {
 
     private fun openApp(name: String): String? {
         val service = ScreenAgentService.instance ?: return null
-        return if (service.openApp(name)) "$name  opened." else "$name  not found."
+        if (service.openApp(name)) return "$name  opened."
+        // A blocklisted banking/UPI/password app refuses to launch by design; say why
+        // instead of reporting a misleading "not found".
+        service.lastOpenBlockedPackage?.let {
+            return "Ye banking/UPI ya password-manager app private hai — main yahan kaam nahi kar sakti. Aap khud use kar lo."
+        }
+        return "$name  not found."
     }
 
     // ------------------------------------------------------- offline commands
@@ -457,7 +444,7 @@ object DeviceActions {
     private fun message(context: Context, target: String, body: String, whatsapp: Boolean): String {
         // Hard outgoing-secret guard: this is also the fallback path for local routes.
         if (Redactor.containsSensitiveData(body)) {
-            return "I won't send OTP, password or card-like sensitive text. Please send it yourself."
+            return "OTP, password, PIN, CVV ya card details main message/type karke send nahi karti — please aap khud daal do."
         }
         var digits = target.filter { it.isDigit() }
         if (digits.length < 10) {

@@ -65,7 +65,8 @@ object ContextManager {
         hint: String? = null,
         userNote: String? = null,
         appsLine: String? = null,
-        appTip: String? = null
+        appTip: String? = null,
+        coach: String? = null
     ): String = buildString {
         // Exactly three blocks, nothing else. The whole history never goes to the model:
         // the goal, the last two action results, and the current screen.
@@ -78,6 +79,7 @@ object ContextManager {
         if (!userNote.isNullOrBlank()) append("USER: ").appendLine(sanitizeUntrusted(userNote, 400))
         if (!appsLine.isNullOrBlank()) append("APPS: ").appendLine(sanitizeUntrusted(appsLine, 300))
         if (!appTip.isNullOrBlank()) append("TIP: ").appendLine(sanitizeUntrusted(appTip, 180))
+        if (!coach.isNullOrBlank()) append("HINT: ").appendLine(sanitizeUntrusted(coach, 220))
         if (!hint.isNullOrBlank()) append("PAST: ").appendLine(sanitizeUntrusted(hint, 160))
         val last = steps.takeLast(2).joinToString(" -> ") { compress(sanitizeUntrusted(it, MAX_STEP_CHARS)) }
         append("LAST: ").appendLine(last.ifBlank { "nothing yet" })

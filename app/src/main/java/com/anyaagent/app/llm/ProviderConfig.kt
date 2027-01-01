@@ -29,8 +29,14 @@ object ProviderConfigs {
         id = "gemini",
         label = "Google Gemini",
         defaultModel = "gemini-3.8-flash",
-        // Free tier on 19 Dec 2026: 5 requests/min, 250K input tokens/min, 20 requests/day.
-        limits = Limits(rpm = 5, tpm = 250_000, rpd = 20)
+        // Free tier on 19 Dec 2026: 5 requests/min, 250K input tokens/min, ~20 requests/day.
+        // Product decision (Jan 2027): the LOCAL daily hard-stop (rpd) is removed — it made
+        // Anya stop early on one free key even when Google still had quota. rpd = 0 means no
+        // local day cap. rpm/tpm are KEPT as burst pacing (they prevent real 429 bursts and
+        // space concurrent callers). Google's own daily quota is the real ceiling and is
+        // surfaced through HTTP 429 + Retry-After / quota details, which the router honors
+        // and fails over from.
+        limits = Limits(rpm = 5, tpm = 250_000, rpd = 0)
     )
 
     val groq = ProviderConfig(

@@ -5,9 +5,6 @@ import com.anyaagent.app.core.SecureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * Tries the providers in the order the user chose and moves to the next one when
@@ -28,10 +25,23 @@ class ModelRouter(
     private fun noteFailure(id: String, base: Long) {
         val streak = (failStreak[id] ?: 0) + 1
         failStreak[id] = streak
-        val wait = if (streak >= 3) 5 * 60_000L else base
+        val escalated = if (streak >= 3) 5 * 60_000L else base
+        // Never let streak escalation shorten an explicit provider Retry-After/quota hint.
+        val wait = maxOf(base, escalated)
         cooldownUntil[id] = System.currentTimeMillis() + wait
     }
-    private val limiter = RateLimiter(prefs)
+
+    /** Shared pacing/attempt counter; exposed so the lightweight chat engine uses the same slot. */
+    internal val limiter = RateLimiter(prefs)
+
+    /**
+     * The model id to use for [providerId]: the user's saved override when present,
+     * otherwise the built-in default. Shared by the router and the direct chat client.
+     */
+    fun resolveModel(providerId: String): String =
+        prefs.model(providerId).ifBlank {
+            ProviderConfigs.byId(providerId)?.defaultModel.orEmpty()
+        }
 
     fun providers(): List<LlmProvider> {
         val list = mutableListOf<LlmProvider>(
@@ -65,6 +75,7 @@ class ModelRouter(
         system: String,
         turns: List<LlmTurn>,
         image: LlmImage?,
+        json: Boolean = true,
         onNote: (String) -> Unit = {}
     ): LlmReply {
         val failures = mutableListOf<String>()
@@ -86,6 +97,8 @@ class ModelRouter(
             // doosre free model par kaam chalta rahega (OpenRouter par 400+ models hain).
             val candidates = mutableListOf(first)
             var index = 0
+            // MODEL_MISSING /models self-heal runs at most once per provider attempt.
+            var missingExpanded = false
             while (index < candidates.size) {
                 val model = candidates[index]
                 onNote("${provider.label} · $model")
@@ -98,7 +111,14 @@ class ModelRouter(
                     limiter.acquire(provider.id, estimatedTokens)
                 } catch (e: LlmException) {
                     failures += "${provider.label}: ${e.message}"
-                    cooldownUntil[provider.id] = System.currentTimeMillis() + cooldownFor(e.failure)
+                    if (e.localDaily) {
+                        // Our OWN local rpd stop, not a provider failure: do not set the
+                        // 90s RATE_LIMIT cooldown. The `break` ends only this provider's
+                        // model while-loop; the outer for-loop then fails over to the next
+                        // provider normally.
+                    } else {
+                        cooldownUntil[provider.id] = System.currentTimeMillis() + cooldownMs(e)
+                    }
                     break
                 }
 
@@ -121,9 +141,10 @@ class ModelRouter(
                         retryRateLimit = !hasAlternate,
                         rateLimitBaseMs = rateLimitBaseMs
                     ) {
-                        provider.chat(model, system, turns, image)
+                        provider.chat(model, system, turns, image, json)
                     }
-                    prefs.bumpRequestCount(provider.id, today())
+                    // Request attempts are counted by RateLimiter.acquire (once per slot),
+                    // so no success-only bump here.
                     recordUsage(provider.id, reply, inputEstimate + imageEstimate)
                     failStreak.remove(provider.id)
                     // Jo model chala, use yaad rakho — agli baar seedha wahi try hoga.
@@ -134,10 +155,10 @@ class ModelRouter(
                     // Retry the same model with the text UI tree + OCR instead of burning the provider.
                     if (image != null && e.failure == LlmFailure.BAD_RESPONSE) {
                         val textFallback = runCatching {
-                            provider.chat(model, system, turns, null)
+                            provider.chat(model, system, turns, null, json)
                         }.getOrNull()
                         if (textFallback != null) {
-                            prefs.bumpRequestCount(provider.id, today())
+                            // The fallback HTTP attempt was already counted by acquire().
                             recordUsage(provider.id, textFallback, inputEstimate)
                             failStreak.remove(provider.id)
                             return textFallback
@@ -158,11 +179,27 @@ class ModelRouter(
                                     .forEach { candidates += it }
                             }
                         }
-                        if (index == candidates.lastIndex) noteFailure(provider.id, cooldownFor(e.failure))
+                        // A retired/typo default model is not provider-specific: for ANY
+                        // provider, pull the real /models list once and queue up to two other
+                        // chat models so the default self-heals without a settings edit.
+                        if (e.failure == LlmFailure.MODEL_MISSING && !missingExpanded) {
+                            missingExpanded = true
+                            val list = modelCache[provider.id] ?: runCatching { provider.listModels() }
+                                .getOrNull()?.also { modelCache[provider.id] = it }
+                            if (list != null) {
+                                pickBestModels(provider.id, list, limit = 4)
+                                    .filter { it != model && it !in candidates }
+                                    .take(2)
+                                    .forEach { candidates += it }
+                            }
+                        }
+                        if (index == candidates.lastIndex) {
+                            noteFailure(provider.id, cooldownMs(e))
+                        }
                         index++
                         continue
                     }
-                    noteFailure(provider.id, cooldownFor(e.failure))
+                    noteFailure(provider.id, cooldownMs(e))
                     break
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -195,7 +232,7 @@ class ModelRouter(
     private fun recordUsage(providerId: String, reply: LlmReply, inputEstimate: Int) {
         val used = reply.tokens.takeIf { it > 0 }
             ?: (inputEstimate + reply.text.length / 4)
-        runCatching { prefs.addTokenUsage(providerId, today(), used) }
+        runCatching { prefs.addTokenUsage(providerId, RateLimiter.todayKey(), used) }
     }
 
     /**
@@ -217,14 +254,22 @@ class ModelRouter(
      * that are not chat (embeddings, speech, image), and preferring the fast ones
      * (flash / mini / lite / fast / instant / small).
      */
-    private fun pickBest(providerId: String, list: List<String>): String? {
+    private fun pickBest(providerId: String, list: List<String>): String? =
+        pickBestModels(providerId, list, limit = 1).firstOrNull()
+
+    /**
+     * Up to [limit] usable chat models, fast ones first, in provider order otherwise.
+     * Backs both [pickBest] and the MODEL_MISSING self-heal (which needs a few candidates).
+     */
+    private fun pickBestModels(providerId: String, list: List<String>, limit: Int): List<String> {
         val free = freeModels(providerId, list).ifEmpty { list }
         val chat = free.filterNot { id ->
             SKIP_MODEL_HINTS.any { id.lowercase().contains(it) }
         }.ifEmpty { free }
-        return chat.firstOrNull { id ->
+        val fast = chat.filter { id ->
             FAST_MODEL_HINTS.any { id.lowercase().contains(it) }
-        } ?: chat.firstOrNull()
+        }
+        return (fast + chat.filter { it !in fast }).distinct().take(limit)
     }
 
     suspend fun modelsFor(providerId: String): Result<List<String>> = withContext(Dispatchers.IO) {
@@ -236,7 +281,8 @@ class ModelRouter(
         runCatching { provider.listModels() }.onSuccess { modelCache[providerId] = it }
     }
 
-    fun requestsToday(providerId: String): Int = prefs.requestCount(providerId, today())
+    fun requestsToday(providerId: String): Int =
+        prefs.requestCount(providerId, RateLimiter.todayKey())
 
     private fun cooldownFor(failure: LlmFailure): Long = when (failure) {
         LlmFailure.RATE_LIMIT -> 90_000
@@ -247,8 +293,16 @@ class ModelRouter(
         else -> 15_000
     }
 
-    private fun today(): String =
-        SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    /**
+     * Cooldown for a caught provider exception: honor an explicit Retry-After / quota
+     * hint when present (clamped), otherwise the failure-type default. Normal hints are
+     * capped at 10 minutes; a daily-quota hint (provider signals ~30m) is allowed through.
+     */
+    private fun cooldownMs(e: LlmException): Long {
+        val hint = e.retryAfterMs ?: return cooldownFor(e.failure)
+        val ceiling = if (hint > 10L * 60_000L) 30L * 60_000L else 10L * 60_000L
+        return hint.coerceIn(2_000L, ceiling)
+    }
 
     companion object {
         val SUPPORTED = ProviderConfigs.all.map { it.id }
