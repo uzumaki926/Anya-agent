@@ -54,7 +54,7 @@ object ReminderStore {
 
     private fun save(context: Context, items: List<Item>) {
         val arr = JSONArray()
-        items.take(MAX).forEach { item ->
+        items.sortedBy { it.whenMillis }.take(MAX).forEach { item ->
             arr.put(
                 JSONObject()
                     .put("id", item.id)
@@ -79,9 +79,9 @@ object ReminderStore {
             whenMillis = whenMillis,
             repeat = normRepeat
         )
-        val next = list(context) + item
+        val next = (list(context) + item).sortedBy { it.whenMillis }.take(MAX)
         save(context, next)
-        scheduleAlarm(context, item)
+        if (next.any { it.id == item.id }) scheduleAlarm(context, item)
         return item
     }
 
@@ -166,6 +166,7 @@ object ReminderStore {
         Regex("(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})").find(t)?.let { m ->
             runCatching {
                 val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                fmt.isLenient = false
                 val parsed = fmt.parse("${m.groupValues[1]} ${m.groupValues[2]}")?.time
                 if (parsed != null && parsed > nowMs) return parsed
             }

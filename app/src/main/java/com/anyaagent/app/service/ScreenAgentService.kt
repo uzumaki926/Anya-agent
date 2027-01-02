@@ -22,7 +22,9 @@ import com.anyaagent.app.agent.Redactor
 import com.anyaagent.app.agent.ScreenSnapshot
 import com.anyaagent.app.agent.UiNode
 import com.anyaagent.app.agent.WebUrlPolicy
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -157,7 +159,11 @@ class ScreenAgentService : AccessibilityService() {
     suspend fun ocrText(): String? {
         val bitmap = captureBitmap() ?: return null
         return try {
-            OcrReader.read(bitmap)
+            // ML Kit may still be reading the bitmap when this coroutine is cancelled,
+            // so the read must finish before the bitmap is recycled.
+            withContext(NonCancellable) {
+                OcrReader.read(bitmap)
+            }
         } finally {
             bitmap.recycle()
         }

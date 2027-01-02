@@ -155,9 +155,12 @@ class BluetoothAudio(private val context: Context) {
         }
         scoReceiver = receiver
         runCatching {
-            context.registerReceiver(
+            // System broadcast: exported receiver is required on API 33+.
+            androidx.core.content.ContextCompat.registerReceiver(
+                context,
                 receiver,
-                IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+                IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
             )
         }
     }

@@ -79,7 +79,7 @@ class RecipeStore(context: Context) {
         if (fills.any { it.length < 3 }) return null
         val steps = best.plan.map { step ->
             map.entries.fold(step) { acc, (slot, fill) ->
-                acc.replace(slot, fill, ignoreCase = true)
+                Regex("(?i)\\b" + Regex.escape(slot) + "\\b").replace(acc) { fill }
             }
         }
         // A half-swapped plan is worse than no plan: if a step still names an old word,

@@ -126,6 +126,7 @@ object DeviceActions {
         return "Media $key done."
     }
 
+    @Synchronized
     private fun torch(context: Context): String = runCatching {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = manager.cameraIdList.firstOrNull { camera ->

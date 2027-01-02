@@ -119,6 +119,7 @@ object AppState {
         _messages.value = AnyaApp.sessionLog.load()
     }
 
+    @Synchronized
     fun addMessage(message: ChatMessage) {
         val next = _messages.value + message
         _messages.value = next

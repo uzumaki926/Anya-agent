@@ -60,6 +60,8 @@ class AgentForegroundService : Service() {
     private var voice: VoiceListener? = null
     private var busy = false
     private var taskJob: Job? = null
+    /** Incremented per task run; a stale (cancelled) run's finally must not reset state. */
+    private var taskRunSeq = 0
     private var lastGoal: String = ""
     /** The user's own words for the last task (not a model/plan rewrite). */
     private var lastOriginalRequest: String = ""
@@ -364,6 +366,9 @@ class AgentForegroundService : Service() {
                 if (AppState.inCall.value) {
                     AppState.setCallMuted(false)
                     AppState.setStatus(AnyaStatus.IDLE, "Call was not answered")
+                    // The answer attempt had destroyed the mic listener; recreate it so
+                    // the unmuted mic actually listens again.
+                    beginListening()
                 }
             }
             if (line != null) {
@@ -450,6 +455,7 @@ class AgentForegroundService : Service() {
         }
         val incoming = text
         busy = true
+        val taskRun = ++taskRunSeq
         taskJob = scope.launch {
             try {
                 if (echoUser) AppState.addUser(text)
@@ -532,29 +538,34 @@ class AgentForegroundService : Service() {
                     speaker.speak(line)
                 }
             } finally {
-                busy = false
-                bluetooth.endSession()
-                updateNotification(
-                    getString(
-                        if (AppState.inCall.value) R.string.notification_title_live
-                        else R.string.notification_title_idle
+                // A cancelled run must not reset the state of a newer task.
+                if (taskRun == taskRunSeq) {
+                    busy = false
+                    val muted = (AppState.inCall.value && AppState.callMuted.value) ||
+                        com.anyaagent.app.core.CallGuard.inRealCall
+                    // Keep the Bluetooth session alive only while hands-free listening
+                    // continues after the task.
+                    if (!(handsFree && !muted && voice != null)) bluetooth.endSession()
+                    updateNotification(
+                        getString(
+                            if (AppState.inCall.value) R.string.notification_title_live
+                            else R.string.notification_title_idle
+                        )
                     )
-                )
-                // Hands-free: back to listening for the next sentence (unless call muted
-                // or a real call is active).
-                val muted = (AppState.inCall.value && AppState.callMuted.value) ||
-                    com.anyaagent.app.core.CallGuard.inRealCall
-                if (handsFree && !muted && voice != null) {
-                    AppState.setStatus(AnyaStatus.LISTENING, "listening…")
-                    voice?.continuous = true
-                    // Continue the same open mic session: do not cancel/restart an utterance.
-                    voice?.ensureListening()
-                } else if (handsFree && muted) {
-                    AppState.setStatus(AnyaStatus.IDLE, "Muted")
-                } else {
-                    // Task khatam: purani state (IDLE) par wapas, agla task taiyar.
-                    AppState.setStatus(AnyaStatus.IDLE, "")
-                    AppState.setProgress(null)
+                    // Hands-free: back to listening for the next sentence (unless call muted
+                    // or a real call is active).
+                    if (handsFree && !muted && voice != null) {
+                        AppState.setStatus(AnyaStatus.LISTENING, "listening…")
+                        voice?.continuous = true
+                        // Continue the same open mic session: do not cancel/restart an utterance.
+                        voice?.ensureListening()
+                    } else if (handsFree && muted) {
+                        AppState.setStatus(AnyaStatus.IDLE, "Muted")
+                    } else {
+                        // Task khatam: purani state (IDLE) par wapas, agla task taiyar.
+                        AppState.setStatus(AnyaStatus.IDLE, "")
+                        AppState.setProgress(null)
+                    }
                 }
             }
         }
@@ -682,6 +693,7 @@ class AgentForegroundService : Service() {
         val pending = AppState.pending.value ?: return
         if (busy) return
         busy = true
+        val taskRun = ++taskRunSeq
         taskJob = scope.launch {
             try {
                 AppState.clearPending()
@@ -712,14 +724,21 @@ class AgentForegroundService : Service() {
                 // Without this, one error left `busy` true and Anya stopped answering forever.
                 AppState.addAnya("Something went wrong: ${e.message ?: "unknown error"}", error = true)
             } finally {
-                busy = false
-                bluetooth.endSession()
-                updateNotification(
-                    getString(
-                        if (AppState.inCall.value) R.string.notification_title_live
-                        else R.string.notification_title_idle
+                // A cancelled run must not reset the state of a newer task.
+                if (taskRun == taskRunSeq) {
+                    busy = false
+                    val muted = (AppState.inCall.value && AppState.callMuted.value) ||
+                        com.anyaagent.app.core.CallGuard.inRealCall
+                    // Hands-free: keep the Bluetooth session alive while listening
+                    // continues after the task.
+                    if (!(handsFree && !muted && voice != null)) bluetooth.endSession()
+                    updateNotification(
+                        getString(
+                            if (AppState.inCall.value) R.string.notification_title_live
+                            else R.string.notification_title_idle
+                        )
                     )
-                )
+                }
             }
         }
     }

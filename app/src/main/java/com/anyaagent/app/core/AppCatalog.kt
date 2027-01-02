@@ -45,7 +45,7 @@ object AppCatalog {
                 val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 val apps = pm.queryIntentActivities(intent, 0)
                 val arr = JSONArray()
-                apps.map { it.activityInfo }
+                apps.mapNotNull { it.activityInfo }
                     .distinctBy { it.packageName }
                     .sortedBy { it.loadLabel(pm).toString().lowercase() }
                     .forEach { info ->

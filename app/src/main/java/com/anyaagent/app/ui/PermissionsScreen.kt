@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * Every permission the app needs, in one place. Runtime permissions are asked right here
@@ -53,10 +57,26 @@ fun PermissionsScreen(onBack: () -> Unit) {
     val roleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { tick++ }
-    val roleManager = ctx.getSystemService(android.app.role.RoleManager::class.java)
-    val callAssistantOn = roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+    // The call-screening role only exists from Android 10 (API 29).
+    val roleManager = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        runCatching { ctx.getSystemService(android.app.role.RoleManager::class.java) }.getOrNull()
+    } else null
+    val callAssistantOn = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        roleManager?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+    } else false
     // The permission dialog result bumps `tick`; reading it here makes the rows recompose.
     val permissionTick = tick
+
+    // Returning from an Android settings page (accessibility, overlay, battery) does not
+    // recreate this screen, so refresh the rows on ON_RESUME.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) tick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun granted(perm: String): Boolean =
         androidx.core.content.ContextCompat.checkSelfPermission(ctx, perm) ==
@@ -217,6 +237,30 @@ fun PermissionsScreen(onBack: () -> Unit) {
                         onClick = { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) },
                         label = { Text("Battery optimisation") }
                     )
+                    if (sdk >= android.os.Build.VERSION_CODES.S) {
+                        val exactAlarmOn = runCatching {
+                            ctx.getSystemService(android.app.AlarmManager::class.java)
+                                ?.canScheduleExactAlarms() == true
+                        }.getOrDefault(false)
+                        GlassTextButton(
+                            onClick = {
+                                val appUri = Uri.parse("package:" + ctx.packageName)
+                                val targeted = runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, appUri)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.isSuccess
+                                if (!targeted) open(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                            },
+                            label = {
+                                Text(
+                                    if (exactAlarmOn) "Exact alarms and reminders: on"
+                                    else "Exact alarms and reminders (timers on time)"
+                                )
+                            }
+                        )
+                    }
                     // Background keep-alive: the steps and the settings page match this phone's brand.
                     val oem = com.anyaagent.app.core.OemBattery.guide(ctx)
                     GlassTextButton(

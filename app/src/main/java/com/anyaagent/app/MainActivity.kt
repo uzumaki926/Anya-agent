@@ -193,7 +193,9 @@ class MainActivity : ComponentActivity() {
         // The phone's own Back button: leave a sub-screen, or stop a running task.
         val liveStatus by com.anyaagent.app.core.AppState.status.collectAsState()
         val inCall by com.anyaagent.app.core.AppState.inCall.collectAsState()
-        androidx.activity.compose.BackHandler {
+        val handleBack = gate != "app" || inCall || sub != null || tab != "home" ||
+            liveStatus != AnyaStatus.IDLE
+        androidx.activity.compose.BackHandler(enabled = handleBack) {
             when {
                 gate != "app" -> Unit
                 inCall -> AgentForegroundService.endLiveCall(context)
@@ -270,7 +272,9 @@ class MainActivity : ComponentActivity() {
                 onAskMic = askMic,
                 onAskNotif = askMic,
                 onOpenKeys = {
-                    prefs.onboardingDone = true
+                    // Do not silently complete onboarding while Screen Control is still off;
+                    // an unfinished setup shows onboarding again on the next launch.
+                    if (accessibilityOn) prefs.onboardingDone = true
                     gate = "app"
                     tab = "settings"
                 },

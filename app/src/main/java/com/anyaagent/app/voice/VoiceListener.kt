@@ -198,7 +198,17 @@ class VoiceListener(
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, usingOnDevice)
             }
             listening = true
-            val started = runCatching { recognizer?.startListening(intent) }.isSuccess
+            val started = try {
+                recognizer?.startListening(intent)
+                true
+            } catch (e: SecurityException) {
+                // Missing mic permission: terminal, report once and do not restart.
+                continuous = false
+                listening = false
+                onError(errorText(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
+                starting.set(false)
+                return@post
+            }
             starting.set(false)
             if (!started) {
                 listening = false
@@ -365,6 +375,11 @@ class VoiceListener(
                         }
                         return
                     }
+                    if (isMicPermissionError(error)) {
+                        // Missing mic permission cannot be fixed by retrying: report once
+                        // and stop the continuous loop.
+                        continuous = false
+                    }
                     onError(errorText(error))
                     if (continuous) restartSoon()
                 }
@@ -456,6 +471,10 @@ class VoiceListener(
             "बजे", "टॉर्च", "सेट", "कॉल", "मैसेज"
         )
     }
+
+    /** True for recogniser errors that mean the mic permission is missing (terminal). */
+    private fun isMicPermissionError(error: Int): Boolean =
+        error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
 
     private fun errorText(code: Int): String = when (code) {
         SpeechRecognizer.ERROR_AUDIO -> "Audio problem."

@@ -16,11 +16,15 @@ import com.anyaagent.app.voice.VoiceListener
 object RecentNotifications {
     data class Item(val pkg: String, val title: String, val text: String, val at: Long)
     private val items = ArrayDeque<Item>()
+    /** Guards the deque: notifications are added on the main thread, readers iterate elsewhere. */
+    private val lock = Any()
     fun add(item: Item) {
-        items.addFirst(item)
-        while (items.size > 30) items.removeLast()
+        synchronized(lock) {
+            items.addFirst(item)
+            while (items.size > 30) items.removeLast()
+        }
     }
-    fun all(): List<Item> = items.toList()
+    fun all(): List<Item> = synchronized(lock) { items.toList() }
 }
 
 /**
@@ -38,6 +42,8 @@ object RecentEvents {
     )
 
     private val events = ArrayDeque<Event>()
+    /** Guards the deque: events are added on the main thread, readers iterate elsewhere. */
+    private val lock = Any()
     private var sp: android.content.SharedPreferences? = null
 
     /** Called once at app start: loads yesterday's events back from disk. */
@@ -51,15 +57,17 @@ object RecentEvents {
         runCatching {
             val raw = sp?.getString("events", null) ?: return
             val arr = org.json.JSONArray(raw)
-            events.clear()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                events.add(
-                    Event(
-                        o.optString("kind"), o.optString("who"), o.optString("text"),
-                        o.optLong("at"), o.optString("outcome")
+            synchronized(lock) {
+                events.clear()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    events.add(
+                        Event(
+                            o.optString("kind"), o.optString("who"), o.optString("text"),
+                            o.optLong("at"), o.optString("outcome")
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -67,20 +75,24 @@ object RecentEvents {
     private fun persist() {
         runCatching {
             val arr = org.json.JSONArray()
-            events.forEach { e ->
-                arr.put(
-                    org.json.JSONObject()
-                        .put("kind", e.kind).put("who", e.who).put("text", e.text)
-                        .put("at", e.at).put("outcome", e.outcome)
-                )
+            synchronized(lock) {
+                events.forEach { e ->
+                    arr.put(
+                        org.json.JSONObject()
+                            .put("kind", e.kind).put("who", e.who).put("text", e.text)
+                            .put("at", e.at).put("outcome", e.outcome)
+                    )
+                }
             }
             sp?.edit()?.putString("events", arr.toString())?.apply()
         }
     }
 
     fun add(event: Event) {
-        events.addFirst(event)
-        while (events.size > 40) events.removeLast()
+        synchronized(lock) {
+            events.addFirst(event)
+            while (events.size > 40) events.removeLast()
+        }
         persist()
     }
 
@@ -119,26 +131,31 @@ object RecentEvents {
 
     /** The newest call still marked "ringing" gets its real outcome. */
     fun markCallOutcome(outcome: String) {
-        events.firstOrNull { it.kind == "call" && it.outcome == "ringing" }?.outcome = outcome
+        synchronized(lock) {
+            events.firstOrNull { it.kind == "call" && it.outcome == "ringing" }?.outcome = outcome
+        }
         persist()
     }
 
     fun ringStopped() {
-        events.firstOrNull { it.kind == "call" && it.outcome == "ringing" }?.outcome = "missed"
+        synchronized(lock) {
+            events.firstOrNull { it.kind == "call" && it.outcome == "ringing" }?.outcome = "missed"
+        }
         persist()
     }
 
     /** Every call and message kept for the report, newest first (for the Activity screen). */
-    fun all(): List<Event> = events.toList()
+    fun all(): List<Event> = synchronized(lock) { events.toList() }
 
-    fun lastCall(): Event? = events.firstOrNull { it.kind == "call" }
+    fun lastCall(): Event? = synchronized(lock) { events.firstOrNull { it.kind == "call" } }
 
     /** Short spoken summary of the last day: calls first, then messages. */
     fun report(context: Context? = null): String {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         val logged = if (context != null) callLog(context) else emptyList()
         // The call log is the reliable source for calls; messages come from notifications.
-        val recent = (logged + events.filter { it.kind != "call" }).distinctBy { it.who + it.at / 60000 }
+        val stored = synchronized(lock) { events.filter { it.kind != "call" }.toList() }
+        val recent = (logged + stored).distinctBy { it.who + it.at / 60000 }
             .filter { it.at >= cutoff }
         if (recent.isEmpty()) return "No calls or messages in the last 24 hours."
         val parts = mutableListOf<String>()
@@ -597,6 +614,8 @@ class AnyaNotificationListener : NotificationListenerService() {
 
     private var announceRunnable: Runnable? = null
     private var announceCount = 0
+    /** One main-looper handler: the pending runnable must be removable via the same one. */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Speaks the caller, repeats while it is still ringing, and mutes the ringtone. */
     private fun announceCall(rawCaller: String) {
@@ -611,7 +630,6 @@ class AnyaNotificationListener : NotificationListenerService() {
             ringMuted = muteRing(true)
         }
 
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
         stopAnnouncing()
         announceCount = 0
         val runnable = object : Runnable {
@@ -658,12 +676,12 @@ class AnyaNotificationListener : NotificationListenerService() {
                 } else {
                     cleanupCallAudio()
                 }
-                handler.postDelayed(this, 5000L)
+                mainHandler.postDelayed(this, 5000L)
             }
         }
         announceRunnable = runnable
         // Brief wait: a ring that ends instantly is a missed call, a real ring announces fast.
-        handler.postDelayed(runnable, 1200L)
+        mainHandler.postDelayed(runnable, 1200L)
     }
 
     private fun cleanupCallAudio() {
@@ -676,7 +694,7 @@ class AnyaNotificationListener : NotificationListenerService() {
 
     private fun stopAnnouncing() {
         announceRunnable?.let { r ->
-            android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(r)
+            mainHandler.removeCallbacks(r)
         }
         announceRunnable = null
     }
