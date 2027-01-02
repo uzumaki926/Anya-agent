@@ -217,7 +217,10 @@ class AgentController(
                     for (r in routes) {
                         executeRoutedIntent(r!!.intent, steps)?.let { replies += it }
                     }
-                    if (replies.isNotEmpty() && replies.size == routes.size) {
+                    // Any reply means the compound ran. Do not fall through to a
+                    // whole-sentence re-route: it would re-run the part that already
+                    // succeeded (e.g. toggling the torch back off).
+                    if (replies.isNotEmpty()) {
                         val both = replies.joinToString(" ")
                         speak(both)
                         clearTask()
