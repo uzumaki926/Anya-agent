@@ -120,6 +120,7 @@ class Speaker(context: Context) {
     @Volatile
     private var shutdownDone = false
     private var player: MediaPlayer? = null
+    private var currentMp3: File? = null
     /** Text asked for before the engine finished starting; spoken as soon as it is ready. */
     private var pendingText: String? = null
     /** Clears isSpeaking if the TTS engine's init callback never arrives. */
@@ -426,6 +427,7 @@ class Speaker(context: Context) {
             }
             val started = runCatching {
                 stopPlayerLocked()
+                currentMp3 = file
                 runCatching { tts?.stop() }
                 requestFocus()
                 val mp = MediaPlayer()
@@ -439,6 +441,7 @@ class Speaker(context: Context) {
                 mp.setOnCompletionListener {
                     runOnMain {
                         if (player === it) player = null
+                        if (currentMp3 === file) currentMp3 = null
                         runCatching { it.release() }
                         if (generation.get() == gen) {
                             isSpeaking = false
@@ -451,6 +454,7 @@ class Speaker(context: Context) {
                 mp.setOnErrorListener { p, _, _ ->
                     runOnMain {
                         if (player === p) player = null
+                        if (currentMp3 === file) currentMp3 = null
                         runCatching { p.release() }
                         abandonFocus()
                         if (generation.get() == gen) speakSystem(fallback, gen)
@@ -474,6 +478,8 @@ class Speaker(context: Context) {
         runCatching { player?.stop() }
         runCatching { player?.release() }
         player = null
+        runCatching { currentMp3?.delete() }
+        currentMp3 = null
     }
 
     @Synchronized

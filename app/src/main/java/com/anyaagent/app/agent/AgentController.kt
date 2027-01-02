@@ -88,11 +88,13 @@ class AgentController(
     private val correctionQueue = ArrayDeque<String>()
 
     /** Appends a correction (used while a task is running). */
+    @Synchronized
     fun addCorrection(text: String) {
         if (text.isNotBlank()) correctionQueue.addLast(text)
     }
 
     /** Takes the oldest queued correction, if any. */
+    @Synchronized
     fun takeCorrection(): String? = correctionQueue.removeFirstOrNull()
 
     /**
@@ -100,8 +102,8 @@ class AgentController(
      * writing appends (or clears when null).
      */
     var pendingCorrection: String?
-        get() = correctionQueue.firstOrNull()
-        set(value) {
+        @Synchronized get() = correctionQueue.firstOrNull()
+        @Synchronized set(value) {
             if (value == null) correctionQueue.clear()
             else correctionQueue.addLast(value)
         }
@@ -159,6 +161,11 @@ class AgentController(
     ): RunResult {
         taskStartedAt = SystemClock.elapsedRealtime()
         lastStartSig = ""
+        // Never carry a previous task's steps/plan into this run: early returns
+        // below reach finish(), and a stale list would be offered as this task's
+        // actions (wrong feedback prompt, wrong saved recipe).
+        runActions.clear()
+        lastPlan = emptyList()
         val steps = carrySteps.toMutableList()
         var pending: AgentAction? = resumeWith
         val queued = ArrayDeque<AgentAction>()
@@ -210,7 +217,7 @@ class AgentController(
                     for (r in routes) {
                         executeRoutedIntent(r!!.intent, steps)?.let { replies += it }
                     }
-                    if (replies.isNotEmpty()) {
+                    if (replies.isNotEmpty() && replies.size == routes.size) {
                         val both = replies.joinToString(" ")
                         speak(both)
                         clearTask()
@@ -425,7 +432,7 @@ class AgentController(
         }
 
         for (round in 0 until stepLimit) {
-            while (CallGuard.active) delay(600L)
+            while (CallGuard.active && (timeLimit <= 0 || System.currentTimeMillis() <= deadline)) delay(600L)
             if (UserPause.take()) {
                 runCatching {
                     taskStore.save(
@@ -694,6 +701,8 @@ class AgentController(
                         val line = warmModelErrorLine(e)
                         speak(line)
                         return finish(line, null, steps)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         val line = "Kuch gadbad hui — ${e.message ?: "unknown error"}"
                         speak(line)
@@ -863,6 +872,9 @@ class AgentController(
                     speak(STALE_TARGET_LINE)
                     steps += "type target missing/stale (idx=$idx) — re-reading screen before typing"
                     failures += 1
+                    // Queued steps (batch or recipe replay) were written for the old screen.
+                    queued.clear()
+                    forceFullUiDumpNextStep = true
                     delay(250L)
                     continue
                 }
@@ -1082,7 +1094,7 @@ class AgentController(
             if (label == lastAction) {
                 repeat++
                 if (repeat >= 2) {
-                    steps += "you have done \"$label\" $repeat times and the screen is not moving on — choose a different element, scroll, or go back"
+                    steps += "you have done \"$label\" ${repeat + 1} times and the screen is not moving on — choose a different element, scroll, or go back"
                 }
             } else {
                 repeat = 0

@@ -19,6 +19,7 @@ import com.anyaagent.app.MainActivity
 import com.anyaagent.app.R
 import com.anyaagent.app.core.AnyaStatus
 import com.anyaagent.app.core.AppState
+import com.anyaagent.app.core.ListenTrigger
 import com.anyaagent.app.core.PendingRun
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,7 +127,7 @@ class OverlayService : Service() {
             setImageResource(R.drawable.ic_mic)
             setColorFilter(Color.parseColor("#FFB8A6FF"))
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            setOnClickListener { AgentForegroundService.listen(this@OverlayService) }
+            setOnClickListener { startListening() }
             contentDescription = "Speak"
         }
         val stopButton = ImageView(this).apply {
@@ -224,7 +225,7 @@ class OverlayService : Service() {
                         held > 600 -> openApp()
                         // While she is working, tapping the bubble means STOP.
                         busyNow -> AgentForegroundService.stop(this)
-                        else -> AgentForegroundService.listen(this)
+                        else -> startListening()
                     }
                     true
                 }
@@ -240,6 +241,20 @@ class OverlayService : Service() {
             // resize). Don't leave a windowless service running: Android 15+ only grants
             // the background foreground-service exemption while this window is visible.
             stopSelf()
+        }
+    }
+
+    /**
+     * Android 15+ can refuse a background foreground-service start even from a bubble tap.
+     * The overlay permission lets us open the activity instead, which then starts listening.
+     */
+    private fun startListening() {
+        if (AgentForegroundService.listen(this)) return
+        runCatching {
+            val open = Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(ListenTrigger.EXTRA_START_LISTENING, true)
+            startActivity(ListenTrigger.attach(this, open))
         }
     }
 
@@ -323,6 +338,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        // The pulse is INFINITE; cancel it before the view goes away.
+        pulse?.cancel()
+        pulse = null
         root?.let { view -> runCatching { windowManager?.removeView(view) } }
         root = null
         super.onDestroy()

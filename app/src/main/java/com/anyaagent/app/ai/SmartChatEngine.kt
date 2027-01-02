@@ -7,6 +7,7 @@ import com.anyaagent.app.llm.LlmFailure
 import com.anyaagent.app.llm.LlmTurn
 import com.anyaagent.app.llm.ModelRouter
 import com.anyaagent.app.llm.ProviderConfigs
+import com.anyaagent.app.llm.ioFailure
 import com.anyaagent.app.llm.mapGeminiHttpError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -213,6 +214,10 @@ class SmartChatEngine(
                 // Convert at the boundary so Backoff can classify 429/5xx and the outer
                 // handler can map the failure to warm Hinglish text.
                 throw mapGeminiHttpError(e.code, e.body, e.retryAfterHeader)
+            } catch (e: IOException) {
+                // A transport IOException (no network, connect timeout) is a provider
+                // NETWORK failure, so Backoff/outer fallback can failover.
+                throw ioFailure(e)
             }
         }
     }

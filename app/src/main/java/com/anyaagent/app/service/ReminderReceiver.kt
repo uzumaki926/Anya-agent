@@ -1,5 +1,6 @@
 package com.anyaagent.app.service
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -17,7 +18,9 @@ class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         when (intent?.action) {
-            Intent.ACTION_BOOT_COMPLETED -> ReminderStore.rescheduleAll(context)
+            Intent.ACTION_BOOT_COMPLETED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
+                ReminderStore.rescheduleAll(context)
             ACTION_REMINDER -> {
                 val id = intent.getStringExtra(EXTRA_ID) ?: return
                 val item = ReminderStore.onFired(context, id) ?: return

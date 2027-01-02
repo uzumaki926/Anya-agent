@@ -42,18 +42,21 @@ class RateLimiter(private val prefs: Prefs) {
         val config = ProviderConfigs.byId(providerId) ?: return
 
         val day = todayKey()
-        val usedToday = prefs.requestCount(providerId, day)
-        if (config.limits.rpd > 0 && usedToday >= config.limits.rpd) {
-            throw LlmException(
-                LlmFailure.RATE_LIMIT,
-                "${config.label}: today's ${config.limits.rpd} local request cap is used up — " +
-                    "resets at UTC midnight (the provider's own quota may still have room)",
-                localDaily = true
-            )
+        // Check and count under one lock: two overlapping acquires must not both see
+        // rpd - 1 and slip one request past the local daily cap.
+        synchronized(prefs) {
+            val usedToday = prefs.requestCount(providerId, day)
+            if (config.limits.rpd > 0 && usedToday >= config.limits.rpd) {
+                throw LlmException(
+                    LlmFailure.RATE_LIMIT,
+                    "${config.label}: today's ${config.limits.rpd} local request cap is used up — " +
+                        "resets at UTC midnight (the provider's own quota may still have room)",
+                    localDaily = true
+                )
+            }
+            // Count the attempt at reservation time, exactly once per acquire call.
+            prefs.bumpRequestCount(providerId, day)
         }
-
-        // Count the attempt at reservation time, exactly once per acquire call.
-        prefs.bumpRequestCount(providerId, day)
 
         // Requests per minute: atomically reserve the next slot. Two concurrent callers
         // must never both observe the same gap and pass, so the read-modify-write of the
@@ -74,7 +77,7 @@ class RateLimiter(private val prefs: Prefs) {
 
         // Tokens per minute: wait until the oldest tokens fall out of the window.
         if (config.limits.tpm > 0) {
-            val window = tokenWindow.getOrPut(providerId) { ArrayDeque() }
+            val window = tokenWindow.computeIfAbsent(providerId) { ArrayDeque() }
             while (true) {
                 val wait = synchronized(window) {
                     trim(window)

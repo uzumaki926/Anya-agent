@@ -136,6 +136,12 @@ fun SettingsScreen(
     var refresh by remember { mutableStateOf(0) }
     val refreshTick = refresh
     var section by remember { mutableStateOf("models") }
+    // Kept above the tab branches: switching Settings sections must not lose typed text.
+    var backupPass by remember { mutableStateOf("") }
+    var backupMessage by remember { mutableStateOf("") }
+    var ttsKey by remember { mutableStateOf("") }
+    var newContact by remember { mutableStateOf("") }
+    var tavilyKey by remember { mutableStateOf("") }
 
     // Returning from an Android settings page (permissions, notification access, battery)
     // does not recreate this screen, so refresh the diagnostics on ON_RESUME.
@@ -383,8 +389,6 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = LocalSpacing.current.md)
             )
-            var backupPass by remember { mutableStateOf("") }
-            var backupMessage by remember { mutableStateOf("") }
             val ctx = LocalContext.current
             val pickBackup = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
@@ -459,7 +463,6 @@ fun SettingsScreen(
                 )
             }
             Spacer(Modifier.height(LocalSpacing.current.sm))
-            var ttsKey by remember { mutableStateOf("") }
             GlassTextField(
                 value = ttsKey,
                 onValueChange = { ttsKey = it },
@@ -488,7 +491,6 @@ fun SettingsScreen(
 
         if (section == "autoreply") {
             val arCtx = androidx.compose.ui.platform.LocalContext.current
-            var newContact by remember { mutableStateOf("") }
             ToggleRow(
                 title = "Auto reply when I am busy",
                 body = "After 3 minutes without a reply, Anya writes to the people you list here. One-to-one chats only — never groups, and never while a call is active.",
@@ -550,7 +552,6 @@ fun SettingsScreen(
 
         if (section == "search") {
             SectionHeader("Search (Tavily)")
-            var tavilyKey by remember { mutableStateOf("") }
             GlassTextField(
                 value = tavilyKey,
                 onValueChange = { tavilyKey = it },
@@ -801,15 +802,18 @@ private fun ProviderCard(
                 )
                 GlassButton(
                     onClick = {
-                        secure.put(info.id, keyText)
-                        keyText = ""
-                        message = "Saved"
-                        onChanged()
-                        scope.launch {
-                            val picked = router.autoPickModel(info.id)
-                            if (picked != null) {
-                                modelText = picked
-                                message = "Saved · model: $picked"
+                        val value = keyText.trim()
+                        if (value.isNotBlank()) {
+                            secure.put(info.id, value)
+                            keyText = ""
+                            message = "Saved"
+                            onChanged()
+                            scope.launch {
+                                val picked = router.autoPickModel(info.id)
+                                if (picked != null) {
+                                    modelText = picked
+                                    message = "Saved · model: $picked"
+                                }
                             }
                         }
                     },

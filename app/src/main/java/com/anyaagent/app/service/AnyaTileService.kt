@@ -1,5 +1,6 @@
 package com.anyaagent.app.service
 
+import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -37,7 +38,20 @@ class AnyaTileService : TileService() {
                 val open = Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(com.anyaagent.app.core.ListenTrigger.EXTRA_START_LISTENING, true)
-                startActivity(com.anyaagent.app.core.ListenTrigger.attach(this, open))
+                val intent = com.anyaagent.app.core.ListenTrigger.attach(this, open)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    // API 34+ refuses startActivity from a TileService while the QS panel
+                    // is up; startActivityAndCollapse works in that case.
+                    startActivityAndCollapse(
+                        PendingIntent.getActivity(
+                            this, 0,
+                            intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                    )
+                } else {
+                    startActivity(intent)
+                }
             }
         }
         qsTile?.apply {

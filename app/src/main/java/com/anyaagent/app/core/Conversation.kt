@@ -119,7 +119,9 @@ object Conversation {
         val earlier = earlierSummary()
         if (earlier.isNotBlank()) append("earlier: ").append(earlier.take(220)).append(". ")
         if (LastResult.hasList()) {
-            append("result list on screen: yes, last tapped row ").append(LastResult.lastTapped() + 1)
+            append("result list on screen: yes")
+            val tapped = LastResult.lastTapped()
+            if (tapped >= 0) append(", last tapped row ").append(tapped + 1)
             append(". ")
         }
         if (isEmpty()) "no context yet"
